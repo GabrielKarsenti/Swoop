@@ -22,6 +22,25 @@ func chat(_ title: String) -> String {
     box.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}})</script>
     """
 }
+/// An inbox as crowded as a real one: sixty mails with six controls each, many labels, long
+/// mails and a clock that never stops changing.
+func bigInbox(_ search: String = "") -> String {
+  let people = ["Ana Silva", "Ben Okoro", "Chloe Park", "Dev Patel", "Erin Walsh", "Farid Noor", "Grace Kim", "Hugo Marin"]
+  let topics = ["Weekly notes", "Lunch on Friday", "Photos from the trip", "Invoice question", "Practice schedule", "Your order", "Club meeting", "Old bike"]
+  var rows = ""
+  for i in 0..<60 {
+    let odd = i == 41
+    let who = odd ? "Priya Raman" : people[i % 8]
+    let what = odd ? "Lab safety training" : topics[(i * 3) % 8]
+    let body = odd
+      ? (1...24).map { "Paragraph \($0) explains how the training rooms are cleaned and who has the keys." }.joined(separator: "</p><p>") + "</p><p>The training is on January 14 at 3 PM in room 204."
+      : "Short message number \(i)."
+    if !search.lowercased().split(separator: " ").allSatisfy({ (who + " " + what).lowercased().contains($0) }) { continue }
+    rows += "<div class=r><input type=checkbox aria-label='Select'><button aria-label='Star'>☆</button><div role=row tabindex=0 onclick=\"go('\(who)','\(body)')\">\(who), \(what), Dec \(22 - i / 4)</div><button>Archive</button><button>Delete</button><button>Mark as read</button><button>Snooze</button></div>"
+  }
+  let labels = (1...34).map { "<a href='#l\($0)'>Label \($0)</a><br>" }.joined()
+  return style + "<style>.r{display:flex;gap:4px}.r[hidden]{display:none}</style><title>Inbox</title><nav><button>Compose</button><br><a href='#inbox'>Inbox 60</a><br>\(labels)</nav><main><input aria-label='Search mail' type=search size=50 value='\(search)' onkeydown=\"if(event.key=='Enter'){const w=this.value.toLowerCase().split(' ');document.title='Search results';document.querySelectorAll('.r').forEach(r=>r.hidden=!w.every(x=>r.textContent.toLowerCase().includes(x)))}\"> <span id=clock></span><span id=ads></span><div id=list>\(rows)</div><div id=mail></div></main><script>setInterval(()=>{document.getElementById('clock').textContent='Synced '+Date.now()%100000;document.getElementById('ads').innerHTML=Date.now()%2?'<a href=#x>Offer</a>':''},120);function go(a,b){document.title=a;document.getElementById('list').hidden=true;document.getElementById('mail').innerHTML='<h2>'+a+'</h2><p>'+b+'</p><button>Reply</button><button>Delete</button>'}</script>"
+}
 func page(_ url: URL) -> String {
   let place = (url.host ?? "") + url.path
   if place.hasPrefix("claude.ai/settings/usage") {
@@ -30,6 +49,10 @@ func page(_ url: URL) -> String {
   if place.hasPrefix("claude.ai") { return chat("Claude") }
   if place.hasPrefix("mail.google.com") {
     let open = url.fragment?.contains("msg") == true
+    if url.fragment == "big" { return bigInbox() }
+    if let search = url.fragment, search.hasPrefix("search/") {
+      return bigInbox(search.dropFirst(7).replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? "")
+    }
     return style + """
       <title>Inbox</title><nav><button onclick="document.getElementById('compose').hidden=false">Compose</button><br><a href='#inbox' onclick="document.title='Inbox';document.getElementById('list').hidden=false;document.getElementById('mail').innerHTML=''">Inbox 2 unread</a><br><a href='#starred' onclick="document.title='Starred'">Starred</a><br><a href='#sent'>Sent</a></nav>
       <main><input aria-label="Search mail" type=search size=50><div id=list>

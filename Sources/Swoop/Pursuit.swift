@@ -436,7 +436,11 @@ extension Session {
         return step
       }
       let view = try await snapshot(current, false)
-      return sending(in: current, view: view, field: Desktop.pending(in: current), key: Key("return")!)
+      let field = Desktop.pending(in: current)
+      if let field, Desktop.outsidePage(field.field, in: current) {
+        throw Problem("The cursor is in the browser’s own bar, not in a message. Press the message box first.")
+      }
+      return sending(in: current, view: view, field: field, key: Key("return")!)
     case .delete(let n):
       let current = try front()
       if let n {
@@ -559,7 +563,9 @@ extension Session {
         #if LAB
           scans += 1
         #endif
-        if !settle || (view.entries.count == count && count > 3 && view.loaded) { break }
+        // Clocks, badges and ads keep changing on a busy page, so nearly the same is enough.
+        let steady = abs(view.entries.count - count) <= view.entries.count / 25
+        if !settle || (steady && count > 3 && view.loaded) { break }
         count = view.entries.count
       }
       guard ProcessInfo.processInfo.systemUptime < limit else { break }
@@ -580,30 +586,28 @@ extension Session {
     }
     let focus = current.app.element("AXFocusedUIElement")
     text += "\nON SCREEN:\n"
-    var size = 0
     var seen = Set<String>()
-    var words = 0
+    var controls = [String]()
+    var texts = [String]()
     for entry in view.entries {
       let kind = Thinking.title(entry.info.role)
       let zone = Vault.zone(
         x: (entry.rect.midX - view.frame.minX) / view.frame.width,
         y: (entry.rect.midY - view.frame.minY) / view.frame.height)
-      let label = entry.info.label.replacingOccurrences(of: "\n", with: " ").prefix(kind == "text" || kind == "row" ? 110 : 70)
+      let label = entry.info.label.replacingOccurrences(of: "\n", with: " ").prefix(kind == "text" || kind == "row" ? 120 : 70)
       var line = "\(entry.info.id) \(kind) \(label) · \(zone)"
       guard seen.insert(line.drop { $0 != " " }.description).inserted else { continue }
-      if kind == "text" {
-        words += 1
-        guard words <= 90 else { continue }
-      }
       if kind == "box" {
         if let focus, CFEqual(focus, entry.element) { line += " · cursor is here" }
-        if let length = entry.element.length { line += length > 0 ? " · has text" : " · empty" }
+        if let length = entry.element.length { 
+          // An empty box in a web page often holds one line break.
+          line += length > 1 ? " · has text" : " · empty" }
       }
       if ["checkbox", "tab"].contains(kind), (entry.element.attr("AXValue") as? Int) == 1 { line += " · on" }
-      size += line.count + 1
-      guard size < 9000 else { break }
-      text += line + "\n"
+      if kind == "text" { texts.append(line) } else { controls.append(line) }
     }
-    return text
+    text += Thinking.fit(controls: controls, texts: texts).map { $0 + "\n" }.joined()
+    let more = Thinking.further(view.below)
+    return more.isEmpty ? text : text + "FURTHER DOWN THE PAGE:\n" + more + "\n"
   }
 }

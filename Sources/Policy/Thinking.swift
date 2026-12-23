@@ -34,6 +34,7 @@ public enum Thinking {
     - A box that already has text keeps it. Add after it unless they say to replace it. Don't ask about it.
     - Use item numbers whenever the item is listed. Numbers are only good for the screen you were just given, so after opening an app or page set "more" to true and use the new list.
     - "Write a prompt" without saying what it should say means listen. If they say what it should say, type their words, cleaned up but not reworded. If they ask you to come up with it, write it yourself.
+    - FURTHER DOWN THE PAGE is text below the visible part. Answer from it without scrolling. Scroll only to press something there or when the text ends early.
     - If you don't know something about the user's accounts, files or the web, go and find it: open the app or page that has it, read it, then answer. Never answer that you lack access.
     - Answer general questions yourself in "say" with no steps.
     - Never pay, sign in, enter passwords, install or accept terms. Say what the user needs to do.
@@ -43,6 +44,45 @@ public enum Thinking {
     - Some buttons need the user to name them, like Continue or OK. If one is in the way, tell them what to say: Say “press Continue” and I'll go on.
     - If a step fails, try another way. Stop when the request is done.
     """
+  /// Choose the lines of a big window that fit. Buttons alone could fill the list, so the
+  /// words on the page always keep a share of it, the ones in the middle first.
+  public static func fit(controls: [String], texts: [String], limit: Int = 11_000) -> [String] {
+    func size(_ lines: [String]) -> Int { lines.reduce(0) { $0 + $1.count + 1 } }
+    let words = size(texts)
+    let room = min(words, max(limit - size(controls), limit * 9 / 20))
+    func take(_ lines: [String], _ room: Int) -> [String] {
+      var left = room
+      return lines.filter {
+        guard left >= $0.count + 1 else { return false }
+        left -= $0.count + 1
+        return true
+      }
+    }
+    var kept = texts
+    if words > room {
+      let central = texts.enumerated().sorted {
+        let a = $0.element.contains(" · middle") || $0.element.contains(" · bottom center")
+        let b = $1.element.contains(" · middle") || $1.element.contains(" · bottom center")
+        return a == b ? $0.offset < $1.offset : a
+      }.map(\.element)
+      let chosen = Set(take(central, room))
+      kept = texts.filter(chosen.contains)
+    }
+    let shown = take(controls, limit - size(kept)) + kept
+    return shown.count < controls.count + texts.count
+      ? shown + ["(More is on screen than fits here. Use look or scroll for the rest.)"] : shown
+  }
+  /// The words below the visible part of a page, shortened to fit.
+  public static func further(_ texts: [String], limit: Int = 4000) -> String {
+    var shown = [String]()
+    var left = limit
+    for text in texts where shown.last != text {
+      left -= text.count + 1
+      guard left >= 0 else { break }
+      shown.append(text)
+    }
+    return shown.joined(separator: "\n")
+  }
   public static func title(_ role: String) -> String {
     switch role {
     case "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField": return "box"

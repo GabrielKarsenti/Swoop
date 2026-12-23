@@ -16,14 +16,17 @@ extension AppDelegate {
       else { return }
     }
     session.refreshPermissions()
-    let data: [String: Bool] = [
+    let data: [String: Any] = [
       "microphone": session.mic, "screen": session.screen, "accessibility": session.access,
       "inputMonitoring": session.input, "fullDisk": session.fullDisk,
       "hotkeys": hotkeys.available, "hidden": !panel.isVisible,
       "autoApprove": session.autoApprove,
       "menu": item.isVisible, "tooltip": item.button?.toolTip != nil,
+      "claude": Brain.tool != nil, "memoryNotes": session.mind.vault.notes.count,
+      "memoryFolder": session.mind.folder.path,
     ]
-    try? JSONEncoder().encode(data).write(to: url, options: .atomic)
+    try? JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .sortedKeys])
+      .write(to: url, options: .atomic)
   }
 
   /// Check the installed AppKit handlers. Events stay in this process and the mic is never started.

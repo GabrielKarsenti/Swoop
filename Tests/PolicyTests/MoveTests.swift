@@ -220,3 +220,21 @@ import Testing
   // Nothing but filler names no row.
   #expect(Rules.row("sent", in: inbox) == nil)
 }
+
+@Test func aBigWindowStillShowsItsWords() {
+  let controls = (0..<400).map { "\($0) button Archive message number \($0) · middle right" }
+  let side = (400..<440).map { "\($0) text Label \($0) in the side bar · top left" }
+  let mail = (440..<470).map { "\($0) text Sentence \($0) of the email the user asked about · middle" }
+  let shown = Thinking.fit(controls: controls, texts: side + mail)
+  #expect(shown.reduce(0) { $0 + $1.count + 1 } < 11_200)
+  #expect(mail.allSatisfy(shown.contains))
+  #expect(shown.contains(controls[0]) && shown.last?.hasPrefix("(More") == true)
+  // Everything fits in a small one, in order.
+  #expect(Thinking.fit(controls: ["1 button A · top"], texts: ["2 text B · middle"]) == ["1 button A · top", "2 text B · middle"])
+}
+
+@Test func textFurtherDownIsShortened() {
+  #expect(Thinking.further(["One", "One", "Two"]) == "One\nTwo")
+  #expect(Thinking.further([]) == "")
+  #expect(Thinking.further((0..<500).map { "Sentence number \($0)" }).count <= 4000)
+}

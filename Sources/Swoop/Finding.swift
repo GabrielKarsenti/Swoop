@@ -116,7 +116,7 @@ extension Session {
       try check(id)
       expectedWindow = nil
       if let view = try? await snapshot(current, true) {
-        if view.page != nil, view.entries.count > 12, view.entries.count == size { return view }
+        if view.page != nil, view.entries.count > 12, abs(view.entries.count - size) <= view.entries.count / 25 { return view }
         size = view.entries.count
         last = view
       }

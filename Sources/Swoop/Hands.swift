@@ -141,6 +141,19 @@ extension Desktop {
     else { return nil }
     return (field, field.label, field.text("AXValue").trimmingCharacters(in: .whitespacesAndNewlines))
   }
+  /// A browser's own box, such as the address bar, instead of one in the page.
+  static func outsidePage(_ field: AXUIElement, in target: Target) -> Bool {
+    guard Sites.known.contains(target.bundle) else { return false }
+    var node = field.element("AXParent")
+    for _ in 0..<60 {
+      guard let parent = node else { return true }
+      let role = parent.text("AXRole")
+      if role == "AXWebArea" { return false }
+      if role == "AXWindow" { return true }
+      node = parent.element("AXParent")
+    }
+    return false
+  }
   static func searching(_ field: AXUIElement) -> Bool {
     let words = Set(
       Rules.normal(field.label + " " + field.text("AXIdentifier")).split(separator: " ").map(String.init))
@@ -210,7 +223,8 @@ extension Desktop {
       guard let field = pending(in: target) else {
         throw Problem("The cursor left the text box, so I didn’t send anything.")
       }
-      let button = sendButton(near: field.field)
+      // From the address bar, a Send button in the page belongs to something else.
+      let button = outsidePage(field.field, in: target) ? nil : sendButton(near: field.field)
       guard button != nil || sends(target) || searching(field.field) else {
         throw Problem("I don’t see a way to send in " + target.name + ".")
       }

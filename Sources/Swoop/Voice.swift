@@ -293,6 +293,14 @@ extension Session {
     }
     if field.text.isEmpty, let lastTyped, lastTyped.pid == current.pid { field.text = lastTyped.text }
     guard !field.text.isEmpty else { throw Problem("There’s nothing written to send.") }
+    let dictated = lastTyped.map { $0.pid == current.pid && !$0.text.isEmpty && field.text.contains($0.text) }
+    if expecting == nil, dictated != true,
+      Desktop.outsidePage(field.field, in: current)
+        || (Desktop.searching(field.field) && Desktop.sendButton(near: field.field) == nil)
+    {
+      // An address or a search the user didn't just dictate isn't a message.
+      throw Problem("I don’t see a message to send. Click into it first, then say “send it”.")
+    }
     if let expecting, expecting != field.text {
       throw Problem("The text changed, so I didn’t send it. Say “send it” again.")
     }

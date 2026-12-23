@@ -54,6 +54,58 @@ extension AXUIElement {
   }
 }
 
+/// What a scan needs to know about one element, asked for in a single call instead of up to
+/// a dozen. Values of text fields are not among them.
+struct Glimpse {
+  private static let keys = [
+    "AXRole", "AXTitle", "AXDescription", "AXHelp", "AXPlaceholderValue", "AXPosition", "AXSize",
+    "AXHidden", "AXURL", "AXVisibleChildren",
+  ]
+  private let element: AXUIElement
+  private var values = [String: CFTypeRef]()
+  init(_ element: AXUIElement) {
+    self.element = element
+    var result: CFArray?
+    if AXUIElementCopyMultipleAttributeValues(element, Self.keys as CFArray, [], &result) == .success,
+      let all = result as? [CFTypeRef], all.count == Self.keys.count
+    {
+      // A detail the element doesn't have comes back as an error value, which no cast accepts.
+      for (key, value) in zip(Self.keys, all) { values[key] = value }
+    } else {
+      for key in Self.keys { values[key] = element.attr(key) }
+    }
+  }
+  private func text(_ key: String) -> String { values[key] as? String ?? "" }
+  private func value<T>(_ key: String, _ type: AXValueType, _ fallback: T) -> T? {
+    guard let v = values[key], CFGetTypeID(v) == AXValueGetTypeID(),
+      AXValueGetType(v as! AXValue) == type
+    else { return nil }
+    var copy = fallback
+    return withUnsafeMutablePointer(to: &copy) { AXValueGetValue(v as! AXValue, type, $0) } ? copy : nil
+  }
+  var role: String { text("AXRole") }
+  var url: URL? { values["AXURL"] as? URL }
+  var hidden: Bool { values["AXHidden"] as? Bool == true }
+  var bounds: CGRect? {
+    guard let p = value("AXPosition", .cgPoint, CGPoint.zero),
+      let s = value("AXSize", .cgSize, CGSize.zero), s.width > 0, s.height > 0
+    else { return nil }
+    return CGRect(origin: p, size: s)
+  }
+  /// The same words as `AXUIElement.label`.
+  var label: String {
+    for key in ["AXTitle", "AXDescription", "AXHelp", "AXPlaceholderValue"] {
+      let s = text(key).trimmingCharacters(in: .whitespacesAndNewlines)
+      if !s.isEmpty { return String(s.prefix(120)) }
+    }
+    return ["AXStaticText", "AXHeading"].contains(role) ? String(element.text("AXValue").prefix(120)) : ""
+  }
+  var children: [AXUIElement] {
+    let visible = values["AXVisibleChildren"] as? [AXUIElement] ?? []
+    return visible.isEmpty ? (element.attr("AXChildren") as? [AXUIElement] ?? []) : visible
+  }
+}
+
 extension AXUIElement {
   /// What this app shows at a point on screen.
   func element(at point: CGPoint) -> AXUIElement? {
@@ -207,6 +259,8 @@ struct ViewState {
   let frame: CGRect
   /// The web page in this window, if there is one.
   private(set) var page: URL?
+  /// Words on that page below the visible part, in reading order.
+  private(set) var below = [String]()
   /// Whether that page has finished loading.
   private(set) var loaded = true
   private let identity: Int
@@ -256,45 +310,49 @@ struct ViewState {
       var queue = [win]
       var seen = Set<AXUIElement>()
       var pos = 0
-      while pos < queue.count, pos < 2600, interactive.count < 360,
+      while pos < queue.count, pos < 6000, interactive.count < 500,
         ProcessInfo.processInfo.systemUptime - start < budget
       {
         try Task.checkCancellation()
         let el = queue[pos]
         pos += 1
         guard seen.insert(el).inserted else { continue }
-        let role = el.text("AXRole")
+        let node = Glimpse(el)
+        let role = node.role
         guard
           !["AXSheet", "AXDialog", "AXSecureTextField", "AXMenu", "AXMenuBar", "AXPopover"]
             .contains(role)
         else { continue }
         if role == "AXWebArea", page == nil {
-          page = el.attr("AXURL") as? URL
+          page = node.url
           loaded = el.attr("AXLoaded") as? Bool ?? true
         }
         let field = ActionPolicy.fields.contains(role)
         if field && el.protectedField { continue }
         let active = field || ActionPolicy.buttons.contains(role)
         if active
-          || (labels.count < 130
+          || (labels.count < 320
             && ["AXStaticText", "AXHeading", "AXImage", "AXRow", "AXCell"].contains(role))
         {
-          let label = el.label
+          let label = node.label
           let name = label.isEmpty && field ? Self.unnamed : label
           if !name.isEmpty, ActionPolicy.clean(name), !ActionPolicy.sensitive(name),
-            let bounds = el.bounds, rect.intersects(bounds), el.attr("AXHidden") as? Bool != true
+            let bounds = node.bounds, rect.intersects(bounds), !node.hidden
           {
-            let link = role == "AXLink" ? el.attr("AXURL") as? URL : nil
+            let link = role == "AXLink" ? node.url : nil
             let entry = Found(info: Control(0, role, name), element: el, rect: bounds, link: link)
             if active { interactive.append(entry) } else { labels.append(entry) }
+          } else if page != nil, ["AXStaticText", "AXHeading"].contains(role), below.count < 160,
+            name.count > 2, ActionPolicy.clean(name), !ActionPolicy.sensitive(name), !node.hidden,
+            let bounds = node.bounds, bounds.minY >= rect.maxY, bounds.midX > rect.minX, bounds.midX < rect.maxX
+          {
+            below.append(name)
           }
         }
         // Traverse browser accessibility trees, without reading text field values or
         // descending into a field's private text children.
         if field { continue }
-        let kids = el.attr("AXVisibleChildren") as? [AXUIElement] ?? []
-        let children = kids.isEmpty ? (el.attr("AXChildren") as? [AXUIElement] ?? []) : kids
-        queue.append(contentsOf: children.prefix(min(150, max(0, 3400 - queue.count))))
+        queue.append(contentsOf: node.children.prefix(min(200, max(0, 7000 - queue.count))))
       }
     }
     entries = (interactive + labels).enumerated().map { n, item in

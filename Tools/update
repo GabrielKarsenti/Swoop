@@ -25,12 +25,17 @@ stop() {
 }
 start() {
   local before=$(stat -f %m "$report" 2>/dev/null || echo 0)
-  open -g "$app" --args --setup
+  # Right after quitting, macOS can refuse to open the app again for a moment.
+  for i in {1..20}; do
+    open -g "$app" --args --setup 2>/dev/null && break
+    sleep 0.5
+  done
   for i in {1..50}; do
     [[ "$(stat -f %m "$report" 2>/dev/null || echo 0)" != "$before" ]] && break
     sleep 0.2
   done
   sleep 1
+  pgrep -f "^$bin" >/dev/null || { echo 'Swoop did not start. Open it from Applications.' >&2; return 1; }
 }
 codesign --verify --deep --strict "$new"
 Tools/same-identity "$new" "$app"
