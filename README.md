@@ -1,4 +1,4 @@
-# Swoop 2.1
+# Swoop 2.2
 
 Swoop is a local Mac assistant in `~/Applications/Swoop.app`. It starts hidden behind the paper plane. There is no login item, persistent chat window, background listening or automatic screen sharing. The 240 × 36 point pill opens below the icon. Drag its empty surface to move it. Hide and reopen to return to the icon.
 
@@ -11,6 +11,8 @@ Swoop is a local Mac assistant in `~/Applications/Swoop.app`. It starts hidden b
 | Space + S in the empty focused pill, or the mic button | Start the mic. Use again to finish early. |
 | Space + E in the empty focused pill | Stop, clear and hide |
 | Return | Submit typed input |
+| Read an answer | Answers drop down in a box below the pill, up to 320 points tall. Scroll for more, or select text and press Command + C. Short action results stay in the pill. Longer results and errors use the box too. |
+| Type again, use the shortcut again or hide the pill | Remove the answer. Nothing is saved. |
 | Click the paper plane | Open or hide without the global shortcut |
 | Right-click the plane or pill | Modes, Controls, sharing, permissions, Copy response, Read aloud and diagnostics |
 | Click the three dots when a review is pending | Review one proposed action, inspect its target and choose Approve step or Cancel |
@@ -52,7 +54,7 @@ Start in **Auto**. These are command examples. App support depends on the curren
 
 Right-click the paper plane and choose **Enable Right ⌘ ⇧ S…** or **Permissions → Accessibility** to grant Accessibility. Use **Permissions → Microphone** for speech and **Permissions → Screen Recording** for optional window images. Live view requires both Accessibility and Screen Recording. **Permissions → Full Disk Access…** opens System Settings for manual inspection. It does not grant or verify access. This broad permission is optional for the shortcut and can expose sensitive files. Use **Permissions → Recheck** after changing permissions. Opening an app by name and asking a typed question work without these grants.
 
-When macOS requests a relaunch, quit Swoop and reopen `~/Applications/Swoop.app`. An existing permission entry can become stale after an ad-hoc signed rebuild. Check the current copy of Swoop in System Settings → Privacy & Security. Leave permissions for unrelated apps alone. The setup report reflects the standalone launch or last recheck, not an independent check of live speech or apps.
+When macOS requests a relaunch, quit Swoop and reopen `~/Applications/Swoop.app`. An existing permission entry can become stale after an ad-hoc signed rebuild. To keep permissions across later rebuilds, put the hash of a code signing certificate from `security find-identity -v -p codesigning` in `.local/signing-identity` before packaging. The first build signed that way still needs its permissions granted once. Check the current copy of Swoop in System Settings → Privacy & Security. Leave permissions for unrelated apps alone. The setup report reflects the standalone launch or last recheck, not an independent check of live speech or apps.
 
 ## Local runtime
 

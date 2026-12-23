@@ -138,6 +138,29 @@ private let left = chord.union(ShortcutFilter.leftCommand)
   }
 }
 
+@Test func answerDropsBelowThePillAndStaysOnScreen() {
+  for minX: CGFloat in [-1728, 0, 1728] {
+    let bounds = CGRect(x: minX, y: 37, width: 1728, height: 1000)
+    let pill = CGRect(x: minX + 1100, y: 995, width: 240, height: 36)
+    let box = PillLayout.answer(height: 90, by: pill, in: bounds)
+    #expect(box.midX == pill.midX && box.maxY == pill.minY - 6)
+    #expect(box.width == 340 && box.height == 90)
+    #expect(PillLayout.answer(height: 4000, by: pill, in: bounds).height == PillLayout.answerLimit)
+    for x in [bounds.minX, bounds.maxX - 240] {
+      for y in [bounds.minY, bounds.minY + 100, bounds.minY + 400, bounds.maxY - 36] {
+        for height: CGFloat in [10, 90, 4000] {
+          let moved = CGRect(x: x, y: y, width: 240, height: 36)
+          let fitted = PillLayout.answer(height: height, by: moved, in: bounds)
+          #expect(bounds.contains(fitted))
+          #expect(!fitted.intersects(moved))
+        }
+      }
+    }
+    let low = CGRect(x: minX + 700, y: bounds.minY + 6, width: 240, height: 36)
+    #expect(PillLayout.answer(height: 200, by: low, in: bounds).minY == low.maxY + 6)
+  }
+}
+
 @Test func panelVoiceAndHideRequireHoldingSpace() {
   var chord = PanelChord()
   for key: PanelChord.Key in [.s, .s, .e] {

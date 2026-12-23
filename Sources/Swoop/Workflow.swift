@@ -12,6 +12,7 @@ extension Session {
     }
     refresh()
     result = ""
+    answered = false
     Desktop.clear()
     if gate.committed == nil {
       completed = []
@@ -157,6 +158,7 @@ extension Session {
     lastActions.insert(outcome.message, at: 0)
     lastActions = Array(lastActions.prefix(Router.limit))
     completed.append(request.title)
+    answered = false
     result = completed.count > 1 ? "\(completed.count) steps · " + outcome.message : outcome.message
   }
 
@@ -231,6 +233,7 @@ extension Session {
       if !replace {
         let text = try state.readSelection()
         if Rules.normal(task).hasPrefix("read ") {
+          answered = true
           result = text
         } else {
           try await answer(task, id: id, context: text, image: nil, current: current)
@@ -243,7 +246,7 @@ extension Session {
       let text = try selection.read()
       try await answer(
         task + ". Return only the rewritten text, in one line.", id: id,
-        context: text, image: nil, current: current)
+        context: text, image: nil, current: current, shown: false)
       try selection.validate(state)
       recentQA = ""
       return try edit(result, in: state, selection: selection)
@@ -273,8 +276,10 @@ extension Session {
       action: .menu(command), state: state, title: command.rawValue, menuItem: item,
       explicit: explicit, details: "Menu item · " + item.text("AXTitle"))
   }
-  func answer(_ text: String, id: UUID, context: String?, image: ScreenImage?, current: Target?)
-    async throws
+  func answer(
+    _ text: String, id: UUID, context: String?, image: ScreenImage?, current: Target?,
+    shown: Bool = true
+  ) async throws
   {
     try check(id)
     status = "Answering on this Mac…"
@@ -282,6 +287,7 @@ extension Session {
       Request(op: "ask", text: text, context: context, ocr: image?.ocr, image: image?.png))
     try check(id)
     if let current, let image { try image.validate(current) }
+    answered = shown
     result = answer.text ?? ""
   }
 }

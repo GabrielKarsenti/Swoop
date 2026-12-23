@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import Policy
 
-private func tone(_ level: CGFloat) -> NSColor {
+func tone(_ level: CGFloat) -> NSColor {
   let c = level / 255
   return NSColor(srgbRed: c, green: c, blue: c, alpha: 1)
 }
@@ -160,6 +160,7 @@ final class PillView: NSView, NSTextFieldDelegate {
   var onMenu: (() -> NSMenu)?
   var onReview: ((Proposal) -> Void)?
   var onHide: (() -> Void)?
+  var onSync: (() -> Void)?
   override var acceptsFirstResponder: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   init(session: Session) {
@@ -199,7 +200,24 @@ final class PillView: NSView, NSTextFieldDelegate {
     sync()
   }
   required init?(coder: NSCoder) { fatalError() }
+  /// The reply that fits in the bar. While the box holds an answer, the bar keeps the question.
+  private var reply: String {
+    session.result.isEmpty || session.answered && !session.prompt.isEmpty
+      ? session.prompt : session.result
+  }
+  /// Text for the box below, or nil when the bar can show everything.
+  var overflow: String? {
+    guard !editing, !session.recording, session.proposal == nil else { return nil }
+    let message = session.failed ? session.status : session.result
+    guard !message.isEmpty else { return nil }
+    if session.answered && !session.failed { return message }
+    let width = (message as NSString).size(withAttributes: [
+      .font: NSFont.systemFont(ofSize: 12.5, weight: .regular)
+    ]).width
+    return message.contains(where: \.isNewline) || width > input.frame.width - 1 ? message : nil
+  }
   func sync() {
+    defer { onSync?() }
     if session.busy || session.recording || session.proposal != nil { endEditing() }
     var label = "Start voice"
     var state = MicButton.State.ready
@@ -217,12 +235,12 @@ final class PillView: NSView, NSTextFieldDelegate {
       label = "Cancel"
     } else if session.speaking {
       state = .speaking
-      displayText = session.result
+      displayText = reply
       label = "Stop reading"
     } else if session.failed || session.status.hasPrefix("No speech") {
       displayText = session.status
     } else {
-      displayText = session.result.isEmpty ? session.prompt : session.result
+      displayText = reply
     }
     microphone.activity = state
     microphone.setAccessibilityLabel(label)

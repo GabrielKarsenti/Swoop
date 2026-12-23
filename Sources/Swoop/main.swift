@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var observation: AnyCancellable?
   private var pressure: DispatchSourceMemoryPressure?
   lazy var pill = PillView(session: session)
+  lazy var answerBox = AnswerBox(pill: pill)
   private let checking = CommandLine.arguments.contains("--check-shortcuts")
   private var permissionRetry: Timer?
   weak var trackingMenu: NSMenu?
@@ -89,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     pressure?.resume()
     pill.onHide = { [weak self] in self?.hide() }
+    pill.onSync = { [weak self] in self?.answerBox.update() }
     hotkeys.onOpen = { [weak self] in self?.show() }
     hotkeys.onVoice = { [weak self] in self?.toggleVoice() }
     hotkeys.onHide = { [weak self] in self?.hide() }
@@ -120,6 +122,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     hotkeys.resetPanel()
     if session.recording { session.stop() }
   }
+  // The box moves with the pill. Once a drag ends, keep it on screen.
+  func windowDidMove(_ notification: Notification) {
+    NSObject.cancelPreviousPerformRequests(
+      withTarget: self, selector: #selector(settleAnswer), object: nil)
+    perform(#selector(settleAnswer), with: nil, afterDelay: 0.15)
+  }
+  @objc private func settleAnswer() { answerBox.place() }
   @objc func frontChanged() {
     if !checking {
       let previous = hotkeys.available
@@ -165,6 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     session.clear()
     session.target = nil
     pill.sync()
+    answerBox.close()
     panel.orderOut(nil)
   }
   func openingOrigin() -> NSPoint {

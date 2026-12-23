@@ -203,6 +203,11 @@ extension AppDelegate {
     }
     print(
       "escape=pass bothCmdShiftX=pass reviewDismissal=pass topLeftClose=pass sessionCleared=pass")
+    guard await checkAnswerBox() else {
+      print("Answer box failed")
+      return false
+    }
+    print("answerBox=pass")
     if let chrome = AppInventory.identify(URL(fileURLWithPath: "/Applications/Google Chrome.app")) {
       let proposal = session.launch(chrome)
       guard proposal.decision.disposition(autoApprove: true) == .run(approved: true),
@@ -216,6 +221,51 @@ extension AppDelegate {
     }
     print("PASS")
     return true
+  }
+
+  /// Drive the real pill and box with fixture text. No model runs.
+  private func checkAnswerBox() async -> Bool {
+    let box = answerBox
+    box.panel.alphaValue = 0
+    defer { box.panel.alphaValue = 1 }
+    func settle() async { try? await Task.sleep(for: .milliseconds(60)) }
+    func open(_ result: String, answered: Bool) async {
+      show()
+      session.prompt = "Fixture question"
+      pill.endEditing()
+      session.answered = answered
+      session.result = result
+      await settle()
+    }
+    let long = String(repeating: "A fixture sentence that needs more than one line. ", count: 60)
+    await open(long, answered: true)
+    guard box.panel.isVisible, box.panel.parent === panel, box.message == long,
+      box.panel.frame.maxY == panel.frame.minY - 6,
+      box.panel.frame.height == PillLayout.answerLimit, box.height > PillLayout.answerLimit
+    else { return false }
+    // Asking again removes the previous answer.
+    show()
+    await settle()
+    guard !box.panel.isVisible, box.message.isEmpty, pill.hasTypingFocus else { return false }
+    await open("144", answered: true)
+    guard box.panel.isVisible, box.message == "144" else { return false }
+    hide()
+    guard !box.panel.isVisible, box.message.isEmpty, session.result.isEmpty else { return false }
+    await open("Opened Finder.", answered: false)
+    guard !box.panel.isVisible else { return false }
+    hide()
+    await open(long, answered: false)
+    guard box.panel.isVisible, box.message == long else { return false }
+    hide()
+    show()
+    pill.endEditing()
+    session.failed = true
+    session.status = "Review a long error that would otherwise be cut off in the bar."
+    await settle()
+    let shown = box.panel.isVisible && box.message == session.status
+    session.failed = false
+    hide()
+    return shown && !box.panel.isVisible && box.message.isEmpty
   }
 
   /// Run the real parser, app lookup, proposal gate and queue against a

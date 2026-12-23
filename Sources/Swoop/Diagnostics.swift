@@ -237,6 +237,33 @@ enum Diagnostics {
       try rep.representation(using: .png, properties: [:])?.write(
         to: area.appendingPathComponent("pill-" + state + ".png"))
     }
+    let box = AnswerBox(pill: panel)
+    for (name, sample) in [
+      ("short", "12 times 12 is 144."),
+      (
+        "medium",
+        "A heat pump moves heat instead of making it. A refrigerant absorbs heat outside, a compressor raises its temperature, and a coil releases that heat indoors."
+      ),
+      (
+        "long",
+        (1...30).map { "\($0). A sample line that is long enough to wrap in the box." }
+          .joined(separator: "\n")
+      ),
+    ] {
+      box.fill(sample)
+      let frame = PillLayout.answer(
+        height: box.height, by: NSRect(x: 600, y: 900, width: 240, height: 36),
+        in: NSRect(x: 0, y: 0, width: 1440, height: 950))
+      box.panel.setContentSize(frame.size)
+      box.surface.layoutSubtreeIfNeeded()
+      guard let rep = box.surface.bitmapImageRepForCachingDisplay(in: box.surface.bounds) else {
+        throw Problem("Missing answer render.")
+      }
+      box.surface.cacheDisplay(in: box.surface.bounds, to: rep)
+      try rep.representation(using: .png, properties: [:])?.write(
+        to: area.appendingPathComponent("answer-" + name + ".png"))
+      print("answer-\(name) text=\(box.height) box=\(frame.height)")
+    }
     let review = ReviewController(
       Proposal(
         action: .insert("A sample line."), state: nil,

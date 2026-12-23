@@ -5,14 +5,17 @@ if [[ ${1:-} != --skip-build ]]; then
   swift build -c release --disable-automatic-resolution
 fi
 app="$HOME/Library/Application Support/Swoop/build/Swoop.app"
+# Ad-hoc by default. A certificate keeps the same identity across rebuilds.
+identity=-
+[[ -s .local/signing-identity ]] && identity="$(<.local/signing-identity)"
 mkdir -p "$app/Contents/"{Resources,MacOS}
 for program in Swoop VoiceWorker; do
   /usr/bin/install -m 755 ".build/release/$program" "$app/Contents/MacOS/$program"
 done
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/{infer.py,worker.sb,Swoop.icns} "$app/Contents/Resources/"
-codesign --force --sign - --identifier local.swoop.assistant.speech "$app/Contents/MacOS/VoiceWorker"
-codesign --force --sign - "$app"
+codesign --force --sign "$identity" --identifier local.swoop.assistant.speech "$app/Contents/MacOS/VoiceWorker"
+codesign --force --sign "$identity" "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
 plutil -lint "$app/Contents/Info.plist"
 if [[ ${2:-} == --install ]]; then

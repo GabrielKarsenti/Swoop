@@ -28,6 +28,8 @@ final class Session: ObservableObject {
   @Published var mode = Mode.auto
   @Published var prompt = ""
   @Published var result = ""
+  /// The result is a reply to read, not a short action report.
+  var answered = false
   @Published var status = "Ready on this Mac"
   @Published var busy = false
   @Published var recording = false
@@ -158,6 +160,7 @@ final class Session: ObservableObject {
     isOpen = false
     stop("Ready on this Mac", preserveCache: true)
     result = ""
+    answered = false
     prompt = ""
     recentQA = ""
     lastActions = []
