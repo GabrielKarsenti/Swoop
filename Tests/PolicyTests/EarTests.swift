@@ -89,11 +89,9 @@ private func ear() -> Ear {
   #expect(say(&ear, "scratch that") == [.scratch])
   #expect(say(&ear, "clean that up") == [.tidy])
   #expect(ear.typing)
-  // Sending stays with the user.
-  guard case .manual = say(&ear, "send it").first else {
-    Issue.record("Sending must stay manual")
-    return
-  }
+  // Sending ends the text, then waits for the countdown.
+  var sender = ear
+  #expect(say(&sender, "send it") == [.doneTyping, .yes(delete: false)])
   #expect(say(&ear, "open chrome") == [.doneTyping, .command("open chrome", done: [])])
   _ = say(&ear, "type hello again")
   #expect(typed(say(&ear, "swoop should be faster")) == " Swoop should be faster")
@@ -309,19 +307,19 @@ private func ear() -> Ear {
   #expect(memory.spots.isEmpty)
 }
 
-@Test func chromeHasWiderAccess() {
+@Test func namedButtonsNeedTheirName() {
   let chrome = "com.google.Chrome"
   func decide(_ label: String, explicit: Bool = true, bundle: String = "com.google.Chrome") -> ActionPolicy.Decision {
     ActionPolicy.decide(.press(1), bundle: bundle, controls: [Control(1, "AXButton", label)], explicit: explicit, quick: true)
   }
   for label in ["Save", "Download", "Continue", "Reply", "Done", "Close"] {
     #expect(decide(label) == .review)
-    // A model can never choose these by itself, and other apps keep the narrow list.
+    // A model can never choose these by itself.
     #expect(decide(label, explicit: false) == .blocked)
-    #expect(decide(label, bundle: "com.apple.Safari") == .blocked)
+    #expect(decide(label, bundle: "com.apple.Notes") == .review)
   }
   for label in ["Send", "Delete", "Post", "Submit"] {
-    // Auto-approve doesn't cover these: they always wait for a click.
+    // Auto-approve doesn't cover these: they always wait for a spoken yes or a click.
     #expect(decide(label).disposition(autoApprove: true) == .review)
     #expect(decide(label, explicit: false) == .blocked)
   }
@@ -451,4 +449,119 @@ private func ear() -> Ear {
     #expect(Lessons(markdown: note).route(for: question)?.host == "example.org")
   }
   #expect(Lessons.route("inbox", "go to example.org") == nil)
+}
+
+@Test func theWholeSentenceCorrectsWhatWasTyped() {
+  var ear = Ear()
+  ear.startTyping()
+  // Two words could still become a command, so they wait for the third.
+  #expect(ear.hear("Add a", at: 1, ended: false) == [])
+  #expect(ear.hear("Add a blue", at: 1.2, ended: false) == [.text("Add a")])
+  #expect(ear.hear("Add a blue door.", at: 2, ended: true) == [.text(" blue door."), .pause])
+  #expect(ear.hear("I'm that", at: 3, ended: false) == [])
+  #expect(ear.hear("Scratch that.", at: 4, ended: true) == [.scratch])
+  // A command that first sounded like three words takes them back.
+  #expect(ear.hear("Is crash that", at: 4.5, ended: false) == [.text(" Is crash")])
+  #expect(ear.hear("Scratch that.", at: 5, ended: true) == [.fix(9, ""), .scratch])
+  #expect(ear.typing)
+  // A wrong word in the middle is replaced, and the words before it stay.
+  #expect(ear.hear("Paint the wool", at: 5, ended: false) == [.text(" Paint the")])
+  #expect(ear.hear("Paint the wool red", at: 6, ended: false) == [.text(" wool")])
+  #expect(ear.hear("Paint the wall red.", at: 7, ended: true) == [.fix(3, "all red."), .pause])
+  // Nothing changed, so nothing is taken back.
+  #expect(ear.hear("Then stop and", at: 8, ended: false) == [.text(" Then stop")])
+  #expect(ear.hear("Then stop and rest.", at: 9, ended: true) == [.text(" and rest."), .pause])
+  #expect(ear.hear("Stop typing.", at: 10, ended: true) == [.doneTyping])
+}
+
+@Test func chattyRequestsGoToTheBrainWhole() throws {
+  var ear = Ear()
+  let words = "Hey, can you pull up Claude, start a new session, and write a prompt telling it to clean the sidebar?"
+  // Nothing is typed on a guess while the first half is unclear.
+  #expect(ear.hear("Hey, can you pull up Claude, start a new session, and write a prompt telling it to clean", at: 3, ended: false).allSatisfy {
+    if case .early = $0 { return true } else { return false }
+  })
+  let events = ear.hear(words, at: 5, ended: true)
+  guard case .command(words, _)? = events.last else {
+    Issue.record("\(events)")
+    return
+  }
+  // A clear first half still works right away.
+  var quick = Ear()
+  _ = quick.hear("Hey can you open Claude and write a prompt that says", at: 1, ended: false)
+  let typed = quick.hear("Hey can you open Claude and write a prompt that says fix the door now", at: 2, ended: false)
+  #expect(typed.contains(.write([.app("Claude")], field: "prompt")) || quick.typing)
+  #expect(try Router.route("pull up Claude", spoken: true) == Router.route("open Claude", spoken: true))
+}
+
+@Test func sendItInTheSameBreath() {
+  var ear = Ear()
+  ear.startTyping()
+  _ = ear.hear("Add a footer, send", at: 1, ended: false)
+  let events = ear.hear("Add a footer, send it.", at: 2, ended: true)
+  #expect(Array(events.suffix(2)) == [.doneTyping, .yes(delete: false)])
+  #expect(!ear.typing)
+  // Part of the sentence stays text.
+  var other = Ear()
+  other.startTyping()
+  #expect(other.hear("Finish the letter and send it.", at: 1, ended: true) == [.text("Finish the letter and send it."), .pause])
+  other.endTyping()
+  other.startTyping()
+  #expect(other.hear("It's ready, don't send it.", at: 2, ended: true).last == .pause)
+}
+
+@Test func scratchThatWorksInTheMiddleOfABreath() {
+  func typed(_ parts: [String], before: String = "") -> (String, [Heard]) {
+    var ear = Ear()
+    ear.startTyping()
+    var text = ""
+    var past = [String]()
+    var all = [Heard]()
+    for (i, part) in parts.enumerated() {
+      let words = part.split(separator: " ").map(String.init)
+      for n in 1...words.count {
+        let ended = n == words.count
+        for event in ear.hear(words.prefix(n).joined(separator: " "), at: Double(i) * 20 + Double(n) * 0.2, ended: ended) {
+          all.append(event)
+          switch event {
+          case .text(let more): text += more
+          case .fix(let count, let more): text = text.dropLast(count) + more
+          case .pause: past.append(text)
+          case .scratch:
+            _ = past.popLast()
+            text = past.last ?? ""
+          default: break
+          }
+        }
+      }
+    }
+    return (text.trimmingCharacters(in: .whitespaces), all)
+  }
+  #expect(typed(["The quick fox jumps. Scratch that. The slow fox sleeps."]).0 == "The slow fox sleeps.")
+  #expect(typed(["The quick fox jumps, scratch that, the slow fox sleeps."]).0.lowercased() == "the slow fox sleeps.")
+  // Only the last sentence goes.
+  #expect(typed(["Paint the door. Make it blue. Scratch that. Make it red."]).0 == "Paint the door. Make it red.")
+  #expect(typed(["Paint the door. Make it blue. Scratch that."]).0 == "Paint the door.")
+  // It reaches back to what was said before the pause.
+  #expect(typed(["Paint the door blue.", "Scratch that. Paint the wall red."]).0 == "Paint the wall red.")
+  let both = typed(["Paint the door blue.", "Scratch that. Stop typing."])
+  #expect(both.0 == "" && both.1.last == .doneTyping)
+  // Inside a sentence it is text.
+  #expect(typed(["Try to scratch that itch with a stick."]).0 == "Try to scratch that itch with a stick.")
+}
+@Test func askingForSomethingIsNotTheTextItself() {
+  func match(_ text: String) -> Dictation.Match {
+    Dictation.match(text.split(separator: " ").map(String.init), ended: true)
+  }
+  for text in [
+    "write a prompt asking for three dinner ideas", "write a prompt that asks how the login works",
+    "write a prompt asking claude what the weather is like",
+  ] {
+    #expect(match(text) == .none, "\(text)")
+  }
+  if case .found(let found) = match("write a prompt asking it to add a footer") {
+    #expect(found.start == 6)
+  } else {
+    Issue.record("asking it to … gives the words")
+  }
 }

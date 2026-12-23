@@ -19,6 +19,10 @@ REPOS = {
         "FluidInference/parakeet-realtime-eou-120m-coreml",
         "40a23f4c0b333aa17ad8c0f2ea47ec2347f2f355",
     ),
+    "parakeet-ultra": (
+        "FluidInference/parakeet-ultra-coreml",
+        "95eaa59a39d4394f047a4dc5cce480388a60d1b6",
+    ),
     "kokoro": (
         "FluidInference/kokoro-82m-coreml",
         "2a6fab11d9a58509115c37b56a82a1b3357893b9",
@@ -38,6 +42,12 @@ def include(which, path):
             "tokenizer.model",
             "metadata.json",
             "160ms/vocab.json",
+        }
+    if which == "parakeet-ultra":
+        return ".mlmodelc/" in path or path in {
+            "config.json",
+            "parakeet_vocab.json",
+            "parakeet_v3_vocab.json",
         }
     if path.startswith("ANE/"):
         return path in {"ANE/vocab.json", "ANE/af_heart.bin"} or (

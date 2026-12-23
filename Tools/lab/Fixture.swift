@@ -1,0 +1,181 @@
+import AppKit
+import WebKit
+
+/// Stand-ins for Claude and Chrome, so tests never touch the real ones. The bundle
+/// identifier decides which one this copy is. Pages are made up.
+let chrome = Bundle.main.bundleIdentifier == "local.swoop.fixture.chrome"
+let style = """
+  <style>body{font:14px -apple-system;margin:0;color:#222}nav{position:fixed;left:0;top:0;bottom:0;width:210px;background:#eee;padding:12px}
+  main{margin-left:240px;padding:20px}#box{position:fixed;left:260px;right:40px;bottom:46px;min-height:44px;border:1px solid #999;border-radius:12px;padding:12px}
+  #bar{position:fixed;left:260px;right:40px;bottom:10px}button,a{margin:4px}[role=row]{display:block;padding:7px;border-bottom:1px solid #ddd}
+  #low{position:fixed;bottom:12px;left:12px}</style>
+  """
+func chat(_ title: String) -> String {
+  style + """
+    <title>\(title)</title><nav><button>Hide sidebar</button><br><button role=tab onclick="say('Chats')">Chats</button><button role=tab onclick="say('Code')">Code</button><br>
+    <button onclick="document.getElementById('log').innerHTML='';box.innerText='';say('New session')">New session</button><p><button>Fix login bug</button><p><button>Plan spring schedule</button>
+    <button id=low>Search</button></nav><main><h2 id=state>\(title)</h2><div id=log></div></main>
+    <div id=box contenteditable=true role=textbox aria-multiline=true aria-label="Prompt"></div>
+    <div id=bar><button>Add files</button><button aria-haspopup=menu>Opus 5.6</button><button style="float:right" onclick="send()">Send</button></div>
+    <script>const box=document.getElementById('box');function say(t){document.getElementById('state').innerText=t;document.title=t}
+    function send(){const t=box.innerText.trim();if(!t)return;const p=document.createElement('p');p.innerText='You: '+t;document.getElementById('log').append(p);box.innerText=''}
+    box.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}})</script>
+    """
+}
+func page(_ url: URL) -> String {
+  let place = (url.host ?? "") + url.path
+  if place.hasPrefix("claude.ai/settings/usage") {
+    return style + "<title>Usage</title><nav><a href='https://claude.ai/new'>Back</a><br><a href='https://claude.ai/settings/general'>General</a><br><a href='https://claude.ai/settings/usage'>Usage</a></nav><main><h1>Usage</h1><h2>Current session</h2><p>37% used</p><p>Resets in 2 hr 14 min</p><h2>All models, this week</h2><p>62% used</p><p>Resets Sunday 9:00 PM</p></main>"
+  }
+  if place.hasPrefix("claude.ai") { return chat("Claude") }
+  if place.hasPrefix("mail.google.com") {
+    let open = url.fragment?.contains("msg") == true
+    return style + """
+      <title>Inbox</title><nav><button onclick="document.getElementById('compose').hidden=false">Compose</button><br><a href='#inbox' onclick="document.title='Inbox';document.getElementById('list').hidden=false;document.getElementById('mail').innerHTML=''">Inbox 2 unread</a><br><a href='#starred' onclick="document.title='Starred'">Starred</a><br><a href='#sent'>Sent</a></nav>
+      <main><input aria-label="Search mail" type=search size=50><div id=list>
+      <div role=row tabindex=0 onclick="go('Maya Chen','The lab report draft is attached. Can you check figure 3 before Friday?')">Maya Chen, Lab report draft, 9:14 PM</div>
+      <div role=row tabindex=0 onclick="go('Housing Office','Room selection opens January 8 at 9 AM.')">Housing Office, Room selection dates, 6:02 PM</div>
+      <div role=row tabindex=0 onclick="go('GitHub','Build passed.')">GitHub, Build passed, 4:40 PM</div></div><div id=mail></div>
+      <div id=compose hidden><h3>New message</h3><input aria-label="To recipients"><input aria-label="Subject"><div contenteditable=true role=textbox aria-multiline=true aria-label="Message Body" style="border:1px solid #999;min-height:80px"></div><button onclick="document.getElementById('compose').innerHTML='Message sent'">Send</button><button>Discard draft</button></div></main>
+      <script>function go(a,b){document.title=a;document.getElementById('list').hidden=true;document.getElementById('mail').innerHTML='<h2>'+a+'</h2><p>'+b+'</p><button onclick="document.getElementById(\\'reply\\').hidden=false;document.getElementById(\\'body\\').focus()">Reply</button><button>Delete</button><div id=reply hidden><div id=body contenteditable=true role=textbox aria-multiline=true aria-label="Message Body" style="border:1px solid #999;min-height:80px;margin:8px"></div><button onclick="document.getElementById(\\'reply\\').innerHTML=\\'Message sent\\'">Send</button></div>'}</script>
+      """ + (open ? "" : "")
+  }
+  if place.contains("canvas") {
+    return style + "<title>Dashboard</title><nav><a href='#'>Account</a><br><a href='#'>Dashboard</a><br><a href='#'>Calendar</a></nav><main><h1>Dashboard</h1><a href='#chem'>Chemistry 101</a><h2>To do</h2><p>Problem set 9, Chemistry 101, due December 26 at 11:59 PM</p></main>"
+  }
+  if place.contains("figma") {
+    // Nothing here has a label, so it can only be used by looking.
+    return """
+      <title>Board</title><body style="margin:0"><canvas id=c width=900 height=520></canvas><script>const c=document.getElementById('c'),x=c.getContext('2d');
+      const parts=[['#2a9d4a','Start',120,140],['#c0392b','Stop',420,140],['#2c6fbb','Zoom',120,340],['#888','Settings',420,340]];
+      function draw(){x.fillStyle='#fff';x.fillRect(0,0,900,520);x.font='22px -apple-system';for(const [k,n,a,b] of parts){x.fillStyle=k;x.beginPath();x.roundRect(a,b,190,80,18);x.fill();x.fillStyle='#fff';x.fillText(n,a+60,b+48)}}
+      draw();c.onclick=e=>{for(const [k,n,a,b] of parts)if(e.offsetX>a&&e.offsetX<a+190&&e.offsetY>b&&e.offsetY<b+80){document.title=n+' pressed';x.fillStyle='#000';x.fillText(n+' is on',300,480)}}</script>
+      """
+  }
+  if place.hasPrefix("www.google.com/search") {
+    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value ?? ""
+    return style + "<title>\(query) - Google Search</title><main><input aria-label=Search type=search size=50 value=''><h3><a href='https://en.wikipedia.org/wiki/Test'>\(query): encyclopedia</a></h3><p>A short made-up result about \(query).</p></main>"
+  }
+  return style + "<title>\(url.host ?? "Page")</title><main><h1>\(url.host ?? "Page")</h1><p>A made-up page.</p><a href='https://\(url.host ?? "example.com")/about'>About</a></main>"
+}
+
+final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
+  var window: NSWindow!
+  let web = WKWebView()
+  let address = NSTextField()
+  func load(_ url: URL) {
+    if chrome { address.stringValue = url.absoluteString }
+    web.loadHTMLString(chrome ? page(url) : chat("New chat"), baseURL: url)
+  }
+  func applicationDidFinishLaunching(_ note: Notification) {
+    let bar = NSMenu()
+    for (title, items) in [
+      ("Fixture", [("Quit", "q")]), ("File", [("New Tab", "t"), ("New Window", "n"), ("Close Tab", "w")]),
+      ("Edit", [("Undo", "z"), ("Copy", "c"), ("Paste", "v"), ("Select All", "a")]), ("View", [("Reload This Page", "r")]),
+    ] {
+      let item = NSMenuItem()
+      let menu = NSMenu(title: title)
+      for (name, key) in items {
+        let action =
+          name == "Quit" ? #selector(NSApplication.terminate(_:)) : name == "Paste"
+            ? #selector(NSText.paste(_:)) : name == "Copy" ? #selector(NSText.copy(_:)) : name == "Select All"
+              ? #selector(NSText.selectAll(_:)) : name == "Undo" ? Selector(("undo:")) : #selector(menuUsed(_:))
+        menu.addItem(withTitle: name, action: action, keyEquivalent: key)
+      }
+      item.submenu = menu
+      item.title = title
+      bar.addItem(item)
+    }
+    NSApp.mainMenu = bar
+    window = NSWindow(
+      contentRect: NSRect(x: 180, y: 140, width: 1150, height: 720),
+      styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.title = chrome ? "New Tab" : "Claude"
+    let top: CGFloat = chrome ? 64 : 0
+    let view = window.contentView!
+    web.frame = NSRect(x: 0, y: 0, width: view.bounds.width, height: view.bounds.height - top)
+    web.autoresizingMask = [.width, .height]
+    web.navigationDelegate = self
+    titles = web.observe(\.title) { [weak self] web, _ in
+      if let title = web.title, !title.isEmpty { self?.window.title = title }
+    }
+    view.addSubview(web)
+    if chrome {
+      address.frame = NSRect(x: 90, y: view.bounds.height - 30, width: 800, height: 24)
+      address.autoresizingMask = [.minYMargin, .width]
+      address.setAccessibilityLabel("Address and search bar")
+      address.target = self
+      address.action = #selector(visit)
+      view.addSubview(address)
+      var x: CGFloat = 8
+      for (name, tag) in [("Back", 0), ("Reload", 0)] {
+        let button = NSButton(title: name, target: self, action: #selector(menuUsed(_:)))
+        button.tag = tag
+        button.frame = NSRect(x: x, y: view.bounds.height - 31, width: 40, height: 24)
+        button.autoresizingMask = [.minYMargin]
+        view.addSubview(button)
+        x += 40
+      }
+      x = 8
+      for name in ["Gmail", "Canvas", "GitHub", "Claude"] {
+        let button = NSButton(title: name, target: self, action: #selector(bookmark(_:)))
+        button.frame = NSRect(x: x, y: view.bounds.height - 60, width: 80, height: 24)
+        button.autoresizingMask = [.minYMargin]
+        view.addSubview(button)
+        x += 84
+      }
+    }
+    load(URL(string: chrome ? "https://www.example.com/start" : "https://claude.ai/desktop")!)
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+  func application(_ application: NSApplication, open urls: [URL]) {
+    for url in urls {
+      // swoopfixture://go?u=https%3A…
+      if let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value,
+        let page = URL(string: raw)
+      {
+        load(page)
+      }
+    }
+    window?.makeKeyAndOrderFront(nil)
+  }
+  @objc func menuUsed(_ sender: Any) {
+    let name = (sender as? NSMenuItem)?.title ?? (sender as? NSButton)?.title ?? ""
+    if name == "New Tab" { load(URL(string: "https://www.example.com/newtab")!) }
+  }
+  @objc func bookmark(_ sender: NSButton) {
+    let places = [
+      "Gmail": "https://mail.google.com/mail/u/0/#inbox", "Canvas": "https://canvas.example.edu/",
+      "GitHub": "https://github.com/", "Claude": "https://claude.ai/new",
+    ]
+    load(URL(string: places[sender.title]!)!)
+  }
+  @objc func visit() {
+    let text = address.stringValue.trimmingCharacters(in: .whitespaces)
+    guard !text.isEmpty else { return }
+    if text.contains("."), !text.contains(" "), let url = URL(string: text.hasPrefix("http") ? text : "https://" + text) {
+      load(url)
+    } else {
+      var parts = URLComponents(string: "https://www.google.com/search")!
+      parts.queryItems = [URLQueryItem(name: "q", value: text)]
+      load(parts.url!)
+    }
+  }
+  func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    if action.navigationType == .linkActivated, let url = action.request.url, url.fragment == nil {
+      decisionHandler(.cancel)
+      load(url)
+    } else {
+      decisionHandler(.allow)
+    }
+  }
+  var titles: NSKeyValueObservation?
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let delegate = App()
+app.delegate = delegate
+app.run()

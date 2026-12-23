@@ -151,7 +151,8 @@ public struct LayoutMemory: Codable, Equatable, Sendable {
   ) {
     let phrase = Rules.normal(said)
     // Long or private-looking names don't belong in a layout file.
-    guard !phrase.isEmpty, phrase.count <= 40, label.count <= 60, Lessons.savable(label),
+    guard !phrase.isEmpty, phrase.count <= 40, phrase.split(separator: " ").count <= 4,
+      label.count <= 60, Lessons.savable(label),
       Lessons.savable(said), window.width > 0, window.height > 0
     else { return }
     let old = spots[Self.key(said, bundle)]
@@ -160,6 +161,12 @@ public struct LayoutMemory: Codable, Equatable, Sendable {
       width: window.width, height: window.height, hits: (old?.hits ?? 0) + 1, used: date)
     if spots.count > Self.limit, let oldest = spots.min(by: { $0.value.used < $1.value.used }) {
       spots[oldest.key] = nil
+    }
+  }
+  /// A whole sentence isn't the name of a button.
+  public mutating func tidy() {
+    spots = spots.filter { key, _ in
+      (key.split(separator: "|").last?.split(separator: " ").count ?? 9) <= 4
     }
   }
   public mutating func forget(_ said: String, in bundle: String) {

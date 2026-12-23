@@ -62,6 +62,17 @@ extension Session {
     }
   }
 
+  #if LAB
+    /// Listen to a recording instead of the microphone.
+    func hear(_ stream: AsyncStream<Microphone.Chunk>) {
+      let token = UUID()
+      utterance = token
+      recording = true
+      hearing = Task { await follow(stream, token, once: false) }
+      onYield?()
+    }
+  #endif
+
   /// Turn the mic off. Words already spoken still finish.
   func release() {
     guard recording else { return }
@@ -73,9 +84,10 @@ extension Session {
   private func follow(_ stream: AsyncStream<Microphone.Chunk>, _ token: UUID, once: Bool) async {
     let apps = await Task.detached { Set(AppInventory.installed().map { Rules.normal($0.name) }) }
       .value
+    let vault = mind.vault
     var ear = Ear(eager: eagerness) { name in
       apps.contains(Rules.normal(name)) || apps.contains("google " + Rules.normal(name))
-        || Sites.find(name) != nil
+        || Sites.find(name) != nil || vault.note(named: name)?.bundle != nil
     }
     var seconds = 0.0
     var said = false
@@ -109,8 +121,23 @@ extension Session {
           lostBox = false
           ear.endTyping()
         }
+        if openBox, typist != nil {
+          openBox = false
+          ear.startTyping()
+        }
+        // Right after a request, or in the middle of one, the next words are for Swoop too.
+        if !ear.typing,
+          pursuit != nil || proposal != nil || ProcessInfo.processInfo.systemUptime - lastDone < 8
+        {
+          ear.attend()
+        }
         if heard != text { heard = text }
-        take(ear.hear(text, at: seconds, ended: ended && !text.isEmpty))
+        let events = ear.hear(text, at: seconds, ended: ended && !text.isEmpty)
+        #if LAB
+          if ended, !text.isEmpty { Lab.sent.append(String(format: "heard %.1f s: ", seconds) + text) }
+          for event in events { Lab.sent.append(String(format: "  %.1f s ", seconds) + "\(event)") }
+        #endif
+        take(events)
         if ended, !text.isEmpty {
           said = true
           heard = ""
@@ -147,7 +174,7 @@ extension Session {
   func take(_ events: [Heard]) {
     for event in events {
       switch event {
-      case .stop: cancelAction("Stopped. Still listening.")
+      case .stop: cancelAction(recording ? "Stopped. Still listening." : "Stopped")
       case .sleep:
         release()
         if !busy {
@@ -155,9 +182,9 @@ extension Session {
           status = "Microphone off"
         }
       case .ignored: break
-      case .manual(let message):
-        answered = false
-        result = message
+      case .yes(let delete) where pursuit != nil && proposal == nil: steer(delete ? "delete it" : "send it")
+      case .early where pursuit != nil: break
+      case .command(let text, _) where pursuit != nil && !Rules.isStop(text): steer(text)
       default:
         work.append(event)
         pump()
@@ -171,13 +198,105 @@ extension Session {
       pumping = nil
     }
   }
+  /// Something said while the brain is working changes what it does next.
+  private func steer(_ text: String) {
+    steering.append(mind.vault.fix(text))
+    guard proposal != nil, !busy else { return }
+    // It was waiting for “send it” and got a change instead.
+    expiry?.cancel()
+    proposal = nil
+    pursuit?.outdated()
+    let id = begin("Changing that…")
+    job = Task { do { try await advance(id) } catch { fail(error, id) } }
+  }
   /// A new request replaces a step that was waiting for approval.
   private func dismissReview() {
     guard proposal != nil else { return }
     expiry?.cancel()
     proposal = nil
     sequence = []
+    endPursuit()
     Desktop.clear()
+  }
+
+  /// “Send it” or “delete it”: show what is about to happen, count down, then do it.
+  func confirm(delete: Bool) async {
+    guard !busy else { return }
+    let waiting = proposal
+    if delete, waiting == nil {
+      prompt = "delete it"
+      submit(spoken: true)
+      await job?.value
+      return
+    }
+    if let waiting, (waiting.yes == .delete) != delete {
+      status =
+        waiting.yes == nil
+        ? "Click Approve for this one." : waiting.yes == .delete
+          ? "This deletes something. Say “delete it”." : "This sends something. Say “send it”."
+      return
+    }
+    refresh()
+    expiry?.cancel()
+    proposal = nil
+    if waiting == nil {
+      sequence = []
+      completed = []
+      expectedPID = target?.pid
+      expectedWindow = nil
+      goal = ""
+    }
+    let id = begin("Checking…", timeout: waiting == nil ? 60 : 150)
+    job = Task {
+      do {
+        var step: Proposal
+        if let waiting, waiting.action != .send {
+          step = waiting
+        } else {
+          // The last typed words may still be on their way to the box.
+          if waiting == nil, let current = target {
+            var seen = Desktop.pending(in: current)?.text
+            for _ in 0..<8 {
+              try await Task.sleep(for: .milliseconds(120))
+              let now = Desktop.pending(in: current)?.text
+              if now == seen { break }
+              seen = now
+            }
+          }
+          step = try await letter(id, expecting: waiting?.details)
+        }
+        answered = true
+        result = (delete ? "Deleting" : "Sending") + " in " + step.targetName + ":\n\n" + step.details
+        for second in [3, 2, 1] {
+          status = (delete ? "Deleting" : "Sending") + " in \(second)… Say stop to cancel."
+          try await Task.sleep(for: .seconds(1))
+          try check(id)
+        }
+        refresh()
+        if step.action == .send { step = try await letter(id, expecting: step.details) }
+        try await attempt(step, approved: true, id: id)
+        lastTyped = nil
+        try await advance(id)
+      } catch { fail(error, id) }
+    }
+    await job?.value
+  }
+  /// What “send it” would send right now. It must be the text the user saw.
+  private func letter(_ id: UUID, expecting: String?) async throws -> Proposal {
+    guard let current = target, current.eligible, current.valid, access else {
+      throw Problem("I can’t send from here.")
+    }
+    let view = try await snapshot(current, false)
+    try check(id)
+    guard var field = Desktop.pending(in: current) else {
+      throw Problem("Click into the message first, then say “send it”.")
+    }
+    if field.text.isEmpty, let lastTyped, lastTyped.pid == current.pid { field.text = lastTyped.text }
+    guard !field.text.isEmpty else { throw Problem("There’s nothing written to send.") }
+    if let expecting, expecting != field.text {
+      throw Problem("The text changed, so I didn’t send it. Say “send it” again.")
+    }
+    return sending(in: current, view: view, field: field, key: Key("return")!)
   }
 
   private func perform(_ event: Heard) async {
@@ -188,11 +307,12 @@ extension Session {
       earlyFailed = failed || proposal != nil
     case .command(let text, let done):
       defer { earlyFailed = false }
-      // The first step failed and said why. The rest depended on it.
-      guard !earlyFailed else { return }
+      // The first step failed and said why. The rest depended on it, unless the brain can help.
+      let stuck = earlyFailed && failed && canThink
+      guard !earlyFailed || stuck else { return }
       dismissReview()
       prompt = text
-      submit(done: done, spoken: true)
+      submit(done: stuck ? [] : done, spoken: true)
       await job?.value
     case .write(let steps, let field):
       defer { earlyFailed = false }
@@ -208,12 +328,16 @@ extension Session {
       await job?.value
       if typist == nil { lostBox = true }
     case .text(let text): await typing { try await $0.type(text) }
+    case .fix(let count, let text): await typing { try await $0.fix(count, text) }
     case .pause: typist?.mark()
+    case .yes(let delete): await confirm(delete: delete)
     case .scratch: await typing { try await $0.scratch() }
     case .tidy: await tidy()
     case .doneTyping:
       guard let typist else { return }
       self.typist = nil
+      openBox = false
+      if !typist.total.isEmpty { lastTyped = (typist.target.pid, typist.total.trimmingCharacters(in: .whitespaces)) }
       answered = false
       result = typist.summary
       status = "Ready on this Mac"
@@ -230,6 +354,8 @@ extension Session {
     learned = ""
     completed = []
     finding = nil
+    endPursuit()
+    mind.refresh()
     expectedPID = target?.pid
     expectedWindow = nil
     goal = ""
@@ -268,20 +394,34 @@ extension Session {
     guard let typist, !typist.total.isEmpty else { return }
     let id = begin("Cleaning that up…")
     do {
-      let reply = try await think(
-        Request(
-          op: "ask",
-          text:
-            "Rewrite this dictated text with correct punctuation, capitals and obvious mishearings fixed. Keep the wording and every idea. Return only the text, in one line.",
-          context: typist.total))
+      let task =
+        "Rewrite this dictated text with correct punctuation, capitals and obvious mishearings fixed. Keep the wording and every idea. Return only the text, in one line."
+      var clean = ""
+      if canThink {
+        let reply = try await brain.ask(
+          "SAID: " + task + " Put it in \"say\", with no steps.\nTEXT: " + typist.total) { _ in }
+        clean = Plan(reply)?.say ?? ""
+        brain.fresh()
+      } else {
+        clean = try await think(Request(op: "ask", text: task, context: typist.total)).text ?? ""
+      }
       try check(id)
-      let text = Session.oneLine(reply.text ?? "")
+      let text = Session.oneLine(clean)
       guard text.count > typist.total.count / 2, text.count < typist.total.count * 2 + 40 else {
         throw Problem("That didn’t come out cleaner, so I left it.")
       }
       try await typist.replace(with: text)
       end("Typing in " + typist.target.name)
     } catch { fail(error, id) }
+  }
+  /// Tidy spaces but keep the lines, for a letter or a list.
+  static func lines(_ text: String) -> String {
+    var out = [String]()
+    for line in text.components(separatedBy: .newlines).map(oneLine) where !line.isEmpty || out.last?.isEmpty == false {
+      out.append(line)
+    }
+    while out.last?.isEmpty == true { out.removeLast() }
+    return out.joined(separator: "\n")
   }
   static func oneLine(_ text: String) -> String {
     text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -301,7 +441,9 @@ extension Session {
     earlyFailed = false
     if typist != nil { lostBox = true }
     typist = nil
+    openBox = false
     finding = nil
+    endPursuit()
     busy = false
     failed = false
     proposal = nil
@@ -316,7 +458,7 @@ extension Session {
     Desktop.clear()
     if interrupted {
       // Ending the helper is the only way to end an answer it is still writing.
-      model.cancel()
+      if model.loaded { model.cancel() }
       prepareModels()
     }
   }

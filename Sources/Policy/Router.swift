@@ -19,6 +19,9 @@ public enum Intent: Equatable, Sendable {
   case bookmark(String)
   /// Go and look for the answer, starting from a place that is likely to have it.
   case find(String)
+  /// Work it out step by step, looking at the screen in between.
+  case pursue(String)
+  case insight(Insight)
 }
 
 public struct RoutingError: LocalizedError {
@@ -34,7 +37,7 @@ public enum Router {
   private static let search = [
     "search the web for ", "search online for ", "google ", "search google for ",
   ]
-  private static let openers = ["open ", "switch to ", "launch ", "bring up ", "show "]
+  private static let openers = ["open ", "switch to ", "launch ", "bring up ", "pull up ", "show "]
   private static let visits = ["visit ", "go to ", "open website ", "navigate to "]
   static let chain = try! NSRegularExpression(
     pattern: #"(?i)(?:,\s*|\s+)(?:and\s+then|then|and)\s+"#)
@@ -68,7 +71,9 @@ public enum Router {
   private static let fillers = [
     "hey swoop ", "hey swoop, ", "swoop ", "swoop, ", "can you ", "could you ", "please ", "okay ",
     "okay, ", "ok ", "ok, ", "so ", "um ", "uh ", "alright ", "alright, ", "now ", "let's ",
-    "i want you to ", "i need you to ", "i'd like you to ", "go ahead and ",
+    "i want you to ", "i need you to ", "i'd like you to ", "go ahead and ", "hey ", "hey, ",
+    "um, ", "uh, ", "so, ", "now, ", "would you ", "will you ", "can you just ", "just ", "yo ",
+    "please, ", "actually ", "actually, ", "and ", "then ",
   ]
   /// “a new chat in Claude” names something inside an app.
   public static func split(_ name: String) -> (thing: String, app: String)? {
@@ -97,7 +102,7 @@ public enum Router {
     "type", "insert", "dictate", "write", "navigate", "visit", "go", "search", "google",
     "zoom", "new", "next", "previous", "reload", "refresh", "hide", "find", "copy",
     "select", "undo", "redo", "summarize", "explain", "rewrite", "ask", "back", "forward",
-    "draft", "close", "start",
+    "draft", "close", "start", "pull",
   ]
   /// “open Chrome and how many tabs are open”: a question may follow a command.
   static func asks(_ text: String) -> Bool {
@@ -243,7 +248,20 @@ public enum Router {
       throw RoutingError("Insert a single line of up to 1,200 characters.")
     }
     let steps = start.before.isEmpty ? [] : try route(place(start.before), spoken: spoken)
-    return steps + [.write(plain, field: start.field)]
+    guard leads(steps) else { throw RoutingError("I didn’t get the part before the text.") }
+    return steps + (start.app.map { [.app($0)] } ?? []) + [.write(plain, field: start.field)]
+  }
+  /// Whether these steps can come right before typing. A question can't, so words that only
+  /// look like one belong to the brain, which reads the whole request.
+  static func leads(_ steps: [Intent]) -> Bool {
+    !steps.contains {
+      switch $0 {
+      case .question, .readWindow, .selected, .guide, .plan, .pursue, .insight: return true
+      // “Claude, start a new session” is an app and something else.
+      case .app(let name): return name.contains(",") || name.split(separator: " ").count > 5
+      default: return false
+      }
+    }
   }
   /// “open Claude and write a prompt about dogs”: Swoop writes it.
   private static func draft(_ text: String) -> Intent? {

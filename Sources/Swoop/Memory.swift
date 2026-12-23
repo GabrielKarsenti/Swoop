@@ -13,6 +13,7 @@ final class LayoutStore {
       let saved = try? JSONDecoder().decode(LayoutMemory.self, from: data)
     {
       memory = saved
+      memory.tidy()
     }
   }
   private func save() {
@@ -31,32 +32,47 @@ final class LayoutStore {
     save()
   }
   /// After reading a window, keep the places of the controls people usually ask for.
-  @discardableResult
-  func absorb(_ view: ViewState) -> Int {
-    var count = 0
+  func absorb(_ view: ViewState) -> [(name: String, rect: CGRect)] {
+    var found = [(name: String, rect: CGRect)]()
     for name in Layouts.names(in: view.target.bundle) {
       let labels = Layouts.labels(for: name, in: view.target.bundle)
       for label in labels {
-        let found = view.entries.filter {
+        let same = view.entries.filter {
           Rules.normal($0.info.label) == label
             && (ActionPolicy.buttons.contains($0.info.role)
               || ActionPolicy.fields.contains($0.info.role))
         }
-        guard found.count == 1 else { continue }
+        guard same.count == 1 else { continue }
         memory.learn(
-          name, in: view.target.bundle, role: found[0].info.role, label: found[0].info.label,
-          at: found[0].rect, window: view.frame)
-        count += 1
+          name, in: view.target.bundle, role: same[0].info.role, label: same[0].info.label,
+          at: same[0].rect, window: view.frame)
+        found.append((name, same[0].rect))
         break
       }
     }
-    if count > 0 { save() }
-    return count
+    if !found.isEmpty { save() }
+    return found
   }
 }
 
 @MainActor
 extension Session {
+  /// Remember where the usual controls are, both exactly and in words in the app's note.
+  @discardableResult
+  func absorb(_ view: ViewState) -> Int {
+    let found = layouts.absorb(view)
+    if preferences === UserDefaults.standard, view.frame.width > 300 {
+      for item in found {
+        mind.place(
+          item.name,
+          at: (
+            (item.rect.midX - view.frame.minX) / view.frame.width,
+            (item.rect.midY - view.frame.minY) / view.frame.height
+          ), bundle: view.target.bundle, app: view.target.name)
+      }
+    }
+    return found.count
+  }
   /// Look where this control was last time. Its role and name must still match.
   func remembered(_ said: String, current: Target) -> (Found, ViewState)? {
     guard let spot = layouts.memory.spot(said, in: current.bundle),
@@ -107,7 +123,7 @@ extension Session {
           guard let target, target.bundle == bundle else { continue }
           let name = target.name
           if let view = try? await snapshot(target, true) {
-            report.append(name + " \(layouts.absorb(view))")
+            report.append(name + " \(absorb(view))")
           }
           try check(id)
         }

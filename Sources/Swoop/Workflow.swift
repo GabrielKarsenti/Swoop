@@ -12,12 +12,17 @@ extension Session {
       return
     }
     refresh()
+    showed = (result, answered)
+    overheard = false
     result = ""
     answered = false
     Desktop.clear()
     if done.isEmpty { completed = [] }
     expectedWindow = nil
     finding = nil
+    endPursuit()
+    openBox = false
+    notice = ""
     if typist != nil { lostBox = true }
     typist = nil
     expectedPID = target?.pid
@@ -42,6 +47,23 @@ extension Session {
           goal = corrected
         } else if done.isEmpty {
           text = notebook.lessons.expand(text)
+          mind.refresh()
+          if spoken { text = mind.vault.fix(text) }
+        }
+        let open = ["open it", "open the folder", "open that", "open the project", "open that project"]
+        if mode == .auto, done.isEmpty, let lastProject, open.contains(Rules.normal(text)),
+          recent.last?.contains(lastProject) == true
+        {
+          sequence = [.insight(.project(lastProject, .folder))]
+          try await advance(id)
+          return
+        }
+        if mode == .auto, done.isEmpty, !live, !share,
+          let insight = Insight.parse(text, in: mind.vault, front: target?.bundle)
+        {
+          sequence = [.insight(insight)]
+          try await advance(id)
+          return
         }
         switch mode {
         case .ask: sequence = [.question(text)]
@@ -50,8 +72,11 @@ extension Session {
           if Router.repeats(text), let lastSimple {
             sequence = [.action(lastSimple)]
           } else {
-            sequence = try Ahead.remaining(in: Router.route(text, spoken: spoken), after: done)
+            do {
+              sequence = try Ahead.remaining(in: Router.route(text, spoken: spoken), after: done)
+            } catch where canThink && error is RoutingError { sequence = [.pursue(text)] }
           }
+          if canThink, !live, !share { sequence = thoughtful(sequence, text) }
           if sequence.count == 1, case .question = sequence.first,
             !text.lowercased().hasPrefix("ask ")
           {
@@ -63,11 +88,33 @@ extension Session {
       } catch { fail(error, id) }
     }
   }
-  func snapshot(_ target: Target, _ scan: Bool) async throws -> ViewState {
+  /// Hand questions and open-ended steps to the brain. Plain commands stay instant.
+  private func thoughtful(_ steps: [Intent], _ text: String) -> [Intent] {
+    var plain = [Intent]()
+    for step in steps {
+      switch step {
+      case .question(let question) where Fact.parse(question).flatMap(Facts.answer) != nil: break
+      case .question, .plan, .find, .readWindow, .draft: return plain + [.pursue(text)]
+      default: break
+      }
+      plain.append(step)
+    }
+    return plain
+  }
+  /// The built-in rules got stuck, so let the brain take the whole request from here.
+  private func escalates(_ error: Error, _ step: Intent) -> Bool {
+    if case .insight = step, (error as? Problem)?.gap != true { return false }
+    return canThink && pursuit == nil && !goal.isEmpty && !live && !share
+      && [.auto, .assist, .steps].contains(mode)
+      && ((error as? Problem)?.gap == true || error is RoutingError)
+  }
+  func snapshot(_ target: Target, _ scan: Bool, budget: Double = 3.2) async throws -> ViewState {
     if let expectedPID, expectedPID != target.pid {
       throw Problem("The active app changed. Ask again.")
     }
-    let read = Task.detached(priority: .userInitiated) { try ViewState(target, scan: scan) }
+    let read = Task.detached(priority: .userInitiated) {
+      try ViewState(target, scan: scan, budget: budget)
+    }
     let state = try await withTaskCancellationHandler {
       try await read.value
     } onCancel: {
@@ -83,44 +130,94 @@ extension Session {
   func advance(_ id: UUID) async throws {
     while !sequence.isEmpty {
       try check(id)
-      guard completed.count < Router.limit else { throw Problem("Stopped at 12 steps.") }
+      guard completed.count < (pursuit == nil ? Router.limit : 60) else {
+        throw Problem("Stopped after \(completed.count) steps.")
+      }
       refresh()
       let current = target
-      guard current?.pid == expectedPID else {
+      let next = sequence[0]
+      var chasing: String?
+      if case .pursue(let text) = next { chasing = text }
+      guard chasing != nil || current?.pid == expectedPID else {
         throw Problem("Active app changed. Sequence stopped.")
       }
-      let next = sequence.removeFirst()
-      let request = try await prepare(next, current: current, id: id)
+      sequence.removeFirst()
+      let request: Proposal?
+      do {
+        if let chasing {
+          request = try await pursue(chasing, id: id)
+        } else {
+          request = try await prepare(next, current: current, id: id)
+        }
+      } catch let error where escalates(error, next) {
+        try check(id)
+        sequence = [.pursue(goal)]
+        continue
+      } catch let error as Problem where chasing != nil && !brain.available && completed.isEmpty {
+        // Claude can't be reached. This Mac can still do the basics.
+        try check(id)
+        endPursuit()
+        notice = error.message
+        sequence = (try? Router.route(chasing ?? "", spoken: true)) ?? [.question(chasing ?? "")]
+        continue
+      }
       try check(id)
       guard let request else { continue }
+      if pursuit != nil { sequence = [next] }
       if case .plan = next, completed.count + 1 < Router.limit { sequence.append(next) }
-      switch request.decision.disposition(autoApprove: autoApprove && !request.guess) {
+      var disposition = request.decision.disposition(autoApprove: autoApprove && !request.guess)
+      if request.yes != nil, disposition != .blocked { disposition = .review }
+      switch disposition {
       case .blocked: throw Problem("That action requires you to do it manually.")
       case .review:
         proposal = request
-        end("Review this step within 45 seconds.")
+        end(
+          request.yes == .send
+            ? "Say “send it” to send this." : request.yes == .delete
+              ? "Say “delete it” to go ahead." : "Review this step within 45 seconds.")
         expiry?.cancel()
         expiry = Task { [weak self] in
           try? await Task.sleep(for: .seconds(45))
           guard let self, !Task.isCancelled, self.proposal?.id == request.id else { return }
           self.proposal = nil
           self.sequence = []
+          self.endPursuit()
           self.failed = true
           self.status = "Review expired. Ask again."
           Desktop.clear()
         }
         return
-      case .run(let approved): try await execute(request, approved: approved, id: id)
+      case .run(let approved): try await attempt(request, approved: approved, id: id)
       }
+    }
+    if overheard {
+      // Carry on as if nothing was said. An answer being read stays up.
+      overheard = false
+      (result, answered) = showed
+      earlier = nil
+      goal = ""
+      end("Ready on this Mac")
+      return
     }
     if result.isEmpty && !completed.isEmpty { result = completed.joined(separator: " · ") }
     earlier?.outcome = completed.isEmpty ? "Answered" : completed.joined(separator: ", ")
-    improve()
+    await improve()
     if !learned.isEmpty {
       result += (result.isEmpty ? "" : "\n\n") + "Learned. " + learned
       answered = true
       learned = ""
     }
+    if !notice.isEmpty {
+      result += (result.isEmpty ? "" : "\n\n") + notice
+      answered = true
+      notice = ""
+    }
+    if !goal.isEmpty {
+      // Private text read on this Mac is never repeated here.
+      let outcome = !completed.isEmpty ? completed.joined(separator: ", ") : shareable ? result : "answered"
+      recent = Array((recent + [goal + " → " + outcome.prefix(300)]).suffix(4))
+    }
+    shareable = false
     if share {
       share = false
       singleWindow = nil
@@ -131,15 +228,17 @@ extension Session {
     end(completed.isEmpty ? "Ready on this Mac" : "Finished · \(completed.count) steps")
   }
   /// Notice when a rewording works after a miss, and offer to keep it.
-  private func improve() {
+  private func improve() async {
     notebook.solved(goal)
     guard let missed, missed.fresh, !goal.isEmpty, learned.isEmpty else { return }
     let old = Set(Rules.normal(missed.text).split(separator: " "))
     let new = Set(Rules.normal(goal).split(separator: " "))
     let soon = ProcessInfo.processInfo.systemUptime - missed.time < 45
     guard Rules.normal(missed.text) != Rules.normal(goal),
-      soon || !old.intersection(new).isEmpty, Lessons.allowed(missed.text, goal) == nil
+      soon || !old.intersection(new).isEmpty
     else { return }
+    let names = await names()
+    guard Lessons.teaches(missed.text, goal, known: names) else { return }
     offer = Earlier(text: missed.text, outcome: goal)
     self.missed = nil
     result +=
@@ -154,9 +253,17 @@ extension Session {
     job = Task {
       do {
         try check(id)
-        try await execute(pending, approved: true, id: id)
+        try await attempt(pending, approved: true, id: id)
         try await advance(id)
       } catch { fail(error, id) }
+    }
+  }
+  /// While the brain is working, a step that fails is something to work around.
+  func attempt(_ request: Proposal, approved: Bool, id: UUID) async throws {
+    do { try await execute(request, approved: approved, id: id) } catch let error as Problem {
+      try check(id)
+      guard let pursuit else { throw error }
+      pursuit.failed(request.title, error.message)
     }
   }
   private func execute(_ request: Proposal, approved: Bool, id: UUID) async throws {
@@ -170,7 +277,7 @@ extension Session {
     status = request.title + "…"
     switch request.action {
     // Spotlight and typing need the keyboard to be with the app, not the pill.
-    case .open, .dictate: onYield?()
+    case .open, .dictate, .key, .click, .pick, .send, .reveal: onYield?()
     default: break
     }
     var outcome = try await runStep(request, approved)
@@ -191,14 +298,22 @@ extension Session {
         state.target, field: state.target.app.element("AXFocusedUIElement") ?? box.element,
         label: box.info.label)
       if request.words.isEmpty {
-        self.typist = typist
+        // Without the mic there is nobody to type for, so just leave the cursor there.
+        if recording || !openBox { self.typist = typist }
       } else {
+        openBox = false
         try await typist.type(request.words)
         guard !typist.waiting else { throw Problem("The text box lost focus. Ask again.") }
         outcome = Outcome(typist.summary)
+        lastTyped = (state.target.pid, typist.total)
+        pursuit?.pen = typist
       }
     }
+    if case .dictate = request.action {} else { pursuit?.pen = nil }
     remember(request, outcome)
+    #if LAB
+      Lab.sent.append(String(format: "  done %.2f s ", ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 1000)) + request.title)
+    #endif
     Desktop.clear()
     if let pid = outcome.nextPID {
       expectedPID = pid
@@ -214,11 +329,15 @@ extension Session {
         }
       }
     } else {
-      expectedWindow = request.state?.window
+      expectedWindow = pursuit == nil ? request.state?.window : nil
       if case .menu(.newWindow) = request.action { expectedWindow = nil }
     }
     latest = nil
-    if !sequence.isEmpty {
+    if pursuit != nil {
+      try await Task.sleep(for: .milliseconds(outcome.nextPID == nil ? 120 : 250))
+      try check(id)
+      refresh()
+    } else if !sequence.isEmpty {
       try await Task.sleep(for: .milliseconds(outcome.nextPID == nil ? 240 : 450))
       try check(id)
       refresh()
@@ -249,10 +368,24 @@ extension Session {
         return exact.isEmpty ? AppChoice.matching(Sites.name(name), in: apps) : exact
       }.value
       try check(id)
-      guard found.count < 2 else { throw Problem("Multiple matching apps. Open one manually.") }
+      guard found.count < 2 else { throw Problem("Multiple matching apps. Open one manually.", gap: canThink) }
       if let app = found.first { return launch(app) }
+      if let title = AppInventory.offLimits(name) {
+        throw Problem(title + " is off limits for me. Open it yourself.")
+      }
+      // Memory knows other names for apps and where the projects are.
+      if let bundle = mind.vault.note(named: name)?.bundle
+        ?? mind.vault.note(named: mind.vault.fix(name))?.bundle,
+        let app = await Task.detached(operation: { AppInventory.installed().first { $0.bundle == bundle } }).value
+      {
+        try check(id)
+        return launch(app)
+      }
       if let site = Sites.find(name) {
         return try visit(site.url, in: site.browser ?? current?.bundle)
+      }
+      if let (project, want) = Insight.wanted(name, in: mind.vault) {
+        return try recall(.project(project, want), current: current)
       }
       // “a new chat in Claude”: open the app, then look inside it.
       if let part = Router.split(name) {
@@ -279,7 +412,10 @@ extension Session {
       {
         return item
       }
-      if let current, current.valid, current.eligible, access,
+      if let project = mind.vault.project(name) {
+        return try recall(.project(project.name, .folder), current: current)
+      }
+      if let current, current.valid, current.eligible, access, !canThink,
         let item = try await spot(name, current: current, id: id)
       {
         return item
@@ -293,6 +429,7 @@ extension Session {
       {
         return item
       }
+      if canThink { throw Problem("Couldn’t find “" + text + "”.", gap: true) }
       if let current, current.valid, current.eligible, access,
         let item = try await spot(text, current: current, id: id)
       {
@@ -345,6 +482,7 @@ extension Session {
         ? String(("Previous user: " + text + "\nPrevious answer: " + result).suffix(2600)) : ""
       return nil
     case .plan(let text): return try await planned(text, current: current, id: id)
+    case .insight(let insight): return try recall(insight, current: current)
     default: break
     }
     guard let current, current.valid, current.eligible else {
@@ -375,7 +513,7 @@ extension Session {
         return nil
       }
       do { return try await match(text, current: current, kind: .guide, id: id) } catch is Problem
-      where looks && screen {
+      where looks && screen && !canThink {
         try check(id)
         try await guide(text, current: current, id: id)
         return nil

@@ -25,6 +25,11 @@ public enum Spoken {
     (#"\b(?:badtery|batery|baddery|battey|batterie)\b"#, "battery"),
     (#"^(?:rate|right|wright|rite) down\b"#, "write down"),
     (#"^((?:start|create|new|make|search)\b.+) and (claude|chatgpt|chrome)$"#, "$1 in $2"),
+    // Separate sentences in one breath: “Open ChatGPT. Open Messages.”
+    (
+      #"[.!]\s+(?:and |then |and then )?(?=(?:open|go|switch|scroll|launch|write|type|press|click|close|search|start|show|new|move|put|bring|visit|hide|reload|select|copy|undo|find|take|play|pause|what|where|how|who|when|is|am|do|can|read)\b)"#,
+      " then "
+    ),
   ].map { (try! NSRegularExpression(pattern: "(?i)" + $0.0), $0.1) }
 
   public static func fix(_ raw: String) -> String {

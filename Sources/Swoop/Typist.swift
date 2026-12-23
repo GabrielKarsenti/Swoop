@@ -2,8 +2,9 @@ import AppKit
 import Carbon.HIToolbox
 import Policy
 
-/// Types into one app's text box while the user speaks. It never sends Return, Tab or any
-/// shortcut, and it stops if the box becomes a protected field.
+/// Types into one app's text box while the user speaks. It never sends a plain Return, Tab or
+/// any shortcut, and it stops if the box becomes a protected field. A new line in a web page is
+/// Shift-Return, which chat boxes treat as a line break and not as send.
 @MainActor
 final class Typist {
   let target: Target
@@ -50,18 +51,55 @@ final class Typist {
   }
 
   func type(_ text: String) async throws {
-    guard ActionPolicy.clean(text), !text.contains(where: \.isNewline) else {
+    guard ActionPolicy.clean(text.replacingOccurrences(of: "\n", with: " ")) else {
       throw Problem("I only type plain words.")
     }
-    held += text
+    // A one-line box has no second line.
+    held += field.text("AXRole") == "AXTextArea" ? text : text.replacingOccurrences(of: "\n", with: " ")
     // Keep the words until the user comes back to the box.
     guard try ready() else { return }
     var words = held
     guard !words.isEmpty else { return }
     held = ""
-    if total.isEmpty { words = spaced(words) }
+    if current.isEmpty { words = spaced(words) }
     try await insert(words)
     current += words
+  }
+  /// Take back the end of this stretch and type the right words.
+  func fix(_ count: Int, _ text: String) async throws {
+    guard ActionPolicy.clean(text), !text.contains(where: \.isNewline) else {
+      throw Problem("I only type plain words.")
+    }
+    if !held.isEmpty {
+      held = String(held.dropLast(count)) + text
+      return
+    }
+    let old = String(current.suffix(count))
+    guard try ready() else {
+      // Leave the words that are there. The user is somewhere else.
+      return
+    }
+    if !old.isEmpty {
+      guard await settled(old) else { return }
+      try await remove(old)
+      current.removeLast(old.count)
+    }
+    guard !text.isEmpty else { return }
+    let words = current.isEmpty && old.isEmpty ? spaced(text) : text
+    try await insert(words)
+    current += words
+  }
+  /// Key events may still be on their way to the box, so give them a moment.
+  private func settled(_ text: String) async -> Bool {
+    for _ in 0..<12 {
+      if shows(text) { return true }
+      try? await Task.sleep(for: .milliseconds(30))
+    }
+    return shows(text)
+  }
+  private func shows(_ text: String) -> Bool {
+    field.before(text.utf16.count).map { $0.filter { !$0.isWhitespace } }
+      == text.filter { !$0.isWhitespace }
   }
   /// Remember where a pause was, so “scratch that” removes one stretch.
   func mark() {
@@ -91,8 +129,10 @@ final class Typist {
   /// One space between existing text and new text, none in an empty box.
   private func spaced(_ words: String) -> String {
     let bare = words.hasPrefix(" ") ? String(words.dropFirst()) : words
-    guard let before = field.before(1), let last = before.last else { return bare }
-    return last.isWhitespace ? bare : " " + bare
+    if let first = bare.first, ",.?!:;…)”".contains(first) { return bare }
+    guard let before = field.before(1) else { return total.isEmpty ? bare : " " + bare }
+    guard let last = before.last else { return bare }
+    return last.isWhitespace || "(“".contains(last) ? bare : " " + bare
   }
   private func insert(_ text: String) async throws {
     let size = field.length
@@ -123,10 +163,7 @@ final class Typist {
   /// Delete text only after reading that it is still there, right before the cursor.
   private func remove(_ text: String) async throws {
     let count = text.utf16.count
-    func same(_ raw: String?) -> Bool {
-      raw.map { $0.filter { !$0.isWhitespace } } == text.filter { !$0.isWhitespace }
-    }
-    guard same(field.before(count)) else {
+    guard await settled(text) else {
       throw Problem("The text changed, so I left it. Press ⌘Z to undo.")
     }
     if direct, let cursor = field.value("AXSelectedTextRange", .cfRange, CFRange()),
@@ -151,6 +188,18 @@ final class Typist {
   }
 
   private func keys(_ text: String) async throws {
+    let lines = text.components(separatedBy: "\n")
+    for (n, line) in lines.enumerated() {
+      if n > 0 {
+        try await Task.sleep(for: .milliseconds(12))
+        guard try ready() else { throw Problem("The box changed, so I stopped.") }
+        post(key: CGKeyCode(kVK_Return), flags: .maskShift)
+        try await Task.sleep(for: .milliseconds(12))
+      }
+      try await line.isEmpty ? () : strokes(line)
+    }
+  }
+  private func strokes(_ text: String) async throws {
     var chunk = [UniChar]()
     func flush() {
       if !chunk.isEmpty { post(characters: chunk) }
@@ -167,12 +216,12 @@ final class Typist {
     flush()
   }
   /// Events go to this app's process only, never to whatever is in front.
-  private func post(key: CGKeyCode = 0, characters: [UniChar]? = nil) {
+  private func post(key: CGKeyCode = 0, characters: [UniChar]? = nil, flags: CGEventFlags = []) {
     for down in [true, false] {
       guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else {
         return
       }
-      event.flags = []
+      event.flags = flags
       if let characters {
         event.keyboardSetUnicodeString(stringLength: characters.count, unicodeString: characters)
       }

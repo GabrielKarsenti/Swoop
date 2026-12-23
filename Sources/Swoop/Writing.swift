@@ -5,7 +5,8 @@ import Policy
 extension Session {
   /// Find the text box the user means. A page that is still loading gets a few seconds.
   func box(_ field: String?, words: String, current: Target, id: UUID) async throws -> Proposal {
-    let limit = ProcessInfo.processInfo.systemUptime + 7
+    // The brain can see for itself when there is no box.
+    let limit = ProcessInfo.processInfo.systemUptime + (pursuit == nil ? 7 : 1)
     let name = field ?? "text box"
     status = "Finding the " + name + "…"
     func proposal(_ item: Found, _ view: ViewState) -> Proposal {
@@ -22,7 +23,7 @@ extension Session {
       do {
         let view = try await snapshot(current, true)
         try check(id)
-        layouts.absorb(view)
+        absorb(view)
         let focus = current.app.element("AXFocusedUIElement")
         let best = view.entries.filter { ActionPolicy.fields.contains($0.info.role) }.map { item in
           (

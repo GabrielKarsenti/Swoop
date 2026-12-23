@@ -14,6 +14,28 @@ public struct Dictation: Equatable, Sendable {
   public let field: String?
   /// How many words come before the text to type.
   public let start: Int
+  /// The app the box is in, when the user named one: “write a prompt in Claude”.
+  public var app: String? = nil
+
+  /// “… but don't send it”: leave it as a draft.
+  public static func holds(_ said: String) -> Bool {
+    let text = " " + Rules.normal(said) + " "
+    return ["don t", "do not", "without", "never", "before you", "not to", "dont"].contains { no in
+      ["send", "sending", "post", "posting", "submit", "submitting"].contains { text.contains(" " + no + " " + $0 + " ") }
+    } || text.contains(" as a draft ")
+  }
+
+  /// “Write a prompt that makes the button blue”: the user is writing, so what they say
+  /// next most likely belongs in the same box.
+  public static func writes(_ said: String) -> Bool {
+    let words = Rules.normal(said).split(separator: " ").map(String.init)
+    guard let verb = words.firstIndex(where: { ["write", "type", "dictate"].contains($0) }) else {
+      return false
+    }
+    return words[verb...].prefix(6).contains {
+      ["prompt", "message", "note", "email", "in", "that", "this", "down", "text"].contains($0)
+    }
+  }
 
   static func plain(_ word: String) -> String {
     word.lowercased().replacingOccurrences(of: "’", with: "'")
@@ -42,11 +64,12 @@ public struct Dictation: Equatable, Sendable {
     "the", "a", "an", "my", "this", "that", "new", "quick", "short", "me", "another", "these",
   ]
   private static let places: Set<String> = ["in", "into", "inside", "on", "to"]
+  private static let here: Set<String> = ["here", "it", "there", "this", "that", "one"]
   private static let someone: Set<String> = [
     "it", "them", "him", "her", "claude", "chatgpt", "everyone", "me",
   ]
 
-  private enum Lead { case none, partial, done(Int, String?) }
+  private enum Lead { case none, partial, done(Int, String?, app: String? = nil) }
 
   /// Words that introduce the text: “that says”, “saying”, “asking it to”. Returns the count,
   /// nil when nothing fits, or -1 when more words are needed.
@@ -68,8 +91,9 @@ public struct Dictation: Equatable, Sendable {
       guard n < words.count else { return -1 }
       if someone.contains(words[n]) { n += 1 }
       guard n < words.count else { return -1 }
-      if ["to", "that"].contains(words[n]) { n += 1 }
-      return n
+      // “asking it to add a footer” gives the words to type. “asking for dinner ideas” and
+      // “asking how it works” only describe them.
+      return ["to", "that"].contains(words[n]) ? n + 1 : nil
     default: return nil
     }
   }
@@ -127,23 +151,33 @@ public struct Dictation: Equatable, Sendable {
     if things.contains(words[thing]) {
       let name = words[thing]
       var next = thing + 1
-      // “… in Claude that says”
+      var app: String?
+      // “… in my current Claude that says”
       if next < words.count, places.contains(words[next]), words[next] != "to" {
         next += 1
-        while next < words.count, articles.contains(words[next]) { next += 1 }
+        while next < words.count, articles.contains(words[next]) || words[next] == "current" {
+          next += 1
+        }
         guard next < words.count else { return ended ? .none : .partial }
+        if !boxes.contains(words[next]), !here.contains(words[next]) { app = words[next] }
+        if words[next] == "chat", next + 1 < words.count, words[next + 1] == "gpt" {
+          app = "chatgpt"
+          next += 1
+        }
         next += 1
-        if next < words.count, ["box", "field", "bar"].contains(words[next]) { next += 1 }
+        if next < words.count, ["box", "field", "bar", "app", "window"].contains(words[next]) {
+          next += 1
+        }
       }
       guard next < words.count else {
         guard ended else { return .partial }
-        return thing > n ? .done(next, name) : open()
+        return thing > n ? .done(next, name, app: app) : open()
       }
       if let skip = connector(Array(words[next...])) {
         if skip < 0 {
           guard ended else { return .partial }
         } else {
-          return .done(next + skip, name)
+          return .done(next + skip, name, app: app)
         }
       }
       // “write a prompt about dogs” asks Swoop to come up with the words.
@@ -177,15 +211,16 @@ public struct Dictation: Equatable, Sendable {
       switch lead(Array(words[index...]), ended: ended, first: begins || chained) {
       case .none: continue
       case .partial: waiting = true
-      case .done(var count, var field):
+      case .done(var count, var field, var app):
         // “write into the prompt, write a prompt that says …” repeats itself.
         while index + count < words.count {
           let rest = Array(words[(index + count)...])
           guard verbs.contains(rest[0]) || ["and", "then"].contains(rest[0]) else { break }
           let again = lead(rest, ended: ended, first: false)
-          if case .done(let more, let name) = again, let name {
+          if case .done(let more, let name, let place) = again, let name {
             count += more
             field = field ?? name
+            app = app ?? place
           } else if case .partial = again, !ended, rest.count <= 7 {
             return .waiting
           } else {
@@ -198,7 +233,7 @@ public struct Dictation: Equatable, Sendable {
         }
         var steps = before.joined(separator: " ")
         while let last = steps.last, ",.".contains(last) { steps.removeLast() }
-        return .found(Dictation(before: steps, field: field, start: index + count))
+        return .found(Dictation(before: steps, field: field, start: index + count, app: app))
       }
     }
     return waiting ? .waiting : .none

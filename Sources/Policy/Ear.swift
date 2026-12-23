@@ -7,6 +7,9 @@ public enum Heard: Equatable, Sendable {
   /// Run these steps, find the box, then type everything that follows.
   case write([Intent], field: String?)
   case text(String)
+  /// The end of the sentence showed what was really said. Take back this many characters and
+  /// type the right words.
+  case fix(Int, String)
   /// The user paused. “Scratch that” removes text back to the previous pause.
   case pause
   case scratch, tidy
@@ -16,9 +19,10 @@ public enum Heard: Equatable, Sendable {
   case stop
   /// Turn the microphone off.
   case sleep
+  /// “Send it” or “delete it”.
+  case yes(delete: Bool)
   /// Talk that wasn't meant for Swoop.
   case ignored(String)
-  case manual(String)
 }
 
 /// Safe steps heard so far, in order. Each runs once, as soon as the next step begins.
@@ -85,6 +89,9 @@ public struct Ear: Sendable {
   private var ahead = Ahead()
   private var words = WordStream()
   private var scribe = Scribe()
+  /// The writer as it was when this utterance began, and what this utterance typed.
+  private var origin = Scribe()
+  private var typed = ""
   /// Words at the start of this utterance that are not part of the text.
   private var skip = 0
   private var wrote = false
@@ -119,6 +126,15 @@ public struct Ear: Sendable {
   private static let sends: Set<String> = [
     "send", "send it", "send that", "send the prompt", "send the message", "press enter",
     "press return", "hit enter", "hit send", "press send", "submit", "submit it",
+    "yes send it", "go ahead and send it", "okay send it", "ok send it", "yes send", "please send it",
+  ]
+  private static let deletes: Set<String> = [
+    "delete it", "yes delete it", "go ahead and delete it", "trash it", "yes delete that",
+  ]
+  /// Room noise often comes out as one of these.
+  private static let murmurs: Set<String> = [
+    "yeah", "mm", "mhm", "mmhmm", "hmm", "uh", "um", "uhhuh", "oh", "ah", "huh", "you", "okay", "ok",
+    "yep", "so", "right", "no", "yes", "bye", "thank you", "thanks", "the", "a", "i", "and", "it",
   ]
   private static let sleeps: Set<String> = [
     "stop listening", "turn off the mic", "turn off the microphone", "turn the mic off",
@@ -134,6 +150,22 @@ public struct Ear: Sendable {
   private static func instructs(_ text: String) -> Bool {
     guard let steps = try? Router.route(text, spoken: true) else { return false }
     return !steps.contains { if case .question = $0 { return true } else { return false } }
+  }
+
+  /// Whether “scratch that” stands on its own here, and isn't part of the text.
+  private static func scratched(at i: Int, _ body: [String], _ plain: [String]) -> Bool {
+    guard i + 1 < body.count, scratches.contains(plain[i] + " " + plain[i + 1]) else { return false }
+    func ends(_ word: String) -> Bool { word.last.map { ".,!?;".contains($0) } ?? false }
+    return (i == 0 || ends(body[i - 1])) && (i + 2 == body.count || ends(body[i + 1]))
+  }
+  /// “The door is blue. Scratch that. The door is red.” in one breath leaves the last part.
+  private static func withoutScratched(_ words: [String]) -> [String] {
+    var body = words
+    while let i = body.indices.dropFirst().first(where: { scratched(at: $0, body, body.map(Dictation.plain)) }) {
+      let start = body[..<(i - 1)].lastIndex { $0.last.map { ".!?".contains($0) } ?? false }.map { $0 + 1 } ?? 0
+      body.removeSubrange(start..<(i + 2))
+    }
+    return body
   }
 
   /// Every chunk repeats the whole utterance so far.
@@ -154,9 +186,20 @@ public struct Ear: Sendable {
     skip = 0
     wrote = false
     braked = false
+    origin = scribe
+    typed = ""
   }
   /// Typing stopped for another reason, such as the user switching apps.
   public mutating func endTyping() { typing = false }
+  /// The user is in the middle of something with Swoop, so the next words are for it too.
+  public mutating func attend() { first = true }
+  /// A box is ready, so the next words are text.
+  public mutating func startTyping() {
+    typing = true
+    anything = false
+    scribe = Scribe()
+    reset()
+  }
 
   private mutating func command(
     _ raw: [String], _ transcript: String, _ seconds: Double, _ ended: Bool
@@ -164,6 +207,11 @@ public struct Ear: Sendable {
     let phrase = raw.map(Dictation.plain).joined(separator: " ")
     guard !phrase.isEmpty else { return [] }
     if ended, Self.sleeps.contains(phrase) { return [.sleep] }
+    if ended, Self.murmurs.contains(phrase) { return [.ignored(transcript)] }
+    if ended, Self.sends.contains(phrase) || Self.deletes.contains(phrase) {
+      first = false
+      return [.yes(delete: Self.deletes.contains(phrase))]
+    }
     if ended, Router.repeats(transcript) {
       first = false
       return [.command(transcript, done: [])]
@@ -180,6 +228,7 @@ public struct Ear: Sendable {
         steps =
           start.before.isEmpty
           ? [] : try ahead.remaining(in: Router.route(Router.place(start.before), spoken: true))
+        guard Router.leads(steps) else { throw RoutingError("I didn’t get the part before the text.") }
       } catch {
         // Speech before the text made no sense. Report it once it is complete.
         guard ended else { return [] }
@@ -190,9 +239,12 @@ public struct Ear: Sendable {
       anything = false
       first = false
       scribe = Scribe()
+      origin = scribe
+      typed = ""
       words = WordStream()
       skip = start.start
-      return [.write(steps, field: start.field)] + type(raw, ended: ended)
+      let app = start.app.map { [Intent.app(Spoken.fix($0))] } ?? []
+      return [.write(steps + app, field: start.field)] + type(raw, ended: ended)
     case .waiting where !ended, .none where !ended:
       guard eager != .none else { return [] }
       let steps = ahead.observe(transcript, at: seconds, opens: eager == .opens)
@@ -218,7 +270,9 @@ public struct Ear: Sendable {
     }
     var body = Array(raw.dropFirst(skip))
     var plain = body.map(Dictation.plain)
-    if !wrote, !plain.isEmpty {
+    // The full sentence can turn out to be a command after a few words were typed.
+    let back = typed.isEmpty ? [] : [Heard.fix(typed.count, "")]
+    if !wrote || (ended && alone), !plain.isEmpty {
       // “write a prompt” … “that says …” with a pause in between.
       if !anything, ["that", "which", "saying"].contains(plain[0]),
         let count = Dictation.connector(ended ? plain : Array(plain.dropLast()))
@@ -237,30 +291,44 @@ public struct Ear: Sendable {
       } else if ended {
         if Self.sleeps.contains(phrase) {
           typing = false
-          return [.doneTyping, .sleep]
+          return back + [.doneTyping, .sleep]
         }
         if Self.finish.contains(phrase) {
           typing = false
-          return [.doneTyping]
+          return back + [.doneTyping]
         }
-        if Self.scratches.contains(phrase) { return [.scratch] }
-        if Self.tidies.contains(phrase) { return [.tidy] }
+        if Self.scratches.contains(phrase) { return back + [.scratch] }
+        if plain.count > 2, Self.scratched(at: 0, body, plain) {
+          // “Scratch that. The door is red.” The rest is a sentence of its own.
+          let rest = Array(body.dropFirst(2))
+          scribe = origin
+          words = WordStream()
+          typed = ""
+          skip = 0
+          wrote = false
+          return back + [.scratch] + type(rest, ended: true)
+        }
+        if Self.tidies.contains(phrase) { return back + [.tidy] }
         if Self.sends.contains(phrase) {
-          return [.manual("Press Return yourself to send it.")]
+          typing = false
+          return back + [.doneTyping, .yes(delete: false)]
         }
         if plain.first == "swoop", Self.instructs(body.dropFirst().joined(separator: " ")) {
           typing = false
-          return [.doneTyping, .command(body.dropFirst().joined(separator: " "), done: [])]
+          return back + [.doneTyping, .command(body.dropFirst().joined(separator: " "), done: [])]
         }
         for move in Self.moves where plain.starts(with: move) && plain.count > move.count {
           let command = Spoken.fix(body.joined(separator: " "))
           let name = command.split(separator: " ").dropFirst(move.count).joined(separator: " ")
           if known(name) {
             typing = false
-            return [.doneTyping, .command(command, done: [])]
+            return back + [.doneTyping, .command(command, done: [])]
           }
         }
       } else {
+        // Commands are short, and their first sounds are easily misheard. Two words could
+        // still turn into “scratch that”, so wait for the third.
+        if plain.count < 3 { return [] }
         // The last word is still growing, so “stop t” may become “stop typing”.
         if Self.phrases.contains(where: { $0.hasPrefix(phrase) }) { return [] }
         if plain[0] == "swoop", plain.count < 4 { return [] }
@@ -292,16 +360,45 @@ public struct Ear: Sendable {
         break
       }
     }
+    // “… add a footer. Send it.” in one breath.
+    var sending = false
+    if ended, !closing, body.count > 2, Array(plain.suffix(2)) == ["send", "it"], plain.count == body.count,
+      let before = body[body.count - 3].last, ".,!?;".contains(before)
+    {
+      body.removeLast(2)
+      if before == "," || before == ";" { body[body.count - 1] = body[body.count - 1].dropLast() + "." }
+      sending = true
+    }
+    if ended { body = Self.withoutScratched(body) }
     let text = scribe.write(words.update(body, ended: ended || body.count < plain.count), ended: ended)
     var events = [Heard]()
     if !text.isEmpty {
       wrote = true
       anything = true
       events.append(.text(text))
+      typed += text
+    }
+    if ended, wrote {
+      // Compare with the whole sentence, now that nothing can change.
+      var again = origin
+      let right = again.write(body, ended: true)
+      if right != typed {
+        let same = zip(typed, right).prefix { $0 == $1 }.count
+        scribe = again
+        // The end of the sentence hasn't been typed yet, so leave it out and type the right one.
+        let shown = typed.count - text.count
+        if !text.isEmpty { events.removeLast() }
+        let keep = min(same, shown)
+        events.append(
+          shown > keep ? .fix(shown - keep, String(right.dropFirst(keep))) : .text(String(right.dropFirst(keep))))
+      }
     }
     if closing {
       typing = false
       events.append(.doneTyping)
+    } else if sending {
+      typing = false
+      events += [.doneTyping, .yes(delete: false)]
     } else if ended, wrote {
       events.append(.pause)
     }

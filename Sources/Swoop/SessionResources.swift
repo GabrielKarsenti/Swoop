@@ -9,7 +9,10 @@ extension Session {
     guard preheat == nil else { return }
     preheat = Task {
       defer { if !Task.isCancelled { preheat = nil } }
-      async let language: Void = prepare(model)
+      // The brain does the thinking, so the big local model only loads when it is needed.
+      let local = !canThink
+      if !local { brain.warm() }
+      async let language: Void = local ? prepare(model) : ()
       async let audio: Void = prepare(voice)
       _ = await (language, audio)
       guard !Task.isCancelled, !busy, keepWarm, isOpen, voice.loaded else { return }
@@ -25,6 +28,7 @@ extension Session {
     preheat = nil
     cacheExpiry?.cancel()
     model.cancel()
+    if pursuit == nil { brain.cancel() }
     // The speech model is in use while the mic is on.
     if !recording { voice.cancel() }
   }

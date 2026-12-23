@@ -18,6 +18,31 @@ final class Session: ObservableObject {
   let preferences: UserDefaults
   let notebook: Notebook
   let layouts: LayoutStore
+  /// Swoop's own memory: Markdown notes the user can edit.
+  let mind: Mind
+  let brain = Brain()
+  let driver = Driver()
+  /// The request the brain is working on now.
+  var pursuit: Pursuit?
+  /// Things the user said while that was going on.
+  var steering = [String]()
+  var scene: Scene?
+  /// The last few requests and what came of them, so “open it” makes sense.
+  var recent = [String]()
+  /// The mic picked up words that weren't meant for Swoop.
+  var overheard = false
+  /// What was showing before the current request.
+  var showed = (result: "", answered: false)
+  var lastProject: String?
+  /// What was typed last, for “send it”.
+  var lastTyped: (pid: pid_t, text: String)?
+  /// A box was found for the user, so their next words are text.
+  var openBox = false
+  /// Why the brain couldn't help, said once.
+  var notice = ""
+  /// The last answer came from the brain, so it may be mentioned to it again.
+  var shareable = false
+  var lastDone = -100.0
   var earlier: Earlier?
   /// The last request that failed, and the rewording that then worked.
   var missed: Earlier?
@@ -47,6 +72,7 @@ final class Session: ObservableObject {
   ) {
     self.preferences = preferences
     notebook = Notebook(preferences)
+    mind = Mind(preferences, learned: notebook.url)
     layouts = LayoutStore(
       preferences === UserDefaults.standard
         ? Worker.root.appendingPathComponent("layouts.json") : nil)
@@ -189,8 +215,10 @@ final class Session: ObservableObject {
     work = []
     typist = nil
     lostBox = false
+    openBox = false
     earlyFailed = false
     finding = nil
+    endPursuit()
     heard = ""
     if !preserveCache || busy || !keepWarm { unloadModels() }
     player?.stop()
@@ -219,6 +247,11 @@ final class Session: ObservableObject {
     prompt = ""
     missed = nil
     offer = nil
+    recent = []
+    lastProject = nil
+    lastTyped = nil
+    scene = nil
+    notice = ""
     recentQA = ""
     lastActions = []
     target = nil
@@ -248,6 +281,7 @@ final class Session: ObservableObject {
     status = message
     busy = false
     usingImage = false
+    lastDone = ProcessInfo.processInfo.systemUptime
     watchdog?.cancel()
     expireCache()
   }
@@ -256,7 +290,12 @@ final class Session: ObservableObject {
   }
   func fail(_ error: Error, _ id: UUID) {
     guard id == run else { return }
+    #if LAB
+      Lab.sent.append("failed: " + error.localizedDescription)
+    #endif
     finding = nil
+    endPursuit()
+    openBox = false
     proposal = nil
     sequence = []
     expectedWindow = nil

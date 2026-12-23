@@ -61,6 +61,9 @@ enum AppInventory {
     var urls = NSWorkspace.shared.runningApplications.filter {
       $0.activationPolicy == .regular && !$0.isTerminated
     }.compactMap(\.bundleURL)
+    #if LAB
+      urls.removeAll { $0.path.hasPrefix(Lab.folder.path) }
+    #endif
     for root in locations {
       let folder = URL(fileURLWithPath: root, isDirectory: true)
       let children = try? FileManager.default.contentsOfDirectory(
@@ -78,6 +81,22 @@ enum AppInventory {
       guard found.insert(url.path).inserted else { return nil }
       return identify(url)
     }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+  }
+  /// The installed app with this name, when it is one Swoop stays out of.
+  static func offLimits(_ name: String) -> String? {
+    let wanted = Rules.normal(name)
+    guard !wanted.isEmpty else { return nil }
+    for root in locations {
+      for file in (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
+      where file.hasSuffix(".app") && Rules.normal(String(file.dropLast(4))) == wanted {
+        let url = URL(fileURLWithPath: root).appendingPathComponent(file)
+        let title = String(file.dropLast(4))
+        if let bundle = Bundle(url: url)?.bundleIdentifier, !ActionPolicy.allowsApp(bundle, name: title) {
+          return title
+        }
+      }
+    }
+    return nil
   }
   static func resolve(name: String? = nil, bundle: String? = nil) throws -> AppChoice {
     if let bundle, let choice = builtin(bundle) { return choice }

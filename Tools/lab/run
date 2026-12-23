@@ -1,0 +1,49 @@
+#!/bin/zsh
+# Build a test copy of Swoop that reads requests from a file, run it with stand-ins for Claude
+# and Chrome, then delete it. The test copy accepts commands from disk, so it never stays around.
+#   Tools/lab/run tasks.json [memory folder] [--skip-build]
+set -euo pipefail
+cd "${0:A:h:h:h}"
+base="$HOME/Library/Application Support/Swoop"
+lab="$base/lab"
+tasks="${1:?tasks file}"
+memory="${2:-Resources/Memory}"
+identity=-
+[[ -s .local/signing-identity ]] && identity="$(<.local/signing-identity)"
+if [[ ${3:-} != --skip-build ]]; then
+  swift build -c release --scratch-path .build-lab -Xswiftc -DLAB --disable-automatic-resolution --product Swoop -j 8 2>&1 | grep -E 'error|Compiling|Build' | tail -3
+fi
+mkdir -p "$lab"
+rm -rf "$lab/notes" "$lab/done.json" "$lab/partial.json"
+mkdir -p "$lab/notes"
+cp -R "$memory" "$lab/notes/Swoop Memory"
+for name in Claude Chrome; do
+  app="$lab/$name.app"
+  [[ "$app/Contents/MacOS/$name" -nt Tools/lab/Fixture.swift ]] && continue
+  title=Claude; [[ $name == Chrome ]] && title='Google Chrome'
+  rm -rf "$app"
+  mkdir -p "$app/Contents/MacOS"
+  swiftc -O -o "$app/Contents/MacOS/$name" Tools/lab/Fixture.swift 2>&1 | grep error || true
+  cat > "$app/Contents/Info.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>local.swoop.fixture.${name:l}</string><key>CFBundleName</key><string>$title</string><key>CFBundleExecutable</key><string>$name</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/><key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>swoopfixture</string></array></dict></array></dict></plist>
+P
+  codesign --force --sign - "$app" 2>/dev/null
+done
+app="$lab/Swoop.app"
+rm -rf "$app"
+ditto "$HOME/Applications/Swoop.app" "$app"
+install -m 755 .build-lab/release/Swoop "$app/Contents/MacOS/Swoop"
+install -m 755 .build/release/VoiceWorker "$app/Contents/MacOS/VoiceWorker"
+cp Resources/{infer.py,worker.sb} "$app/Contents/Resources/"
+codesign --force --sign "$identity" --identifier local.swoop.assistant.speech "$app/Contents/MacOS/VoiceWorker" 2>/dev/null
+codesign --force --sign "$identity" "$app" 2>/dev/null
+trap 'rm -rf "$app"; pkill -f "$lab/(Claude|Chrome).app" || true' EXIT
+cp "$tasks" "$lab/tasks.json"
+open -n "$app" --args --lab
+# LAB_WAIT is in seconds.
+for i in {1..$((${LAB_WAIT:-300} * 2))}; do
+  [[ -s "$lab/done.json" ]] && break
+  sleep 0.5
+done
+[[ -s "$lab/done.json" ]] || { echo 'No complete result'; cp "$lab/partial.json" "$lab/done.json" 2>/dev/null || true; pkill -f "$app/Contents/MacOS/Swoop" || true; exit 1; }

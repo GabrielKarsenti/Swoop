@@ -2,10 +2,13 @@ import AVFoundation
 import CoreML
 import FluidAudio
 import Foundation
+import os
 
 struct Request: Decodable {
   let op: String
   let text: String?
+  /// Names to listen for, such as apps and projects.
+  let names: [String]?
   let samples: Data?
   let rate: Double?
 }
@@ -14,6 +17,8 @@ struct Reply: Encodable {
   var audio: Data?
   var ended: Bool?
   var error: String?
+  /// Whether the large speech model is the one listening.
+  var large: Bool?
 }
 enum Failure: Error { case invalidAudio, badRequest, missingResources }
 func emit(_ result: Reply) throws {
@@ -36,13 +41,31 @@ func pcm(_ samples: Data?, rate: Double?) throws -> AVAudioPCMBuffer {
 
 guard CommandLine.arguments.count == 2 else { exit(64) }
 let models = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-let config = MLModelConfiguration()
-config.computeUnits = .cpuOnly
-let recognizer = StreamingEouAsrManager(
-  configuration: config, chunkSize: .ms160, eouDebounceMs: 480)
+/// After an update the Mac can spend minutes preparing the large model. The small one listens
+/// until it is ready, and the change happens between two sentences.
+var ears: Ears = Small(models)
+let better = OSAllocatedUnfairLock<Listener?>(uncheckedState: nil)
+let preparing = Task.detached(priority: .userInitiated) {
+  guard Listener.ready(models) else { return }
+  let listener = Listener(models)
+  try await listener.begin(names: [])
+  better.withLockUnchecked { $0 = listener }
+}
+/// True once the large model listens. Waits a moment for it when nobody is talking yet.
+@MainActor func upgrade(within limit: Double = 0) async {
+  guard ears is Small else { return }
+  let start = ProcessInfo.processInfo.systemUptime
+  while true {
+    if let ready = better.withLockUnchecked({ $0 }) {
+      ears = ready
+      return
+    }
+    guard ProcessInfo.processInfo.systemUptime - start < limit, Listener.ready(models) else { return }
+    try? await Task.sleep(for: .milliseconds(25))
+  }
+}
 let voice = KokoroAneManager(
   variant: .english, defaultVoice: "af_heart", directory: models, computeUnits: .cpuOnly)
-var loadedInput = false
 var loadedOutput = false
 var active = false
 while let line = readLine() {
@@ -54,36 +77,30 @@ while let line = readLine() {
         try emit(Reply(text: "ready"))
         continue
       }
-      if !loadedInput {
-        try await recognizer.loadModels(from: models.appendingPathComponent("eou/160ms"))
-        loadedInput = true
-      }
-      await recognizer.reset()
+      await upgrade(within: 1.5)
+      try await ears.begin(names: request.names ?? [])
       active = request.op == "begin"
-      try emit(Reply(text: "ready"))
+      try emit(Reply(text: "ready", large: !(ears is Small)))
     case "chunk":
       guard active else { throw Failure.badRequest }
-      _ = try await recognizer.process(audioBuffer: pcm(request.samples, rate: request.rate))
-      try emit(
-        Reply(text: await recognizer.getPartialTranscript(), ended: await recognizer.eouDetected))
+      let heard = try await ears.hear(pcm(request.samples, rate: request.rate))
+      try emit(Reply(text: heard.text, ended: heard.ended))
     case "next":
-      // Hand over this utterance and keep listening. Audio since the pause is replayed.
+      // Hand over this utterance and keep listening.
       guard active else { throw Failure.badRequest }
-      let text = await recognizer.getPartialTranscript()
-      try await recognizer.rearm(keepTranscript: false)
+      let text = try await ears.next()
+      let small = ears is Small
+      await upgrade()
+      if small, !(ears is Small) { try await ears.begin(names: []) }
       try emit(Reply(text: text))
     case "cancel":
       active = false
-      if loadedInput { await recognizer.reset() }
+      await ears.reset()
       try emit(Reply(text: "ready"))
     case "finish":
       guard active else { throw Failure.badRequest }
       active = false
-      await recognizer.injectSilence(0.32)
-      try await recognizer.processBufferedAudio()
-      let result = try await recognizer.finish()
-      await recognizer.reset()
-      try emit(Reply(text: result))
+      try emit(Reply(text: try await ears.finish()))
     case "warmOutput", "speak":
       guard !active else {
         throw Failure.badRequest

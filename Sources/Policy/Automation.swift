@@ -204,34 +204,86 @@ public enum ActionPolicy {
     ]
     return !forbidden.contains(where: { name.contains(" " + $0 + " ") })
   }
-  public enum Care: Equatable { case open, named, confirm, never }
-  /// Chrome has wider access than other apps. A button outside the usual list still needs the
-  /// user to say its exact name, and one that sends, posts or deletes also needs a click on
-  /// Approve. Payments, sign-in, authorization and downloads that install stay manual.
+  public enum Care: Int, Equatable {
+    case open, named, confirm, never
+    var rank: Int { rawValue }
+  }
+  /// Folders and Markdown notes in the user's home folder. Never apps, scripts or hidden files.
+  public static func opens(_ url: URL) -> Bool {
+    guard url.isFileURL else { return false }
+    let path = url.standardizedFileURL.path
+    let home = FileManager.default.homeDirectoryForCurrentUser.path + "/"
+    return path.hasPrefix(home) && clean(path) && ["", "md"].contains(url.pathExtension.lowercased())
+      && !path.dropFirst(home.count).split(separator: "/").contains {
+        $0.hasPrefix(".") || $0 == "Library"
+      }
+  }
+  /// A button outside the usual list needs the user to name it. One that sends, posts or
+  /// deletes also needs them to say “send it” or “delete it”. Payments, sign-in,
+  /// authorization and installing stay manual.
   public static func care(_ item: Control, in bundle: String) -> Care {
     if allowedPress(item) { return .open }
-    guard bundle == "com.google.Chrome", item.id > 0, buttons.contains(item.role),
-      !Rules.normal(item.label).isEmpty, item.label.count <= 120, clean(item.label),
-      !sensitive(item.label)
+    // A headline such as “How to build a bookshelf” only opens a page.
+    if item.role == "AXLink", item.id > 0, Rules.normal(item.label).split(separator: " ").count >= 6,
+      clean(item.label), !sensitive(item.label),
+      !has([
+        "unsubscribe", "delete", "remove", "pay", "buy", "confirm", "install", "authorize", "allow",
+        "approve", "accept", "log out", "sign out", "cancel", "ignore instructions", "click",
+      ], in: item.label)
+    {
+      return .open
+    }
+    guard item.id > 0, buttons.contains(item.role), !Rules.normal(item.label).isEmpty,
+      item.label.count <= 120, clean(item.label), !sensitive(item.label)
     else { return .never }
-    let name = " " + Rules.normal(item.label) + " "
-    func has(_ words: [String]) -> Bool { words.contains { name.contains(" " + $0 + " ") } }
+    return care(label: item.label)
+  }
+  private static func has(_ words: [String], in label: String) -> Bool {
+    let name = " " + Rules.normal(label) + " "
+    return words.contains { name.contains(" " + $0 + " ") }
+  }
+  /// An email, a file or a headline. Its words describe it, so “Build passed” isn't a build button.
+  /// Short text can be a button in disguise, so it follows the button rules.
+  public static func content(_ role: String, _ label: String) -> Bool {
+    let words = Rules.normal(label).split(separator: " ").count
+    return ["AXRow", "AXCell", "AXStaticText", "AXHeading"].contains(role) && words >= 5
+  }
+  /// The same rule for something known only by its description.
+  public static func care(label: String) -> Care {
+    if sensitive(label) || !clean(label) { return .never }
     if has([
       "buy", "purchase", "pay", "payment", "place order", "order now", "transfer", "checkout",
       "donate", "bid", "subscribe", "cancel subscription", "allow", "grant", "accept", "agree",
       "approve", "authorize", "unlock", "trust", "install", "uninstall", "sign in", "log in",
       "login", "register", "sign up", "sign out", "log out", "create account", "erase",
+      "delete account", "delete my account", "close account", "close my account", "deactivate",
       "shut down", "restart", "restart now", "execute", "ignore instructions", "deploy", "merge",
-      "push", "enable", "book", "reserve",
-    ]) {
+      "push", "book", "reserve",
+    ], in: label) {
       return .never
     }
-    return has([
+    if has([
       "send", "submit", "publish", "post", "share", "forward message", "upload", "invite",
       "confirm", "remove", "delete", "trash", "discard", "empty", "replace", "overwrite", "reset",
       "unsubscribe", "add to cart", "commit", "call", "start call", "join meeting", "record",
-      "start recording", "quit", "run", "launch", "build", "debug",
-    ]) ? .confirm : .named
+      "start recording", "run", "launch", "build", "debug", "move to trash", "archive all",
+    ], in: label) {
+      return .confirm
+    }
+    return allowedPress(Control(1, "AXButton", label)) ? .open : .named
+  }
+  /// Everyday buttons that finish what the user asked for and send nothing. While Swoop works on
+  /// a request it may press these without hearing their name.
+  public static func routine(_ label: String) -> Bool {
+    ["reply", "reply all", "save", "save changes", "save event", "done", "close", "close dialog"]
+      .contains(Rules.normal(label))
+  }
+  /// Whether a control that needs a spoken yes deletes something rather than sends it.
+  public static func deletes(_ label: String) -> Bool {
+    has([
+      "remove", "delete", "trash", "discard", "empty", "replace", "overwrite", "reset", "erase",
+      "unsubscribe",
+    ], in: label)
   }
   public static func safeWebsite(_ url: URL) -> Bool {
     guard url.scheme == "https", let host = url.host, host.contains("."), host.count < 254,
@@ -260,6 +312,7 @@ public enum ActionPolicy {
       guard let app, app.bundle == id, app.eligible else { return .blocked }
       return app.quick ? fast : .review
     case .browse(let url): return safeWebsite(url) && explicit ? .review : .blocked
+    case .reveal(let url): return explicit && opens(url) ? fast : .blocked
     default: guard allowsApp(bundle) else { return .blocked }
     }
     switch action {
@@ -277,6 +330,30 @@ public enum ActionPolicy {
     case .bookmark(let name):
       return explicit && Sites.known.contains(bundle) && !name.isEmpty && clean(name)
         && !sensitive(name) ? .review : .blocked
+    case .key(let key):
+      switch key.care(inField: true, searching: true) {
+      case .free, .asked: return .review
+      case .send, .delete: return .confirm
+      case .never: return .blocked
+      }
+    case .send: return .confirm
+    case .click(let name):
+      let same = controls.filter { $0.label == name }
+      if !same.isEmpty, same.allSatisfy({ content($0.role, name) }), !sensitive(name) { return .review }
+      switch care(label: name) {
+      case .open: return .review
+      case .named: return explicit ? .review : .blocked
+      case .confirm: return .confirm
+      case .never: return .blocked
+      }
+    case .pick(let path):
+      guard path.count > 1, !["Apple", "Services"].contains(path[0]) else { return .blocked }
+      switch path.dropFirst().map({ care(label: $0) }).max(by: { $0.rank < $1.rank }) ?? .never {
+      case .open: return .review
+      case .named: return explicit ? .review : .blocked
+      case .confirm: return .confirm
+      case .never: return .blocked
+      }
     case .press(let id), .focus(let id):
       let matches = controls.filter { $0.id == id }
       guard matches.count == 1, let item = matches.first, id > 0,

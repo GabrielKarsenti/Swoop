@@ -207,7 +207,13 @@ final class PillView: NSView, NSTextFieldDelegate {
   }
   /// Text for the box below, or nil when the bar can show everything.
   var overflow: String? {
-    guard !editing, session.proposal == nil, session.typist == nil else { return nil }
+    guard !editing, session.typist == nil else { return nil }
+    if let pending = session.proposal {
+      // Show exactly what would be sent or deleted.
+      guard let yes = pending.yes else { return nil }
+      return pending.details + "\n\nSay “" + (yes == .delete ? "delete it" : "send it") + "” in "
+        + pending.targetName + ", or say what to change."
+    }
     let message = session.failed ? session.status : session.result
     guard !message.isEmpty else { return nil }
     if session.answered && !session.failed { return message }
@@ -234,7 +240,10 @@ final class PillView: NSView, NSTextFieldDelegate {
       }
     } else if let pending = session.proposal {
       state = .review
-      displayText = "Review · " + pending.title
+      displayText =
+        !session.heard.isEmpty
+        ? session.heard : pending.yes == .send
+          ? "Say “send it”" : pending.yes == .delete ? "Say “delete it”" : "Review · " + pending.title
       label = "Review proposed action"
     } else if session.busy {
       state = .working

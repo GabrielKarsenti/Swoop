@@ -55,19 +55,7 @@ struct Notebook {
   }
   @MainActor func open() {
     if !FileManager.default.fileExists(atPath: url.path) { try? write(Lessons.template) }
-    var link = URLComponents(string: "obsidian://open")!
-    link.queryItems = [URLQueryItem(name: "path", value: url.path)]
-    var folder = url.deletingLastPathComponent()
-    while folder.path != "/" {
-      if FileManager.default.fileExists(atPath: folder.appendingPathComponent(".obsidian").path),
-        let link = link.url, NSWorkspace.shared.urlForApplication(toOpen: link) != nil
-      {
-        NSWorkspace.shared.open(link)
-        return
-      }
-      folder.deleteLastPathComponent()
-    }
-    NSWorkspace.shared.open(url)
+    Mind.show(url)
   }
 }
 
@@ -87,6 +75,17 @@ extension Session {
     var request = request
     request.lessons = notebook.lessons.context
     return try await model.call(request)
+  }
+
+  /// Tells whether a name is an app, a site or something in memory.
+  func names() async -> @Sendable (String) -> Bool {
+    let apps = await Task.detached { AppInventory.installed() }.value
+    let vault = mind.vault
+    return { name in
+      !AppChoice.matching(name, in: apps).isEmpty
+        || !AppChoice.matching(Sites.name(name), in: apps).isEmpty || Sites.find(name) != nil
+        || vault.note(named: name)?.bundle != nil || vault.project(name) != nil
+    }
   }
 
   /// Save feedback. Returns the corrected command to run now, if there is one.
@@ -122,10 +121,18 @@ extension Session {
         break
       }
       if let reason = Lessons.allowed(said, command) { throw Problem(reason) }
+      let names = await names()
+      for case .app(let name) in (try? Router.route(command, spoken: true)) ?? []
+      where !names(name) {
+        throw Problem("I couldn’t find “" + name + "”, so I didn’t save that. Say it once more.")
+      }
       try notebook.save(shortcut: .init(said: said, command: command), note: nil)
       result = "Learned. " + pair(said, command)
-    case .correction(let command):
-      if let last, Lessons.allowed(last.text, command) == nil {
+    case .correction(let raw):
+      let command = mind.vault.fix(raw)
+      let names = await names()
+      // A mishearing is fixed by doing the right thing now, not by a shortcut.
+      if let last, Lessons.teaches(last.text, command, known: names) {
         try notebook.save(shortcut: .init(said: last.text, command: command), note: nil)
         learned = pair(last.text, command)
       }

@@ -10,4 +10,9 @@
 (deny file-write*)
 (allow file-write* (subpath (param "CACHE")) (literal "/dev/null"))
 ; Apple's model compilation and shader caches, scoped to these named paths.
-(allow file-read* file-write* (subpath (param "GRAPH")) (subpath (param "METAL")) (subpath (param "VOICE")))
+; Reading needs its own rule: the narrower deny above wins over file-read*.
+(allow file-read-data file-read* file-write* (subpath (param "GRAPH")) (subpath (param "METAL")) (subpath (param "VOICE"))
+    ; The helper inside the app is cached under the app's name.
+    (subpath (param "APPCACHE"))
+    ; macOS saves a finished model through a temporary folder named after the program.
+    (require-all (subpath (param "TEMP")) (regex #"/NSIRD_(Swoop|VoiceWorker)_")))

@@ -34,7 +34,7 @@ extension Session {
     }
     let view = try await snapshot(current, true)
     try check(id)
-    layouts.absorb(view)
+    absorb(view)
     let options = view.controls.filter { info in
       switch kind {
       case .guide: return true
@@ -52,8 +52,10 @@ extension Session {
       // A known duplicate or a manual-only target must never be reinterpreted
       // as an instruction to act on a different button.
       if options.filter({ Rules.exact(text, [$0]) != nil }).count > 1 {
-        throw Problem("Several controls have that label.")
+        throw Problem("Several controls have that label.", gap: canThink)
       }
+      // The brain sees the whole screen and the request, so it picks better.
+      if canThink { throw Problem("Nothing here is called “" + text + "”.", gap: true) }
       status = "Matching visible controls…"
       var frame = try await contextImage(current)
       try check(id)
@@ -91,7 +93,9 @@ extension Session {
   /// Find something in the front app that shares a word with the request. A page opened
   /// by an earlier step gets a few seconds to load. Returns nil when nothing matches.
   func inside(_ text: String, current: Target, id: UUID) async throws -> Proposal? {
-    let limit = ProcessInfo.processInfo.systemUptime + (completed.isEmpty ? 0 : 6)
+    let limit = ProcessInfo.processInfo.systemUptime + (completed.isEmpty ? 0 : canThink ? 2 : 6)
+    let start = ProcessInfo.processInfo.systemUptime
+    var unread = 0.0
     status = "Looking in " + current.name + "…"
     if let (item, view) = remembered(text, current: current) {
       Desktop.highlight(item.rect)
@@ -101,7 +105,9 @@ extension Session {
       do {
         let view = try await snapshot(current, true)
         try check(id)
-        layouts.absorb(view)
+        // A page that was just opened may not be readable yet.
+        if current.web, view.page == nil || !view.loaded { unread = start + 3 } else { unread = 0 }
+        absorb(view)
         if let known = layout(text, view.controls, in: current),
           let item = view.entries.first(where: { $0.info.id == known })
         {
@@ -112,13 +118,26 @@ extension Session {
           (ActionPolicy.buttons.contains($0.role) || ActionPolicy.fields.contains($0.role))
             && Rules.related(text, $0.label)
         }
-        if !options.isEmpty { return try await pick(text, from: options, in: view, id: id) }
+        // Without Claude, still open the one email or row that has the user's words in it.
+        if !canThink, let row = Rules.row(text, in: view.controls),
+          let item = view.entries.first(where: { $0.info.id == row })
+        {
+          Desktop.highlight(item.rect)
+          return try step(on: item, in: view, said: text)
+        }
+        if !options.isEmpty,
+          let item = try await pick(text, from: options, in: view, id: id)
+        {
+          return item
+        } else if !options.isEmpty, !canThink {
+          return nil
+        }
       } catch let error as Problem where ProcessInfo.processInfo.systemUptime < limit {
         // The page or its title changed while loading. Look again until the limit.
         _ = error
       }
-      guard ProcessInfo.processInfo.systemUptime < limit else { return nil }
-      try await Task.sleep(for: .milliseconds(500))
+      guard ProcessInfo.processInfo.systemUptime < max(limit, unread) else { return nil }
+      try await Task.sleep(for: .milliseconds(300))
       try check(id)
     }
   }
@@ -143,8 +162,12 @@ extension Session {
   {
     let wanted = Sites.name(text)
     let same = options.filter { Rules.normal($0.label) == wanted }
-    guard same.count < 2 else { throw Problem("Several controls have that label.") }
+    guard same.count < 2 else {
+      if canThink { return nil }
+      throw Problem("Several controls have that label.")
+    }
     var selected = same.first?.id
+    if selected == nil, canThink { return nil }
     if selected == nil {
       selected = try await think(
         Request(op: "select", text: text, controls: Array(options.prefix(120)))
@@ -177,9 +200,16 @@ extension Session {
     let details =
       info.role == "AXLink"
       ? item.link?.absoluteString ?? "The app hides this link’s destination." : info.role
-    return Proposal(
+    var step = Proposal(
       action: focus ? .focus(info.id) : .press(info.id), state: view,
       title: title, explicit: explicit, quick: quick, details: details, said: said)
+    if step.decision == .confirm {
+      step.yes = ActionPolicy.deletes(info.label) ? .delete : .send
+      if step.yes == .send, let text = Desktop.pending(in: view.target)?.text, !text.isEmpty {
+        step.details = text
+      }
+    }
+    return step
   }
 
   /// A planner may select one numbered capability at a time. It has no channel

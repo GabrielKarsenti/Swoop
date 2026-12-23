@@ -416,12 +416,15 @@ extension AppDelegate {
   private func checkLearning() async -> Bool {
     let suite = "local.swoop.assistant.test." + UUID().uuidString
     let note = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".md")
+    let memory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
     guard let prefs = UserDefaults(suiteName: suite) else { return false }
     defer {
       prefs.removePersistentDomain(forName: suite)
       try? FileManager.default.removeItem(at: note)
+      try? FileManager.default.removeItem(at: memory)
     }
     prefs.set(note.path, forKey: "learningNote")
+    prefs.set(memory.path, forKey: "memoryFolder")
     prefs.set(true, forKey: "neverLook")
     var hits = 0
     let sample = Session(preferences: prefs) { proposal, _ in
@@ -431,29 +434,35 @@ extension AppDelegate {
     }
     defer { sample.clear() }
     sample.autoApprove = true
+    // Learning has to work on this Mac alone.
+    sample.thinks = false
+    func lost(_ step: Int) -> Bool {
+      print("learning step \(step): hits=\(hits) failed=\(sample.failed) · " + sample.status + " · " + sample.result)
+      return false
+    }
     func say(_ text: String) async {
       sample.prompt = text
       sample.submit()
       await sample.job?.value
     }
     await say("open zzqx")
-    guard sample.failed, hits == 0 else { return false }
+    guard sample.failed, hits == 0 else { return lost(1) }
     // Closing the pill must not lose what is being corrected.
     sample.clear()
     await say("no I meant open google chrome")
-    guard !sample.failed, hits == 1, sample.result.contains("Learned.") else { return false }
+    guard !sample.failed, hits == 1, sample.result.contains("Learned.") else { return lost(2) }
     await say("open zzqx")
-    guard !sample.failed, hits == 2 else { return false }
+    guard !sample.failed, hits == 2 else { return lost(3) }
     await say("when I say browser open google chrome")
     guard !sample.failed, hits == 2, sample.notebook.lessons.shortcuts.count == 2 else {
-      return false
+      return lost(9)
     }
     await say("browser")
-    guard hits == 3 else { return false }
+    guard hits == 3 else { return lost(4) }
     await say("remember that I use Fusion for CAD")
-    guard sample.notebook.lessons.notes == ["I use Fusion for CAD"] else { return false }
+    guard sample.notebook.lessons.notes == ["I use Fusion for CAD"] else { return lost(5) }
     await say("remember that my password is fixture")
-    guard sample.failed, sample.notebook.lessons.notes.count == 1 else { return false }
+    guard sample.failed, sample.notebook.lessons.notes.count == 1 else { return lost(6) }
     await say("forget that")
     return sample.notebook.lessons.notes.isEmpty && hits == 3
   }
@@ -479,12 +488,16 @@ extension AppDelegate {
     await sample.job?.value
     guard hits == 1, sample.proposal == nil, !sample.busy, !sample.failed,
       sample.result == "Mock launch"
-    else { return false }
+    else {
+      print("launch: hits=\(hits) busy=\(sample.busy) failed=\(sample.failed) · " + sample.status + " · " + sample.result)
+      return false
+    }
     sample.autoApprove = false
     sample.prompt = "Open Google Chrome"
     sample.submit()
     await sample.job?.value
     guard hits == 1, sample.proposal?.action == .open("com.google.Chrome"), !sample.busy else {
+      print("review: hits=\(hits) busy=\(sample.busy) · " + sample.status + " · " + sample.result)
       return false
     }
     sample.stop()
@@ -492,7 +505,10 @@ extension AppDelegate {
     sample.prompt = "Open Terminal"
     sample.submit()
     await sample.job?.value
-    guard hits == 1, sample.proposal == nil, sample.failed else { return false }
+    guard hits == 1, sample.proposal == nil, sample.failed, sample.status.contains("off limits") else {
+      print("blocked: hits=\(hits) failed=\(sample.failed) · " + sample.status + " · " + sample.result)
+      return false
+    }
     print("autoApprove=oneSimulatedLaunch reviewRestored=pass blockedApp=pass")
     return true
   }

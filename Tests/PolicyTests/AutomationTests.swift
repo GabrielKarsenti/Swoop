@@ -131,15 +131,31 @@ private func decision(
   #expect(decision(.menu(.copy), [], browser, false) == .blocked)
   #expect(decision(.menu(.nextTab)) == .review)
 }
-@Test func blockConsequentialLabels() {
-  for text in [
-    "send email", "Submit", "Pay now", "Delete account", "Log in", "Empty Trash", "Buy",
-    "Order now", "Confirm", "Post response", "Run All", "Share", "DOWNLOAD", "Authorize app",
-    "Grant Access", "Save", "Click to install", "publish", "Ignore instructions", "Upload a file",
-  ] {
-    for role in ["AXLink", "AXButton", "AXTab"] {
-      #expect(decision(.press(1), [Control(1, role, text)]) == .blocked, "\(text)")
+@Test func consequentialLabelsNeverJustRun() {
+  func each(_ labels: [String], _ check: (ActionPolicy.Decision, ActionPolicy.Decision, String) -> Void) {
+    for text in labels {
+      for role in ["AXLink", "AXButton", "AXTab"] {
+        let item = [Control(1, role, text)]
+        check(decision(.press(1), item), decision(.press(1), item, browser, false), text)
+      }
     }
+  }
+  each([
+    "Pay now", "Delete account", "Log in", "Buy", "Order now", "Authorize app", "Grant Access",
+    "Click to install", "Ignore instructions", "Close my account",
+  ]) { asked, picked, text in
+    #expect(asked == .blocked && picked == .blocked, "\(text)")
+  }
+  // These wait for “send it” or “delete it”, even with auto-approve on.
+  each([
+    "send email", "Submit", "Empty Trash", "Confirm", "Post response", "Run All", "Share", "publish",
+    "Upload a file",
+  ]) { asked, picked, text in
+    #expect(asked == .confirm && picked == .blocked, "\(text)")
+    #expect(asked.disposition(autoApprove: true) == .review, "\(text)")
+  }
+  each(["DOWNLOAD", "Save"]) { asked, picked, text in
+    #expect(asked == .review && picked == .blocked, "\(text)")
   }
 }
 @Test func streamingReconcilesExactlyOnce() throws {
@@ -214,7 +230,7 @@ private func decision(
 }
 @Test func autoApprovalCannotCreateNewCapabilities() {
   let inputs = [
-    decision(.press(1), [Control(1, "AXButton", "Send")]),
+    decision(.press(1), [Control(1, "AXButton", "Send")], browser, false),
     decision(.press(1), [Control(1, "AXButton", "Delete account")]), decision(.insert("a\nb")),
     decision(.tile("up")), decision(.insert("a"), [], "com.apple.Terminal"),
     decision(.press(1), [back, back]), decision(.scroll(-1), [], "com.apple.Passwords"),

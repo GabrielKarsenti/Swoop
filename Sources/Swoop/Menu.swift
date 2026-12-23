@@ -121,6 +121,17 @@ extension AppDelegate {
     { [weak self] in
       self?.session.quick.toggle()
     }
+    behavior.command(
+      "Use my Claude plan for harder requests", checked: session.thinks,
+      enabled: idle && Brain.tool != nil
+    ) { [weak self] in
+      guard let self else { return }
+      self.session.thinks.toggle()
+      self.session.prepareModels()
+    }
+    behavior.command("Wait while I use the mouse", checked: session.yields, enabled: idle) {
+      [weak self] in self?.session.yields.toggle()
+    }
     behavior.command("Look at my screen when needed", checked: session.looks, enabled: idle) {
       [weak self] in
       guard let self else { return }
@@ -180,6 +191,10 @@ extension AppDelegate {
     more.command("Space + S     Voice in an empty pill", enabled: false) {}
     more.command("Esc or ⌘ ⇧ X     Clear and hide (Esc twice while listening)", enabled: false) {}
     more.addItem(.separator())
+    more.command("Swoop’s memory…") { [weak self] in self?.session.mind.open() }
+    more.command("Choose memory folder…", enabled: idle && !session.recording) { [weak self] in
+      self?.session.mind.choose()
+    }
     more.command("What Swoop has learned…") { [weak self] in self?.session.notebook.open() }
     more.command("Learn my apps’ layouts", enabled: idle && !session.recording) { [weak self] in
       self?.show()

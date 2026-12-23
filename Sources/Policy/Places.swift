@@ -80,6 +80,30 @@ public enum Places {
     ActionPolicy.safeWebsite(url) && url.host.map { trusted.contains($0.lowercased()) } == true
   }
 
+  /// Large sites run by one company, where a visit can't pass anything on to a stranger. The
+  /// brain may go to these while it works on a request.
+  private static let popular: Set<String> = [
+    "google.com", "youtube.com", "wikipedia.org", "amazon.com", "ebay.com", "etsy.com", "target.com",
+    "walmart.com", "bestbuy.com", "ikea.com", "costco.com", "apple.com", "microsoft.com", "github.com",
+    "stackoverflow.com", "stackexchange.com", "reddit.com", "linkedin.com", "x.com", "instagram.com",
+    "facebook.com", "tiktok.com", "pinterest.com", "discord.com", "slack.com", "zoom.us", "notion.so",
+    "notion.com", "figma.com", "canva.com", "dropbox.com", "overleaf.com", "desmos.com",
+    "wolframalpha.com", "khanacademy.org", "coursera.org", "quizlet.com", "gradescope.com",
+    "instructure.com", "kayak.com", "expedia.com", "skyscanner.com", "booking.com", "airbnb.com",
+    "hotels.com", "tripadvisor.com", "delta.com", "united.com", "aa.com", "jetblue.com", "southwest.com",
+    "amtrak.com", "uber.com", "lyft.com", "doordash.com", "ubereats.com", "opentable.com", "yelp.com",
+    "netflix.com", "hulu.com", "max.com", "disneyplus.com", "spotify.com", "twitch.tv", "imdb.com",
+    "rottentomatoes.com", "letterboxd.com", "goodreads.com", "espn.com", "nba.com", "nfl.com", "mlb.com",
+    "nytimes.com", "washingtonpost.com", "theguardian.com", "bbc.com", "cnn.com", "npr.org", "reuters.com",
+    "apnews.com", "bloomberg.com", "weather.com", "weather.gov", "accuweather.com", "allrecipes.com",
+    "usps.com", "ups.com", "fedex.com", "nasa.gov", "nih.gov", "arxiv.org", "openai.com", "chatgpt.com",
+    "claude.ai", "claude.com", "anthropic.com", "vercel.com", "supabase.com",
+  ]
+  public static func popular(_ host: String) -> Bool {
+    let parts = host.lowercased().split(separator: ".")
+    return (2...max(2, parts.count)).contains { popular.contains(parts.suffix($0).joined(separator: ".")) }
+  }
+
   /// A page known to answer this question.
   public static func find(_ question: String) -> Place? {
     let text = " " + Rules.normal(question) + " "

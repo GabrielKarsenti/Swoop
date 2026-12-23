@@ -14,6 +14,9 @@ for program in Swoop VoiceWorker; do
 done
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/{infer.py,worker.sb,Swoop.icns} "$app/Contents/Resources/"
+# Starter notes. Swoop copies them once, to a folder the user can edit.
+rm -rf "$app/Contents/Resources/Memory"
+cp -R Resources/Memory "$app/Contents/Resources/Memory"
 codesign --force --sign "$identity" --identifier local.swoop.assistant.speech "$app/Contents/MacOS/VoiceWorker"
 codesign --force --sign "$identity" "$app"
 codesign --verify --strict --deep --verbose=2 "$app"

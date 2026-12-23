@@ -10,6 +10,10 @@ struct ScreenImage {
   let windowID: CGWindowID
   let focusedWindow: AXUIElement?
   let capturedAt: TimeInterval
+  /// A smaller copy for the brain.
+  var jpeg: Data? {
+    NSBitmapImageRep(data: png)?.representation(using: .jpeg, properties: [.compressionFactor: 0.62])
+  }
   func validate(_ target: Target) throws {
     guard target.valid, target.eligible, CGPreflightScreenCaptureAccess() else {
       throw Problem("Sharing stopped. The active app or permission changed.")

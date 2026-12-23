@@ -223,7 +223,8 @@ public struct Lessons: Equatable, Sendable {
         if case .insert = action { return false }
         return true
       case .bookmark, .find: return true
-      case .selected, .question, .plan, .write, .draft: return false
+      case .insight: return true
+      case .selected, .question, .plan, .write, .draft, .pursue: return false
       }
     }
   }
@@ -253,6 +254,33 @@ public struct Lessons: Equatable, Sendable {
     }
     if phrase == Rules.normal(command) { return "That’s already what it does." }
     return runnable(command) ? nil : "I don’t know how to do “" + command + "” yet."
+  }
+
+  /// Whether a spoken correction should become a lasting shortcut. A misheard correction must
+  /// never change what a real command does, or point somewhere that doesn't exist.
+  /// `known` tells whether a name is an app, site or project.
+  public static func teaches(_ said: String, _ command: String, known: (String) -> Bool) -> Bool {
+    guard allowed(said, command) == nil, let new = try? Router.route(command, spoken: true) else {
+      return false
+    }
+    func name(_ step: Intent) -> String? {
+      if case .app(let name) = step { return name }
+      return nil
+    }
+    guard new.allSatisfy({ name($0).map(known) ?? true }) else { return false }
+    // What was said already works: it was a slip of the tongue or of the microphone.
+    if let old = try? Router.route(said, spoken: true),
+      old.allSatisfy({ step in
+        switch step {
+        case .app(let name): return known(name)
+        case .action, .insight: return true
+        default: return false
+        }
+      })
+    {
+      return false
+    }
+    return true
   }
 
   /// Replace whole steps the user has given a shortcut. One pass, so shortcuts can't loop.

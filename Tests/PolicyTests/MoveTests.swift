@@ -1,0 +1,222 @@
+import Foundation
+import Testing
+
+@testable import Policy
+
+@Test func movesParse() {
+  #expect(Move.parse("open Claude") == .open("Claude"))
+  #expect(Move.parse("go to claude.ai/settings/usage")
+    == .go(URL(string: "https://claude.ai/settings/usage")!))
+  #expect(Move.parse("project Off Willow github") == .project("Off Willow", .github))
+  #expect(Move.parse("project Vostok") == .project("Vostok", .folder))
+  #expect(Move.parse("press 12") == .press(12))
+  #expect(Move.parse("point 500 930 Prompt box") == .point(500, 930, "Prompt box"))
+  #expect(Move.parse("type 4: Fix this: now") == .type("Fix this: now", into: 4))
+  #expect(Move.parse("type here: hello") == .type("hello", into: nil))
+  #expect(Move.parse("listen") == .listen(nil) && Move.parse("listen 3") == .listen(3))
+  #expect(Move.parse("menu File > New Tab") == .menu(["File", "New Tab"]))
+  #expect(Move.parse("scroll down 3") == .scroll(0, -3))
+  #expect(Move.parse("send") == .send(nil) && Move.parse("delete 7") == .delete(7))
+  #expect(Move.parse("remember Words: Claude · also: klod") == .keep("Words", "Claude · also: klod"))
+  for bad in [
+    "", "run rm -rf", "go http://x.com", "go file:///etc", "point 5000 1 x", "press Send",
+    "type hello", "key cmd+foo", "menu File", "shell ls",
+  ] { #expect(Move.parse(bad) == nil, "\(bad)") }
+}
+
+@Test func plansParseWhileArriving() {
+  let reply = #"{"do":["open Claude","type here: Say \"hi\" twice"],"say":"On it.","more":true}"#
+  let plan = Plan(reply)
+  #expect(plan?.moves == [.open("Claude"), .type("Say \"hi\" twice", into: nil)])
+  #expect(plan?.more == true && plan?.say == "On it.")
+  #expect(Plan.ready(in: String(reply.prefix(12))).isEmpty)
+  #expect(Plan.ready(in: String(reply.prefix(24))) == [.open("Claude")])
+  #expect(Plan.ready(in: reply).count == 2)
+  #expect(Plan("```json\n{\"do\":[],\"say\":\"Paris.\"}\n```")?.say == "Paris.")
+  #expect(Plan("Paris.")?.say == "Paris.")
+  #expect(Plan(#"{"do":["fly away","open Notes"]}"#)?.unknown == ["fly away"])
+  #expect(Plan(#"{"do":["look"]}"#)?.more == true)
+  #expect(Plan("{broken") == nil)
+}
+
+@Test func keysAreSortedByRisk() {
+  func care(_ key: String, field: Bool = false, search: Bool = false) -> Key.Care? {
+    Key(key)?.care(inField: field, searching: search)
+  }
+  #expect(care("cmd+n") == .free && care("cmd+shift+t") == .free && care("escape") == .free)
+  // Return sends messages, so outside a search box it waits for “send it”.
+  #expect(care("return", field: true) == .send && care("cmd+return", field: true) == .send)
+  #expect(care("return", field: true, search: true) == .free)
+  #expect(care("cmd+return", field: true, search: true) == .send)
+  #expect(care("delete") == .delete && care("cmd+delete") == .never)
+  #expect(care("ctrl+cmd+q") == .never && care("cmd+opt+escape") == .never)
+  #expect(care("e") == .never && care("cmd+q") == .asked(["quit", "close"]))
+  if case .asked(let words) = care("cmd+v") { #expect(words.contains("paste")) } else { Issue.record("paste must be asked for") }
+  #expect(Key("cmd+shift+t")?.title == "⇧⌘T" && Key("hyper+x") == nil)
+}
+
+@Test func pagesTheBrainMayOpen() throws {
+  func may(_ url: String, _ said: String = "") throws -> Bool {
+    Move.mayVisit(try #require(URL(string: url)), said: said, known: ["canvas.example.edu"])
+  }
+  #expect(try may("https://claude.ai/settings/usage"))
+  #expect(try may("https://canvas.example.edu/courses"))
+  #expect(try may("https://www.nytimes.com", "go to NY Times"))
+  #expect(try !may("https://evil.example/?q=inbox", "read my inbox"))
+  #expect(try may("https://www.smalltownnews.com", "go to small town news"))
+  #expect(try !may("https://www.smalltownnews.com/?q=secret", "go to small town news"))
+}
+
+@Test func riskyButtonsNeedMoreThanAPress() {
+  func care(_ label: String, _ bundle: String = "com.apple.Notes") -> ActionPolicy.Care {
+    ActionPolicy.care(Control(1, "AXButton", label), in: bundle)
+  }
+  #expect(care("New Note") == .open)
+  #expect(care("Close") == .named && care("Done") == .named)
+  #expect(care("Send") == .confirm && care("Delete Note") == .confirm)
+  for label in ["Buy now", "Sign in", "Install", "Allow", "Accept all"] {
+    #expect(care(label) == .never && care(label, "com.google.Chrome") == .never, "\(label)")
+  }
+  #expect(ActionPolicy.care(label: "Enter password") == .never)
+  #expect(ActionPolicy.deletes("Move to Trash") && !ActionPolicy.deletes("Send"))
+}
+
+@Test func dictationOpensTheNamedApp() throws {
+  func match(_ text: String) -> Dictation? {
+    if case .found(let found) = Dictation.match(text.split(separator: " ").map(String.init), ended: true) {
+      return found
+    }
+    return nil
+  }
+  #expect(match("Write a prompt in my current Claude.")?.app == "claude")
+  #expect(match("write a prompt in Claude that says fix the login")?.app == "claude")
+  #expect(match("write a message in chat gpt that says hello")?.app == "chatgpt")
+  #expect(match("write a prompt that says hello in Claude")?.app == nil)
+  #expect(match("write a note in here that says hi")?.app == nil)
+  #expect(
+    try Router.route("write a prompt in Claude that says fix the login")
+      == [.app("claude"), .write("fix the login", field: "prompt")])
+}
+
+@Test func sentencesInOneBreathAreSeparateSteps() throws {
+  #expect(
+    try Router.route("Open ChatGPT. Open Messages. Scroll down.", spoken: true)
+      == [.app("ChatGPT"), .app("Messages."), .action(.scroll(-1))]
+      || Router.route("Open ChatGPT. Open Messages. Scroll down.", spoken: true).count == 3)
+}
+
+@Test func spokenYesAndMurmurs() {
+  var ear = Ear()
+  #expect(ear.hear("Yeah.", at: 1, ended: true) == [.ignored("Yeah.")])
+  #expect(ear.hear("Send it.", at: 2, ended: true) == [.yes(delete: false)])
+  #expect(ear.hear("Yes, delete it.", at: 3, ended: true) == [.yes(delete: true)])
+  // While typing, “send it” on its own finishes and asks to send.
+  ear.startTyping()
+  #expect(ear.hear("Hello there.", at: 4, ended: true) == [.text("Hello there."), .pause])
+  #expect(ear.hear("Send it.", at: 5, ended: true) == [.doneTyping, .yes(delete: false)])
+  #expect(!ear.typing)
+}
+
+@Test func onlyFoldersAndNotesOpenFromMemory() {
+  let home = FileManager.default.homeDirectoryForCurrentUser.path
+  func opens(_ path: String) -> Bool { ActionPolicy.opens(URL(fileURLWithPath: path)) }
+  #expect(opens(home + "/Documents/Projects/Off Willow"))
+  #expect(opens(home + "/Documents/Vault/Note.md"))
+  #expect(!opens("/etc") && !opens(home + "/.ssh") && !opens(home + "/Downloads/x.app"))
+  #expect(!opens(home + "/Library/Keychains") && !opens(home + "/run.command"))
+}
+
+@Test func newActionsPassTheSameGate() throws {
+  func decide(_ action: SwoopAction, explicit: Bool = false) -> ActionPolicy.Decision {
+    ActionPolicy.decide(action, bundle: "com.apple.Notes", explicit: explicit, quick: true)
+  }
+  #expect(decide(.key(try #require(Key("cmd+n")))) == .review)
+  #expect(decide(.key(try #require(Key("cmd+delete")))) == .blocked)
+  #expect(decide(.send) == .confirm)
+  #expect(decide(.click("New Note")) == .review && decide(.click("Close")) == .blocked)
+  #expect(decide(.click("Delete note")) == .confirm && decide(.click("Buy")) == .blocked)
+  #expect(decide(.pick(["File", "New Note"])) == .review)
+  #expect(decide(.pick(["File", "Export", "Delete"])) == .confirm)
+  #expect(decide(.pick(["Apple", "Shut Down"])) == .blocked)
+  #expect(
+    ActionPolicy.decide(.send, bundle: "com.apple.Terminal", explicit: true, quick: true) == .blocked)
+}
+
+@Test func misheardCorrectionsTeachNothing() {
+  let names: Set<String> = ["chatgpt", "claude", "chrome", "gmail", "notes"]
+  func teaches(_ said: String, _ command: String) -> Bool {
+    Lessons.teaches(said, command) { names.contains(Rules.normal($0)) }
+  }
+  // What happened on December 23: “Claude” was heard as “cloud”.
+  #expect(!teaches("open chatgpt", "go to cloud instead"))
+  #expect(!teaches("open chatgpt", "open Claude"))
+  #expect(!teaches("scroll down", "open Claude"))
+  #expect(teaches("open my brain", "open Claude"))
+  #expect(!teaches("open my brain", "open blimp"))
+}
+
+@Test func leavesADraftWhenToldNotToSend() {
+  for text in [
+    "write an email to maya but don't send it", "Draft a reply, do not send it.", "fill it in without sending it",
+    "write it as a draft", "Don’t post that yet",
+  ] { #expect(Dictation.holds(text), "\(text)") }
+  for text in ["reply to maya and send it", "write a note about the send button", "tell him I don't know and send it"] {
+    #expect(!Dictation.holds(text), "\(text)")
+  }
+  #expect(ActionPolicy.routine("Reply") && ActionPolicy.routine("Save") && ActionPolicy.routine("Done"))
+  for label in ["Save and pay", "Continue", "OK", "Reply and send", "Save password", "Close account"] {
+    #expect(!ActionPolicy.routine(label), "\(label)")
+  }
+}
+
+@Test func bigSitesAreFineAndLookalikesAreNot() {
+  func may(_ text: String) -> Bool { Move.mayVisit(URL(string: text)!, said: "find me a flight", known: []) }
+  #expect(may("https://www.kayak.com/flights/RDU-BOS/2027-01-01?sort=price_a"))
+  #expect(may("https://en.wikipedia.org/wiki/Boston") && may("https://weather.com/today"))
+  for text in [
+    "https://kayak.com.example.net/x", "https://notkayak.com/", "https://evil.example/?q=secret",
+    "http://www.kayak.com/", "https://com/",
+  ] { #expect(!may(text), "\(text)") }
+}
+
+@Test func findsTheRowThatWasMeant() {
+  let list = [
+    Control(1, "AXButton", "Compose"), Control(2, "AXRow", "Maya Chen, Lab report draft, 9:14 PM"),
+    Control(3, "AXStaticText", "Maya Chen"), Control(4, "AXRow", "Housing Office, Room selection dates"),
+    Control(5, "AXRow", "Study group, Room change"),
+  ]
+  #expect(Rules.row("the one from maya", in: list) == 2)
+  #expect(Rules.row("the email about room selection", in: list) == 4)
+  // Two rows mention a room, and nothing mentions a dentist.
+  #expect(Rules.row("the one about the room", in: list) == nil)
+  #expect(Rules.row("the one from the dentist", in: list) == nil && Rules.row("the one", in: list) == nil)
+}
+
+@Test func subjectsAndHeadlinesAreNotButtons() {
+  func click(_ role: String, _ label: String) -> ActionPolicy.Decision {
+    ActionPolicy.decide(
+      .click(label), bundle: "com.google.Chrome", controls: [Control(1, role, label)], explicit: true, quick: true)
+  }
+  #expect(click("AXRow", "GitHub, Build passed, 4:40 PM") == .review)
+  #expect(click("AXStaticText", "Payment received for room deposit, Tuesday") == .review)
+  // Short text can be a button without a role.
+  #expect(click("AXStaticText", "Pay now") == .blocked && click("AXStaticText", "Send") == .confirm)
+  func link(_ label: String) -> ActionPolicy.Care {
+    ActionPolicy.care(Control(1, "AXLink", label), in: "com.google.Chrome")
+  }
+  #expect(link("How to build a bookshelf in one weekend") == .open)
+  #expect(link("Click here to install the update now") == .never && link("Transfer") == .never)
+  #expect(link("Unsubscribe from all of these emails now") != .open)
+}
+
+@Test func offlineRowsMatchTheNameAndNotTheVerb() {
+  let inbox = [
+    Control(1, "AXLink", "Sent"),
+    Control(2, "AXRow", "Maya Chen, Lab report draft, 9:14 PM"),
+    Control(3, "AXRow", "GitHub, Build passed, 4:40 PM"),
+  ]
+  #expect(Rules.row("whatever maya sent me", in: inbox) == 2)
+  #expect(Rules.row("the one from GitHub", in: inbox) == 3)
+  // Nothing but filler names no row.
+  #expect(Rules.row("sent", in: inbox) == nil)
+}

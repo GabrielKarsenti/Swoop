@@ -14,6 +14,7 @@ let package = Package(
     .executableTarget(
       name: "VoiceWorker",
       dependencies: [
+        "Policy",
         .product(name: "FluidAudio", package: "FluidAudio")
       ]),
     .testTarget(name: "PolicyTests", dependencies: ["Policy"]),

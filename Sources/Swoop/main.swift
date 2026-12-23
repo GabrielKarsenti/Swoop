@@ -33,7 +33,11 @@ final class SwoopPanel: NSPanel {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var item: NSStatusItem!
   var panel: SwoopPanel!
-  let session = Session()
+  #if LAB
+    let session = Session(preferences: Lab.preferences(), runStep: Lab.run)
+  #else
+    let session = Session()
+  #endif
   let hotkeys = Shortcuts()
   let reviewPanel = NSPopover()
   private var observation: AnyCancellable?
@@ -122,8 +126,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     } else if CommandLine.arguments.contains("--check-live") {
       Task { @MainActor in exit(await self.checkLive() ? 0 : 1) }
     } else {
-      hotkeys.refreshGlobal()
-      updateSetupReport()
+      #if LAB
+        Task { @MainActor in await self.runLab() }
+        return
+      #else
+        hotkeys.refreshGlobal()
+        updateSetupReport()
+      #endif
     }
   }
   func windowDidResignKey(_ notification: Notification) {

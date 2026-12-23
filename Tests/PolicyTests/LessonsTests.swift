@@ -81,7 +81,7 @@ import Testing
   for text in ["my pin is 1234", "card 4111 1111 1111 1111", "ssn 123-45-6789"] {
     #expect(!Lessons.savable(text), "\(text)")
   }
-  #expect(Lessons.savable("My class is ENGR 110 at 10:15 on 2026-12-22"))
+  #expect(Lessons.savable("My class is BIO 101 at 10:15 on 2026-12-22"))
 }
 
 @Test func editingKeepsEveryOtherLine() {

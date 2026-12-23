@@ -113,14 +113,18 @@ struct Target {
       !app.isTerminated
     else { return nil }
     pid = app.processIdentifier
-    bundle = id
+    #if LAB
+      bundle = Lab.alias(id)
+    #else
+      bundle = id
+    #endif
     name = app.localizedName ?? id
     regular = app.activationPolicy == .regular
   }
   var eligible: Bool { regular && ActionPolicy.allowsApp(bundle, name: name) }
   var valid: Bool {
     guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
-      app.bundleIdentifier == bundle
+      Target(app)?.bundle == bundle
     else { return false }
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
     return front == pid || front == getpid()
@@ -164,6 +168,11 @@ struct Target {
     defer { if enhanced { _ = AXUIElementSetAttributeValue(app, key, kCFBooleanTrue) } }
     try move()
   }
+  /// Running, but with no window to work in.
+  var windowless: Bool {
+    guard let windows = app.attr("AXWindows") as? [AXUIElement] else { return false }
+    return windows.isEmpty && app.element("AXFocusedWindow") == nil
+  }
   func window() throws -> AXUIElement {
     guard eligible, valid else { throw Problem("Select a supported app window first.") }
     guard AXIsProcessTrusted() else { throw Problem("Enable Accessibility in Permissions.") }
@@ -198,6 +207,8 @@ struct ViewState {
   let frame: CGRect
   /// The web page in this window, if there is one.
   private(set) var page: URL?
+  /// Whether that page has finished loading.
+  private(set) var loaded = true
   private let identity: Int
   static let unnamed = "Text box"
   var controls: [Control] { entries.map(\.info) }
@@ -230,7 +241,7 @@ struct ViewState {
     entries = [item]
     try validate(item)
   }
-  init(_ target: Target, scan: Bool = true) throws {
+  init(_ target: Target, scan: Bool = true, budget: Double = 3.2) throws {
     self.target = target
     let win = try target.window()
     window = win
@@ -246,7 +257,7 @@ struct ViewState {
       var seen = Set<AXUIElement>()
       var pos = 0
       while pos < queue.count, pos < 2600, interactive.count < 360,
-        ProcessInfo.processInfo.systemUptime - start < 3.2
+        ProcessInfo.processInfo.systemUptime - start < budget
       {
         try Task.checkCancellation()
         let el = queue[pos]
@@ -257,7 +268,10 @@ struct ViewState {
           !["AXSheet", "AXDialog", "AXSecureTextField", "AXMenu", "AXMenuBar", "AXPopover"]
             .contains(role)
         else { continue }
-        if role == "AXWebArea", page == nil { page = el.attr("AXURL") as? URL }
+        if role == "AXWebArea", page == nil {
+          page = el.attr("AXURL") as? URL
+          loaded = el.attr("AXLoaded") as? Bool ?? true
+        }
         let field = ActionPolicy.fields.contains(role)
         if field && el.protectedField { continue }
         let active = field || ActionPolicy.buttons.contains(role)

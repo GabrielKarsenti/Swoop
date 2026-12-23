@@ -32,6 +32,8 @@ struct Reply: Decodable, Sendable {
   var error: String?
   var ms: Int?
   var ended: Bool?
+  /// The large speech model is listening. Until it is ready, the small one does.
+  var large: Bool?
 }
 
 final class Worker: @unchecked Sendable {
@@ -82,7 +84,9 @@ final class Worker: @unchecked Sendable {
       "PYBASE": py.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
         .path,
       "CACHE": cache.path, "VOICE": home + "/Library/Caches/VoiceWorker",
+      "APPCACHE": home + "/Library/Caches/local.swoop.assistant",
       "GRAPH": darwin(_CS_DARWIN_USER_TEMP_DIR) + "/com.apple.MetalPerformanceShadersGraph",
+      "TEMP": darwin(_CS_DARWIN_USER_TEMP_DIR) + "/TemporaryItems",
       "METAL": darwin(_CS_DARWIN_USER_CACHE_DIR) + "/com.apple.metal",
     ]
     let p = Process()

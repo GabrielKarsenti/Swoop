@@ -18,6 +18,14 @@ struct Proposal {
   var words = ""
   /// What the user called this control, so its place can be remembered.
   var said: String? = nil
+  /// Where to click, for something found by looking.
+  var spot: CGPoint? = nil
+  /// Needs the user's “send it” or “delete it”, even with auto-approve on.
+  var yes: Yes? = nil
+  /// What sends the text when the app has no Send button.
+  var key: Key? = nil
+  var amount = 1
+  enum Yes { case send, delete }
   let created = ProcessInfo.processInfo.systemUptime
   let id = UUID()
   var age: TimeInterval { ProcessInfo.processInfo.systemUptime - created }
@@ -80,12 +88,16 @@ enum Desktop {
     if case .open(let id) = action {
       guard let app = request.app, app.bundle == id else { throw Problem("Unknown application.") }
       try AppInventory.validate(app)
-      if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == id {
+      if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == id,
+        Target(front)?.windowless != true
+      {
         return Outcome(app.name + " is open.", pid: front.processIdentifier)
       }
       if !UserDefaults.standard.bool(forKey: "neverSpotlight"),
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier != id,
         let running = await Spotlight.open(app)
       {
+        if Target(running)?.windowless == true { try await reopen(app.url) }
         return Outcome("Opened " + app.name + " with Spotlight.", pid: running.processIdentifier)
       }
       try Task.checkCancellation()
@@ -113,7 +125,26 @@ enum Desktop {
       guard running.bundleIdentifier == app.bundle else { throw Problem("Browser changed.") }
       return Outcome("Sent the link to " + app.name + ".", pid: running.processIdentifier)
     }
+    if case .reveal(let url) = action {
+      // Resolve links first, so one inside a project can't lead somewhere else.
+      guard ActionPolicy.opens(url.resolvingSymlinksInPath()),
+        FileManager.default.fileExists(atPath: url.path)
+      else { throw Problem("“" + url.lastPathComponent + "” isn’t there anymore. Fix its line in my memory.") }
+      let isNote = url.pathExtension == "md"
+      if isNote { Mind.show(url) } else { NSWorkspace.shared.open(url) }
+      for _ in 0..<20 {
+        try await Task.sleep(for: .milliseconds(60))
+        if let front = NSWorkspace.shared.frontmostApplication, isNote || front.bundleIdentifier == "com.apple.finder" {
+          return Outcome("Opened " + url.deletingPathExtension().lastPathComponent + ".", pid: front.processIdentifier)
+        }
+      }
+      return Outcome("Opened " + url.deletingPathExtension().lastPathComponent + ".")
+    }
     guard let state = request.state else { throw Problem("No window selected.") }
+    switch action {
+    case .key, .click, .pick, .send: return try await handle(request, state)
+    default: break
+    }
     try state.validate()
     let win = state.window
     switch action {
@@ -210,7 +241,7 @@ enum Desktop {
       guard let rect = win.bounds,
         let event = CGEvent(
           scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-          wheel1: Int32(direction * 420), wheel2: 0, wheel3: 0)
+          wheel1: Int32(direction * 420 * min(max(request.amount, 1), 10)), wheel2: 0, wheel3: 0)
       else { throw Problem("Scroll unavailable.") }
       event.location = CGPoint(x: rect.midX, y: rect.midY)
       event.postToPid(state.target.pid)

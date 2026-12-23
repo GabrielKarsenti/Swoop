@@ -25,6 +25,14 @@ public enum SwoopAction: Equatable, Sendable {
   /// Put the cursor in a text box and type what the user says there.
   case dictate
   case bookmark(String)
+  case key(Key)
+  /// A spot found by looking, with its description.
+  case click(String)
+  case pick([String])
+  /// A project folder or note from Swoop's memory.
+  case reveal(URL)
+  /// Send what is in the box, after the user says “send it”.
+  case send
   case guide, answer
   public var summary: String {
     switch self {
@@ -39,6 +47,11 @@ public enum SwoopAction: Equatable, Sendable {
     case .restore: return "Restore window"
     case .dictate: return "Type as you speak"
     case .bookmark(let name): return "Open bookmark " + name
+    case .key(let key): return "Press " + key.title
+    case .click(let name): return "Click “" + name + "”"
+    case .pick(let path): return "Choose " + (path.last ?? "")
+    case .reveal(let url): return "Open " + url.deletingPathExtension().lastPathComponent
+    case .send: return "Send"
     case .guide: return "Show target"
     case .answer: return "Answer locally"
     }
@@ -60,6 +73,27 @@ public enum Rules {
   public static let simpleActions: [SwoopAction] = [
     .tile("left"), .tile("right"), .tile("center"), .tile("maximize"), .scroll(1), .scroll(-1),
   ]
+  /// “The one from Maya”: the only listed line that holds the words that matter.
+  public static func row(_ text: String, in controls: [Control]) -> Int? {
+    let filler: Set<String> = [
+      "the", "one", "from", "about", "called", "named", "that", "says", "with", "email", "message",
+      "mail", "row", "item", "file", "note", "to", "my", "a", "an", "in", "of", "for", "s",
+      // “whatever Maya sent me”
+      "whatever", "thing", "stuff", "sent", "wrote", "gave", "got", "me", "us", "i", "it", "by",
+    ]
+    let words = normal(text).split(separator: " ").map(String.init).filter { !filler.contains($0) }
+    guard !words.isEmpty else { return nil }
+    var found = [(id: Int, label: String)]()
+    for item in controls where ["AXRow", "AXCell", "AXStaticText", "AXLink"].contains(item.role) {
+      let label = normal(item.label)
+      let own = Set(label.split(separator: " ").map(String.init))
+      guard words.allSatisfy(own.contains) else { continue }
+      // A row and the text inside it are the same thing.
+      if found.contains(where: { $0.label.contains(label) || label.contains($0.label) }) { continue }
+      found.append((item.id, label))
+    }
+    return found.count == 1 ? found[0].id : nil
+  }
   public static func normal(_ raw: String) -> String {
     raw.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
   }
@@ -162,7 +196,7 @@ public enum Rules {
       let matches = controls.filter { $0.id == id }
       return matches.count == 1 && canPress(matches[0], in: bundle)
     case .answer, .guide, .insert, .browse, .menu, .restore, .focus, .dictate,
-      .bookmark:
+      .bookmark, .key, .click, .pick, .reveal, .send:
       return false
     }
   }
