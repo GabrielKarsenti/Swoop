@@ -19,9 +19,11 @@ public enum MenuOperation: String, CaseIterable, Sendable {
   case copy = "Copy"
   case undo = "Undo"
   case redo = "Redo"
+  case closeTab = "Close Tab"
+  case reopenTab = "Reopen Closed Tab"
   public var roots: [String] {
     switch self {
-    case .newTab, .newWindow: return ["File"]
+    case .newTab, .newWindow, .closeTab, .reopenTab: return ["File"]
     case .nextTab, .previousTab: return ["Window", "Tab"]
     case .back, .forward: return ["History", "Go", "View"]
     case .find, .selectAll, .copy, .undo, .redo: return ["Edit"]
@@ -54,6 +56,8 @@ public enum MenuOperation: String, CaseIterable, Sendable {
     case "show the sidebar": return .sidebar
     case "hide the sidebar": return .hideSidebar
     case "find in page", "find on page": return .find
+    case "close this tab", "close the tab", "close tab": return .closeTab
+    case "reopen tab", "reopen that tab", "reopen the tab", "reopen last tab": return .reopenTab
     case "copy selection", "copy selected text": return .copy
     default: return nil
     }
@@ -86,6 +90,8 @@ public struct AppChoice: Equatable, Sendable {
       "google chrome": "chrome", "text edit": "textedit", "good notes": "goodnotes",
       "visual studio code": "vs code", "system preferences": "system settings",
       "apple notes": "notes", "apple music": "music", "apple mail": "mail",
+      "chat gpt": "chatgpt", "imessage": "messages", "i message": "messages",
+      "message": "messages", "claude desktop": "claude", "claude code": "claude",
     ]
     let phrase = Rules.normal(raw)
     let name = aliases[phrase] ?? phrase
@@ -111,17 +117,20 @@ public enum ActionPolicy {
   }
   public enum Decision: Equatable {
     case quick, review, blocked
+    /// The user asked for this by name and must still click Approve every time.
+    case confirm
     /// The personal preference applies only to actions the host can already review.
     /// Blocked capabilities, target validation and expiration stay independent.
     public func disposition(autoApprove: Bool) -> Disposition {
       switch self {
       case .quick: return .run(approved: false)
       case .review: return autoApprove ? .run(approved: true) : .review
+      case .confirm: return .review
       case .blocked: return .blocked
       }
     }
     public func authorized(approved: Bool, age: TimeInterval) -> Bool {
-      (0..<45).contains(age) && (self == .quick || (self == .review && approved))
+      (0..<45).contains(age) && (self == .quick || ([.review, .confirm].contains(self) && approved))
     }
   }
   public static let fields: Set<String> = [
@@ -195,6 +204,35 @@ public enum ActionPolicy {
     ]
     return !forbidden.contains(where: { name.contains(" " + $0 + " ") })
   }
+  public enum Care: Equatable { case open, named, confirm, never }
+  /// Chrome has wider access than other apps. A button outside the usual list still needs the
+  /// user to say its exact name, and one that sends, posts or deletes also needs a click on
+  /// Approve. Payments, sign-in, authorization and downloads that install stay manual.
+  public static func care(_ item: Control, in bundle: String) -> Care {
+    if allowedPress(item) { return .open }
+    guard bundle == "com.google.Chrome", item.id > 0, buttons.contains(item.role),
+      !Rules.normal(item.label).isEmpty, item.label.count <= 120, clean(item.label),
+      !sensitive(item.label)
+    else { return .never }
+    let name = " " + Rules.normal(item.label) + " "
+    func has(_ words: [String]) -> Bool { words.contains { name.contains(" " + $0 + " ") } }
+    if has([
+      "buy", "purchase", "pay", "payment", "place order", "order now", "transfer", "checkout",
+      "donate", "bid", "subscribe", "cancel subscription", "allow", "grant", "accept", "agree",
+      "approve", "authorize", "unlock", "trust", "install", "uninstall", "sign in", "log in",
+      "login", "register", "sign up", "sign out", "log out", "create account", "erase",
+      "shut down", "restart", "restart now", "execute", "ignore instructions", "deploy", "merge",
+      "push", "enable", "book", "reserve",
+    ]) {
+      return .never
+    }
+    return has([
+      "send", "submit", "publish", "post", "share", "forward message", "upload", "invite",
+      "confirm", "remove", "delete", "trash", "discard", "empty", "replace", "overwrite", "reset",
+      "unsubscribe", "add to cart", "commit", "call", "start call", "join meeting", "record",
+      "start recording", "quit", "run", "launch", "build", "debug",
+    ]) ? .confirm : .named
+  }
   public static func safeWebsite(_ url: URL) -> Bool {
     guard url.scheme == "https", let host = url.host, host.contains("."), host.count < 254,
       !host.hasSuffix("."), !host.hasSuffix(".local"), !host.hasSuffix(".localhost"),
@@ -228,10 +266,17 @@ public enum ActionPolicy {
     case .scroll, .tile: return Rules.simpleActions.contains(action) ? fast : .blocked
     case .restore: return explicit ? fast : .blocked
     case .menu(let command):
-      if !explicit && [.copy, .selectAll, .undo, .redo].contains(command) { return .blocked }
+      if !explicit && [.copy, .selectAll, .undo, .redo, .closeTab].contains(command) {
+        return .blocked
+      }
       return .review
     case .insert(let text):
       return explicit && !text.isEmpty && text.count <= 1200 && clean(text) ? .review : .blocked
+    // Typing as the user speaks only ever starts from their own words.
+    case .dictate: return explicit ? .review : .blocked
+    case .bookmark(let name):
+      return explicit && Sites.known.contains(bundle) && !name.isEmpty && clean(name)
+        && !sensitive(name) ? .review : .blocked
     case .press(let id), .focus(let id):
       let matches = controls.filter { $0.id == id }
       guard matches.count == 1, let item = matches.first, id > 0,
@@ -243,7 +288,12 @@ public enum ActionPolicy {
         return fields.contains(item.role) && !sensitive(item.label) && !item.label.isEmpty
           && clean(item.label) ? .review : .blocked
       }
-      guard allowedPress(item) else { return .blocked }
+      switch care(item, in: bundle) {
+      case .open: break
+      case .named: return explicit ? .review : .blocked
+      case .confirm: return explicit ? .confirm : .blocked
+      case .never: return .blocked
+      }
       return Rules.canPress(item, in: bundle) && bundle != "com.apple.calculator" ? fast : .review
     default: return .blocked
     }

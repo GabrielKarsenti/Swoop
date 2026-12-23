@@ -25,8 +25,16 @@ extension Session {
   }
 
   func match(_ text: String, current: Target, kind: MatchKind, id: UUID) async throws -> Proposal? {
+    if kind != .guide, let (item, view) = remembered(text, current: current),
+      ActionPolicy.fields.contains(item.info.role) || kind == .press
+    {
+      try check(id)
+      Desktop.highlight(item.rect)
+      return try control(item, in: view, explicit: named(text, item, in: current), said: text)
+    }
     let view = try await snapshot(current, true)
     try check(id)
+    layouts.absorb(view)
     let options = view.controls.filter { info in
       switch kind {
       case .guide: return true
@@ -36,9 +44,9 @@ extension Session {
       }
     }
     guard !options.isEmpty else {
-      throw Problem("No labeled targets. Try Guide with a window image.")
+      throw Problem("No labeled targets. Try Guide with a window image.", gap: true)
     }
-    var selected = Rules.exact(text, options)
+    var selected = Rules.exact(text, options) ?? layout(text, options, in: current)
     let exact = selected != nil
     if selected == nil {
       // A known duplicate or a manual-only target must never be reinterpreted
@@ -70,14 +78,14 @@ extension Session {
     }
     guard let item = view.entries.first(where: { $0.info.id == selected }),
       options.contains(item.info)
-    else { throw Problem("No unique target. Try its exact label.") }
+    else { throw Problem("No unique target. Try its exact label.", gap: true) }
     try view.validate(item)
     Desktop.highlight(item.rect)
     if kind == .guide {
       result = "Highlighted “" + item.info.label + "” in " + current.name + "."
       return nil
     }
-    return try control(item, in: view, explicit: exact)
+    return try control(item, in: view, explicit: exact, said: text)
   }
 
   /// Find something in the front app that shares a word with the request. A page opened
@@ -85,10 +93,21 @@ extension Session {
   func inside(_ text: String, current: Target, id: UUID) async throws -> Proposal? {
     let limit = ProcessInfo.processInfo.systemUptime + (completed.isEmpty ? 0 : 6)
     status = "Looking in " + current.name + "…"
+    if let (item, view) = remembered(text, current: current) {
+      Desktop.highlight(item.rect)
+      return try control(item, in: view, explicit: named(text, item, in: current), said: text)
+    }
     while true {
       do {
         let view = try await snapshot(current, true)
         try check(id)
+        layouts.absorb(view)
+        if let known = layout(text, view.controls, in: current),
+          let item = view.entries.first(where: { $0.info.id == known })
+        {
+          Desktop.highlight(item.rect)
+          return try control(item, in: view, explicit: true, said: text)
+        }
         let options = view.controls.filter {
           (ActionPolicy.buttons.contains($0.role) || ActionPolicy.fields.contains($0.role))
             && Rules.related(text, $0.label)
@@ -102,6 +121,22 @@ extension Session {
       try await Task.sleep(for: .milliseconds(500))
       try check(id)
     }
+  }
+  /// The user's words name this control, exactly or through a known layout.
+  private func named(_ text: String, _ item: Found, in current: Target) -> Bool {
+    Rules.exact(text, [item.info]) != nil || Rules.normal(item.info.label) == Sites.name(text)
+      || layout(text, [item.info], in: current) != nil
+  }
+  /// What this app calls the thing the user asked for, such as “New chat” in Claude.
+  private func layout(_ text: String, _ controls: [Control], in current: Target) -> Int? {
+    for label in Layouts.labels(for: text, in: current.bundle) {
+      let same = controls.filter {
+        Rules.normal($0.label) == label
+          && (ActionPolicy.buttons.contains($0.role) || ActionPolicy.fields.contains($0.role))
+      }
+      if same.count == 1 { return same[0].id }
+    }
+    return nil
   }
   private func pick(_ text: String, from options: [Control], in view: ViewState, id: UUID)
     async throws -> Proposal?
@@ -121,10 +156,12 @@ extension Session {
     else { return nil }
     try view.validate(item)
     Desktop.highlight(item.rect)
-    return try control(item, in: view, explicit: !same.isEmpty)
+    return try control(item, in: view, explicit: !same.isEmpty, said: text)
   }
 
-  func control(_ item: Found, in view: ViewState, explicit: Bool) throws -> Proposal {
+  func control(_ item: Found, in view: ViewState, explicit: Bool, said: String? = nil) throws
+    -> Proposal
+  {
     let info = item.info
     let focus = ActionPolicy.fields.contains(info.role)
     if focus {
@@ -132,7 +169,7 @@ extension Session {
         throw Problem("This field can’t take focus.")
       }
     } else {
-      guard item.canPress, item.link.map(ActionPolicy.safeWebsite) ?? true else {
+      guard item.canPress(in: view.target.bundle), item.link.map(ActionPolicy.safeWebsite) ?? true else {
         throw Problem("Use Guide for this control. Manual action required.")
       }
     }
@@ -142,7 +179,7 @@ extension Session {
       ? item.link?.absoluteString ?? "The app hides this link’s destination." : info.role
     return Proposal(
       action: focus ? .focus(info.id) : .press(info.id), state: view,
-      title: title, explicit: explicit, quick: quick, details: details)
+      title: title, explicit: explicit, quick: quick, details: details, said: said)
   }
 
   /// A planner may select one numbered capability at a time. It has no channel

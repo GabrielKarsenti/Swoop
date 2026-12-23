@@ -85,7 +85,9 @@ import Testing
 }
 
 @Test func editingKeepsEveryOtherLine() {
-  let mine = "---\ntags: [swoop]\n---\n" + Lessons.template + "- A line I wrote\n\n## Mine\nkeep\n"
+  let template = Lessons.template.replacingOccurrences(
+    of: "## Lessons\n", with: "## Lessons\n\n- A line I wrote\n")
+  let mine = "---\ntags: [swoop]\n---\n" + template + "\n## Mine\nkeep\n"
   let day = Date(timeIntervalSince1970: 1_798_000_000)
   let one = Lessons.add(
     shortcut: .init(said: "inbox", command: "open gmail"), note: nil, to: mine, at: day)
@@ -114,4 +116,14 @@ import Testing
   for text in ["what is 12 times 12", "write a thank you note", "how do screens work"] {
     #expect(!Router.aboutScreen(text), "\(text)")
   }
+}
+
+@Test func aMissWithQuotesIsKept() {
+  let reason = "Couldn’t find “zzqx” as an app, a site I know or something in Claude."
+  #expect(Lessons.savable("open zzqx"))
+  #expect(Lessons.savable(reason))
+  #expect(ActionPolicy.clean(reason))
+  #expect(!ActionPolicy.sensitive(reason))
+  let note = Lessons.add(miss: "open zzqx", reason: reason, to: Lessons.template, at: Date())
+  #expect(Lessons(markdown: note).misses == ["open zzqx"], "\(note)")
 }

@@ -1,0 +1,454 @@
+import CoreGraphics
+import Foundation
+import Testing
+
+@testable import Policy
+
+/// Feed speech the way the recognizer does: the transcript grows a word at a time.
+private func say(_ ear: inout Ear, _ text: String, from start: Double = 0) -> [Heard] {
+  let words = text.split(separator: " ").map(String.init)
+  var events = [Heard]()
+  for n in words.indices {
+    let partial = words[...n].joined(separator: " ")
+    // The newest word grows a few letters at a time.
+    if words[n].count > 3 {
+      events += ear.hear(
+        String(partial.dropLast(words[n].count - 2)), at: start + Double(n) * 0.32 - 0.1, ended: false)
+    }
+    events += ear.hear(partial, at: start + Double(n) * 0.32, ended: false)
+    events += ear.hear(partial, at: start + Double(n) * 0.32 + 0.16, ended: false)
+  }
+  return events + ear.hear(text, at: start + Double(words.count) * 0.32, ended: true)
+}
+private func typed(_ events: [Heard]) -> String {
+  events.reduce("") { if case .text(let more) = $1 { return $0 + more } else { return $0 } }
+}
+private let chrome = Intent.action(.open("com.google.Chrome"))
+private func ear() -> Ear {
+  Ear { ["chrome", "claude", "messages", "gmail"].contains(Rules.normal($0)) }
+}
+
+@Test func opensTheAppThenTypesWhileSpeaking() {
+  var ear = ear()
+  let events = say(&ear, "open claude and write a prompt that says make the button blue and then open the menu")
+  // The app opens before the text begins, and exactly once.
+  #expect(events.first == .early([.app("claude")]))
+  let write = events.firstIndex(of: .write([], field: "prompt"))
+  #expect(write == 1)
+  #expect(typed(events) == "Make the button blue and then open the menu")
+  // Words arrive one by one, not at the end.
+  #expect(events.filter { if case .text = $0 { return true } else { return false } }.count > 6)
+  #expect(events.last == .pause)
+  #expect(ear.typing)
+}
+
+@Test func theRequestAsItWasSaid() {
+  var ear = ear()
+  let events = say(
+    &ear, "open claude and write into the prompt write a prompt that says that swoop should be faster")
+  #expect(events.contains(.early([.app("claude")])))
+  #expect(events.contains(.write([], field: "prompt")))
+  #expect(typed(events) == "Swoop should be faster")
+}
+
+@Test func typingContinuesAcrossPausesUntilTold() {
+  var ear = ear()
+  _ = say(&ear, "type hello there")
+  #expect(typed(say(&ear, "this is the second part")) == " this is the second part")
+  // A sentence that merely starts like a command is still text.
+  #expect(
+    typed(say(&ear, "open the settings page and fix the bug"))
+      == " open the settings page and fix the bug")
+  #expect(say(&ear, "stop typing") == [.doneTyping])
+  #expect(!ear.typing)
+}
+
+@Test func waysToStopTyping() {
+  for (phrase, text) in [
+    ("that's it", ""), ("i'm done", ""), ("stop", ""), ("and one more thing stop typing", " and one more thing"),
+  ] {
+    var ear = ear()
+    _ = say(&ear, "type hello there")
+    let events = say(&ear, phrase)
+    #expect(typed(events) == text, "\(phrase)")
+    #expect(events.last == .doneTyping, "\(phrase)")
+  }
+  // The same words inside a sentence are just text.
+  var ear = ear()
+  let events = say(&ear, "type please stop doing that every time")
+  #expect(typed(events) == "Please stop doing that every time")
+  var literal = ear
+  literal.endTyping()
+  #expect(typed(say(&literal, "type open chrome")) == "Open Chrome")
+  #expect(ear.typing)
+}
+
+@Test func commandsWhileTyping() {
+  var ear = ear()
+  _ = say(&ear, "type hello there")
+  #expect(say(&ear, "scratch that") == [.scratch])
+  #expect(say(&ear, "clean that up") == [.tidy])
+  #expect(ear.typing)
+  // Sending stays with the user.
+  guard case .manual = say(&ear, "send it").first else {
+    Issue.record("Sending must stay manual")
+    return
+  }
+  #expect(say(&ear, "open chrome") == [.doneTyping, .command("open chrome", done: [])])
+  _ = say(&ear, "type hello again")
+  #expect(typed(say(&ear, "swoop should be faster")) == " Swoop should be faster")
+  #expect(say(&ear, "swoop scroll down") == [.doneTyping, .command("scroll down", done: [])])
+}
+
+@Test func aPauseInsideTheRequest() {
+  var ear = ear()
+  let first = say(&ear, "open claude and write a prompt")
+  #expect(first.last == .write([], field: "prompt"))
+  #expect(typed(say(&ear, "that says fix the login page")) == "Fix the login page")
+}
+
+@Test func waysToAskForTyping() {
+  for (phrase, field, text) in [
+    ("type hello world", nil, "Hello world"),
+    ("write a message that says see you soon", "message", "See you soon"),
+    ("write a message saying see you soon", "message", "See you soon"),
+    ("type in the search bar red shoes", "search", "Red shoes"),
+    ("write in the chat box good morning", "chat", "Good morning"),
+    ("please type out the plan is ready", nil, "The plan is ready"),
+    ("write down buy some milk", nil, "Buy some milk"),
+    ("write a prompt asking claude to fix my code", "prompt", "Fix my code"),
+    ("type a letter to santa", nil, "A letter to santa"),
+    ("start typing", nil, ""),
+  ] as [(String, String?, String)] {
+    var ear = ear()
+    let events = say(&ear, phrase)
+    #expect(events.first == .write([], field: field), "\(phrase) \(events)")
+    #expect(typed(events) == text, "\(phrase)")
+  }
+  // Swoop writes these itself, so nothing is typed word for word.
+  for phrase in ["write a poem about dogs", "write a prompt about dogs", "what should i write"] {
+    var ear = ear()
+    #expect(say(&ear, phrase) == [.command(phrase, done: [])], "\(phrase)")
+  }
+}
+
+@Test func inAnAppFirst() {
+  var ear = ear()
+  let events = say(&ear, "in claude write a prompt that says hello")
+  #expect(events.contains(.write([.app("claude")], field: "prompt")))
+  #expect(typed(events) == "Hello")
+}
+
+@Test func theMicKeepsListening() {
+  var ear = ear()
+  #expect(say(&ear, "open chrome").last == .command("open chrome", done: []))
+  #expect(say(&ear, "scroll down").last == .command("scroll down", done: []))
+  #expect(say(&ear, "stop") == [.stop])
+  #expect(say(&ear, "what is the capital of france").last == .command("what is the capital of france", done: []))
+  // Talk in the room is not a request.
+  #expect(say(&ear, "yeah i was thinking the same thing") == [.ignored("yeah i was thinking the same thing")])
+  #expect(say(&ear, "") == [])
+  #expect(say(&ear, "turn off the mic") == [.sleep])
+}
+
+@Test func earlyStepsRunOnceAndMustStillMatch() throws {
+  var ear = ear()
+  let events = say(&ear, "open chrome and go to gmail")
+  #expect(events.first == .early([chrome]))
+  guard case .command(let text, let done) = events.last else {
+    Issue.record("Expected a command")
+    return
+  }
+  #expect(done == [chrome])
+  let rest = try Ahead.remaining(in: Router.route(text, spoken: true), after: done)
+  #expect(rest.count == 1)
+  #expect(throws: RoutingError.self) { try Ahead.remaining(in: [.app("paper")], after: done) }
+  // Only harmless steps run early, and a change of mind stops them.
+  for phrase in [
+    "press send and open chrome", "type hello and open chrome", "open chrome no wait open safari and scroll down",
+  ] {
+    var other = ear
+    #expect(!say(&other, phrase).contains { if case .early = $0 { return true } else { return false } }, "\(phrase)")
+  }
+}
+
+@Test func wordsAreHandedOverOnce() {
+  var stream = WordStream()
+  #expect(stream.update(["make"], ended: false) == [])
+  #expect(stream.update(["make", "the", "but"], ended: false) == ["make", "the"])
+  #expect(stream.update(["make", "the", "button"], ended: false) == [])
+  // An earlier word changes after it was typed. Nothing is repeated.
+  #expect(stream.update(["take", "the", "button", "blue"], ended: false) == ["button"])
+  #expect(stream.update(["take", "the", "button", "blue"], ended: true) == ["blue"])
+}
+
+@Test func punctuationAndNames() {
+  func text(_ words: String) -> String {
+    var scribe = Scribe()
+    return scribe.write(words.split(separator: " ").map(String.init), ended: true)
+  }
+  #expect(text("hello comma how are you question mark i'm fine period thanks") == "Hello, how are you? I’m fine. Thanks")
+  #expect(text("i asked claude and chatgpt") == "I asked Claude and ChatGPT")
+  #expect(text("over a long period of time") == "Over a long period of time")
+  #expect(text("one question about that") == "One question about that")
+  #expect(text("he said open quote go close quote") == "He said “go”")
+  #expect(text("comma") == "Comma")
+}
+
+@Test func typedRequestsKeepTheirPunctuation() throws {
+  #expect(
+    try Router.route("Open Claude and write a prompt that says: Fix it, please.") == [
+      .app("Claude"), .write("Fix it, please.", field: "prompt"),
+    ])
+  #expect(
+    try Router.route("open claude and write a prompt about dogs") == [
+      .app("claude"), .draft("write a prompt about dogs", field: "prompt"),
+    ])
+  #expect(try Router.route("write a prompt about dogs") == [.question("write a prompt about dogs")])
+}
+
+@Test func bookmarksAndApps() throws {
+  for text in ["open my canvas bookmark", "open canvas from my bookmarks bar", "open bookmark canvas"] {
+    #expect(try Router.route(text) == [.bookmark("canvas")], "\(text)")
+  }
+  #expect(try Router.route("go to messages") == [.app("messages")])
+  #expect(try Router.route("go to the next page") == [.press("go to the next page")])
+  #expect(try Router.route("okay so can you open messages") == [.app("messages")])
+}
+
+@Test func knowsWhereToLook() {
+  let usage = Places.find("How much usage do I have left in Claude?")
+  #expect(usage?.url.absoluteString == "https://claude.ai/settings/usage")
+  #expect(Places.find("how much codex usage do I have left")?.url.host == "chatgpt.com")
+  #expect(Places.find("what's on my calendar tomorrow")?.url.host == "calendar.google.com")
+  #expect(Places.find("do I have any new emails")?.url.host == "mail.google.com")
+  for text in ["how do I use Claude", "what is Claude", "who won the world cup"] {
+    #expect(Places.find(text) == nil, "\(text)")
+  }
+  #expect(Places.find("when is my next class")?.url.host == "calendar.google.com")
+  #expect(Places.find("what did my professor email me")?.url.host == "mail.google.com")
+  #expect(Places.find("when does my package arrive")?.url.host == "mail.google.com")
+  // Searching the web can't answer a question about the user's own account.
+  let bank = "how much money is in my checking account"
+  #expect(Places.suggested("LOOK: https://www.bankofamerica.com/", for: bank) == nil)
+  let question = "what's the weather"
+  #expect(Places.suggested("LOOK: claude.ai/settings/usage", for: question)?.url.host == "claude.ai")
+  #expect(
+    Places.suggested("LOOK: search weather in Boston", for: question)?.url.absoluteString
+      == "https://www.google.com/search?q=weather%20in%20Boston")
+  // An invented or unsafe address becomes a search for the question itself.
+  for reply in ["LOOK: my-weather-login.example", "LOOK: javascript:alert(1)", "LOOK", "LOOK: claude.ai.evil.com/a"] {
+    #expect(Places.suggested(reply, for: question)?.url.host == "www.google.com", "\(reply)")
+  }
+  #expect(Places.suggested("Paris", for: question) == nil)
+  #expect(Places.settled("Shakespeare wrote it.\n\nLOOK: search Hamlet") == "Shakespeare wrote it.")
+  #expect(Places.settled("I cannot access your accounts.\n\nLOOK: claude.ai/settings/usage") == nil)
+  #expect(
+    Places.suggested("I cannot access that.\n\nLOOK: claude.ai/settings/usage", for: "x")?.url.path
+      == "/settings/usage")
+  #expect(Places.givesUp("I don’t have access to your specific account details."))
+  #expect(!Places.givesUp("The capital of France is Paris."))
+}
+
+@Test func macFacts() {
+  #expect(Fact.parse("How much battery do I have left?") == .battery)
+  #expect(Fact.parse("how much storage is left") == .storage)
+  #expect(Fact.parse("what time is it") == .time)
+  #expect(Fact.parse("what time is it in Tokyo") == nil)
+  #expect(Fact.parse("how much battery does my phone have") == nil)
+}
+
+@Test func routesAndMissesLiveInTheNote() throws {
+  let now = Date(timeIntervalSince1970: 1_798_000_000)
+  let page = try #require(URL(string: "https://claude.ai/settings/usage"))
+  var note = Lessons.add(miss: "open my school page", reason: "Couldn’t find it", to: Lessons.template, at: now)
+  note = Lessons.add(miss: "how much usage do I have left in Claude", reason: "No answer", to: note, at: now)
+  #expect(Lessons(markdown: note).misses.count == 2)
+  note = Lessons.add(route: .init(question: "how much usage do I have left in Claude", url: page), to: note, at: now)
+  let lessons = Lessons(markdown: note)
+  #expect(lessons.misses == ["open my school page"])
+  #expect(lessons.route(for: "how much Claude usage is left") == page)
+  #expect(lessons.route(for: "how much milk is left") == nil)
+  #expect(Lessons(markdown: Lessons.solve("Open my school page", in: note)).misses.isEmpty)
+  // Searches and long identifiers are never kept.
+  #expect(Lessons.page(URL(string: "https://www.google.com/search?q=private")!) == nil)
+  #expect(Lessons.page(URL(string: "https://claude.ai/settings/usage?session=abc")!) == page)
+  #expect(Feedback.parse("learn that") == .keep)
+}
+
+@Test func theRightBox() {
+  let window = CGRect(x: 0, y: 0, width: 1400, height: 900)
+  func score(_ role: String, _ label: String, _ y: CGFloat, _ field: String?, _ bundle: String, focused: Bool = false) -> Int {
+    Layouts.score(
+      .init(role: role, label: label, frame: CGRect(x: 300, y: y, width: 800, height: 40), focused: focused),
+      field: field, window: window, bundle: bundle)
+  }
+  let claude = "com.anthropic.claudefordesktop"
+  #expect(score("AXTextArea", "Write your prompt to Claude", 800, "prompt", claude) > score("AXTextField", "Search", 60, "prompt", claude, focused: true))
+  let chrome = "com.google.Chrome"
+  #expect(score("AXTextField", "Address and search bar", 60, "address", chrome) > score("AXTextArea", "Message Body", 700, "address", chrome))
+  #expect(score("AXTextArea", "Message Body", 700, "message", chrome) > score("AXTextField", "Address and search bar", 60, "message", chrome, focused: true))
+  #expect(Layouts.labels(for: "open the sidebar", in: claude).contains("toggle sidebar"))
+  #expect(Layouts.labels(for: "start a new chat", in: claude).first == "new chat")
+}
+
+@Test func rememberedPlacesFollowTheWindow() throws {
+  var memory = LayoutMemory()
+  let old = CGRect(x: 0, y: 30, width: 1000, height: 800)
+  memory.learn("New chat", in: "a.b", role: "AXButton", label: "New chat", at: CGRect(x: 20, y: 80, width: 40, height: 20), window: old)
+  let spot = try #require(memory.spot("new chat", in: "a.b"))
+  #expect(LayoutMemory.places(spot, in: old) == [CGPoint(x: 40, y: 90)])
+  let moved = CGRect(x: 200, y: 130, width: 1400, height: 1000)
+  let places = LayoutMemory.places(spot, in: moved)
+  #expect(places.first == CGPoint(x: 240, y: 190))
+  #expect(places.allSatisfy(moved.contains))
+  #expect(memory.spot("new chat", in: "c.d") == nil)
+  memory.learn("my password", in: "a.b", role: "AXButton", label: "Password", at: old, window: old)
+  #expect(memory.spots.count == 1)
+  memory.forget("new chat", in: "a.b")
+  #expect(memory.spots.isEmpty)
+}
+
+@Test func chromeHasWiderAccess() {
+  let chrome = "com.google.Chrome"
+  func decide(_ label: String, explicit: Bool = true, bundle: String = "com.google.Chrome") -> ActionPolicy.Decision {
+    ActionPolicy.decide(.press(1), bundle: bundle, controls: [Control(1, "AXButton", label)], explicit: explicit, quick: true)
+  }
+  for label in ["Save", "Download", "Continue", "Reply", "Done", "Close"] {
+    #expect(decide(label) == .review)
+    // A model can never choose these by itself, and other apps keep the narrow list.
+    #expect(decide(label, explicit: false) == .blocked)
+    #expect(decide(label, bundle: "com.apple.Safari") == .blocked)
+  }
+  for label in ["Send", "Delete", "Post", "Submit"] {
+    // Auto-approve doesn't cover these: they always wait for a click.
+    #expect(decide(label).disposition(autoApprove: true) == .review)
+    #expect(decide(label, explicit: false) == .blocked)
+  }
+  for label in ["Buy now", "Pay", "Allow", "Sign in", "Install", "Enter password"] {
+    #expect(decide(label) == .blocked)
+  }
+  #expect(ActionPolicy.decide(.bookmark("Canvas"), bundle: chrome, explicit: true, quick: true) == .review)
+  #expect(ActionPolicy.decide(.bookmark("Canvas"), bundle: chrome, explicit: false, quick: true) == .blocked)
+  #expect(ActionPolicy.decide(.dictate, bundle: "com.apple.Terminal", explicit: true, quick: true) == .blocked)
+}
+
+@Test func escapeTwiceWhileListening() {
+  var filter = ShortcutFilter()
+  func escape(_ time: Double, relaxed: Bool) -> ShortcutFilter.Action {
+    let action = filter.receive(
+      code: 53, down: true, flags: [], repeated: false, visible: true, relaxed: relaxed, at: time)
+    _ = filter.receive(code: 53, down: false, flags: [], repeated: false, visible: true)
+    return action
+  }
+  #expect(escape(10, relaxed: true) == .pass)
+  #expect(escape(12, relaxed: true) == .pass)
+  #expect(escape(12.6, relaxed: true) == .hide)
+  #expect(escape(13, relaxed: true) == .pass)
+  #expect(escape(14, relaxed: false) == .hide)
+}
+
+@Test func thingsInsideAnApp() {
+  #expect(Router.split("a new chat in Claude")?.app == "claude")
+  #expect(Router.split("a new chat in Claude")?.thing == "a new chat")
+  #expect(Router.split("claude") == nil)
+  #expect(Router.repeats("A little more."))
+  #expect(!Router.repeats("open more"))
+}
+
+/// What the recognizer really returned for these sentences, spoken by Swoop's own voice.
+@Test func mishearingsStillWork() throws {
+  for (heard, app, text) in [
+    ("open clot and write prompt that says make the button blue", "claude", "Make the button blue"),
+    ("open clod and wright prompt that says make the button blue", "claude", "Make the button blue"),
+    ("in clyde wrighty prompt that says hello", "claude", "Hello"),
+    ("open messages and writing message that says i am on my way", "messages", "I am on my way"),
+    ("open chat and type summarize my notes", "chatgpt", "Summarize my notes"),
+  ] {
+    var ear = ear()
+    let events = say(&ear, heard)
+    #expect(typed(events) == text, "\(heard)")
+    let opened = events.contains {
+      switch $0 {
+      case .early(let steps), .write(let steps, _): steps == [.app(app)]
+      default: false
+      }
+    }
+    #expect(opened, "\(heard) \(events)")
+  }
+  for (heard, meant) in [
+    ("open clyde", "open claude"), ("open chrome and go to jamail", "open chrome and go to gmail"),
+    ("starting new chat and claude", "start a new chat in claude"),
+    ("open these sidebar", "open the sidebar"), ("close this town", "close this tab"),
+    ("open finder and movie it laft", "open finder and move it left"),
+    ("how much badtery did i have left", "how much battery did i have left"),
+    ("open cloud code", "open claude code"),
+    ("how much usage do i have left in clot", "how much usage do i have left in claude"),
+  ] {
+    #expect(Spoken.fix(heard) == meant)
+  }
+  for text in ["what is a blood clot", "is it safe in the cloud", "open the chat window", "move it right"] {
+    #expect(Spoken.fix(text) == text)
+  }
+  var ear = ear()
+  _ = say(&ear, "open chrome")
+  #expect(say(&ear, "turn on the mic") == [.sleep])
+  #expect(Fact.parse(Spoken.fix("how much badtery did i have left")) == .battery)
+}
+
+@Test func theRecognizerRestsInSilence() {
+  var hush = Hush()
+  func idle(_ level: Float, _ count: Int = 1, talking: Bool = false) -> Int {
+    (0..<count).filter { _ in hush.isIdle(level, talking: talking) }.count
+  }
+  #expect(idle(0.0005, 100) > 80)
+  // The first loud moment wakes it, and a pause inside a sentence doesn't put it to sleep.
+  #expect(idle(0.01) == 0)
+  #expect(idle(0.0005, 40, talking: true) == 0)
+  // A steady fan becomes the new normal, and speech over it still counts.
+  _ = idle(0.006, 900)
+  #expect(idle(0.006) == 1)
+  #expect(idle(0.03) == 0)
+}
+
+@Test func aQuestionMayFollowACommand() throws {
+  for spoken in [true, false] {
+    let steps = try Router.route("open finder and what time is it", spoken: spoken)
+    #expect(steps.count == 2 && steps[0] == .action(.open("com.apple.finder")), "\(steps)")
+    #expect(steps.last == (try Router.route("what time is it", spoken: spoken).first))
+  }
+  // Naming things with “and” still means one thing, and nonsense still stops.
+  #expect(try Router.route("what is salt and how is it made").count == 1)
+  #expect(try Router.route("search for salt and how it is made").count == 1)
+  #expect(throws: RoutingError.self) { try Router.route("open finder then blorp the thing") }
+}
+
+@Test func lookupsOnlyFollowLinksAndTabs() throws {
+  let page = URL(string: "https://chatgpt.com/settings/usage")!
+  func ok(_ role: String, _ subrole: String = "", _ link: String? = nil, from: URL? = nil) -> Bool {
+    Places.step(role: role, subrole: subrole, link: link.flatMap(URL.init), from: from ?? page)
+  }
+  #expect(ok("AXLink", "", "https://chatgpt.com/settings/billing"))
+  #expect(ok("AXRadioButton", "AXTabButton"))
+  for role in ["AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXPopUpButton"] {
+    #expect(!ok(role), "\(role)")
+  }
+  // Other sites only from search results, and never without a visible address.
+  #expect(!ok("AXLink", "", "https://example.com/win"))
+  #expect(!ok("AXLink"))
+  let search = URL(string: "https://www.google.com/search?q=x")
+  #expect(ok("AXLink", "", "https://example.com/hours", from: search))
+  #expect(Places.personal("how much usage do I have left in Claude"))
+  #expect(!Places.personal("who won the Knicks game"))
+}
+
+@Test func teachingWhereAnAnswerLives() {
+  for question in ["how much money is in my checking account", "how much usage do I have left in Claude"] {
+    let route = Lessons.route(question, "go to example.org/usage")
+    #expect(route?.url.absoluteString == "https://example.org/usage", "\(question)")
+    guard let route else { continue }
+    let note = Lessons.add(route: route, to: Lessons.template, at: Date())
+    #expect(Lessons(markdown: note).route(for: question)?.host == "example.org")
+  }
+  #expect(Lessons.route("inbox", "go to example.org") == nil)
+}

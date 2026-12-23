@@ -209,6 +209,11 @@ extension AppDelegate {
       return false
     }
     print("answerBox=pass")
+    guard await checkListening(), await checkQueue() else {
+      print("Always-on listening failed")
+      return false
+    }
+    print("alwaysOnMic=pass keyboardReturned=pass escapeTwice=pass queue=pass")
     if let chrome = AppInventory.identify(URL(fileURLWithPath: "/Applications/Google Chrome.app")) {
       let proposal = session.launch(chrome)
       guard proposal.decision.disposition(autoApprove: true) == .run(approved: true),
@@ -272,6 +277,139 @@ extension AppDelegate {
     session.failed = false
     hide()
     return shown && !box.panel.isVisible && box.message.isEmpty
+  }
+
+  /// The pill while the mic is on, without starting the mic.
+  private func checkListening() async -> Bool {
+    func settle() async { try? await Task.sleep(for: .milliseconds(60)) }
+    func escape() -> Bool {
+      var handled = false
+      for down in [true, false] {
+        if let event = CGEvent(
+          keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Escape), keyDown: down)
+        {
+          event.flags = []
+          handled = hotkeys.handleGlobal(down ? .keyDown : .keyUp, event) || handled
+        }
+      }
+      return handled
+    }
+    show()
+    await settle()
+    guard panel.isKeyWindow else {
+      print("The pill didn’t take the keyboard")
+      return false
+    }
+    session.recording = true
+    yieldKeyboard()
+    await settle()
+    guard panel.isVisible, !panel.isKeyWindow, !pill.hasTypingFocus else {
+      print("The pill kept the keyboard")
+      return false
+    }
+    session.heard = "open claude and"
+    await settle()
+    guard pill.accessibilityLabel() == "open claude and", pill.microphone.activity == .recording
+    else {
+      print("Heard text missing · \(pill.accessibilityLabel() ?? "none")")
+      return false
+    }
+    // An answer stays readable while the mic is on.
+    session.heard = ""
+    session.answered = true
+    session.result = "144"
+    await settle()
+    guard answerBox.panel.isVisible, answerBox.message == "144",
+      pill.microphone.activity == .recording
+    else {
+      print("No answer while listening")
+      return false
+    }
+    // Stopping an action keeps the mic. One Escape belongs to the other app, two close Swoop.
+    session.busy = true
+    session.cancelAction("Stopped. Still listening.")
+    guard session.recording, !session.busy, panel.isVisible else {
+      print("Stopping an action stopped the mic")
+      return false
+    }
+    guard !escape() else {
+      print("One Escape was taken from the other app")
+      return false
+    }
+    await settle()
+    guard panel.isVisible, escape() else {
+      print("Two Escapes were ignored")
+      return false
+    }
+    await settle()
+    guard !panel.isVisible, !session.recording else {
+      print("Two Escapes left Swoop open")
+      return false
+    }
+    return true
+  }
+
+  /// Speech events in, actions out, with a recording executor. Nothing opens or types.
+  private func checkQueue() async -> Bool {
+    let suite = "local.swoop.assistant.test." + UUID().uuidString
+    let note = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".md")
+    guard let prefs = UserDefaults(suiteName: suite) else { return false }
+    defer {
+      prefs.removePersistentDomain(forName: suite)
+      try? FileManager.default.removeItem(at: note)
+    }
+    prefs.set(note.path, forKey: "learningNote")
+    prefs.set(true, forKey: "neverLook")
+    var ran = [SwoopAction]()
+    let sample = Session(preferences: prefs) { proposal, _ in
+      ran.append(proposal.action)
+      return Outcome("Mock")
+    }
+    defer { sample.clear() }
+    sample.autoApprove = true
+    sample.recording = true
+    let finder = SwoopAction.open("com.apple.finder")
+    func hear(_ events: [Heard]) async {
+      sample.take(events)
+      while sample.pumping != nil { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+    // The early step runs once, and the finished sentence doesn't repeat it.
+    await hear([.early([.action(finder)])])
+    guard ran == [finder] else {
+      print("Queue step 1 · ran=\(ran.count) \(sample.status) · \(sample.result)")
+      return false
+    }
+    await hear([.command("open finder and what time is it", done: [.action(finder)])])
+    guard ran == [finder], !sample.failed, sample.result.hasPrefix("It’s ") else {
+      print("Queue step 2 · ran=\(ran.count) \(sample.status) · \(sample.result)")
+      return false
+    }
+    // When the app can't open, nothing is typed anywhere and the mic stays on.
+    await hear([.early([.app("zzqx")]), .write([], field: "prompt"), .text("hello"), .pause])
+    guard ran == [finder], sample.typist == nil, sample.failed, sample.lostBox, sample.recording
+    else {
+      print("Queue step 3 · ran=\(ran.count) \(sample.status) · \(sample.result)")
+      return false
+    }
+    // It is on the list to work on, and the rewording that works is offered.
+    guard sample.notebook.lessons.misses == ["open zzqx"] else {
+      print("Queue step 4 · misses=\(sample.notebook.lessons.misses) earlier=\(sample.earlier?.text ?? "nil") \(sample.earlier?.outcome ?? "") goal=\(sample.goal) ran=\(ran.count) \(sample.status) · \(sample.result)")
+      return false
+    }
+    await hear([.command("open finder", done: [])])
+    guard ran == [finder, finder], sample.result.contains("learn that") else {
+      print("Queue step 5 · ran=\(ran.count) \(sample.status) · \(sample.result)")
+      return false
+    }
+    await hear([.command("learn that", done: [])])
+    guard sample.notebook.lessons.misses.isEmpty,
+      sample.notebook.lessons.shortcuts == [.init(said: "open zzqx", command: "open finder")]
+    else {
+      print("Queue step 6 · ran=\(ran.count) \(sample.status) · \(sample.result)")
+      return false
+    }
+    await hear([.command("what time is it", done: [])])
+    return sample.result.hasPrefix("It’s ") && sample.recording
   }
 
   /// Correct a mistake, then repeat it, using a temporary note and a recording executor.

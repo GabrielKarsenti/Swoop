@@ -55,6 +55,14 @@ extension AXUIElement {
 }
 
 extension AXUIElement {
+  /// What this app shows at a point on screen.
+  func element(at point: CGPoint) -> AXUIElement? {
+    var found: AXUIElement?
+    guard
+      AXUIElementCopyElementAtPosition(self, Float(point.x), Float(point.y), &found) == .success
+    else { return nil }
+    return found
+  }
   var process: pid_t? {
     var pid: pid_t = 0
     return AXUIElementGetPid(self, &pid) == .success ? pid : nil
@@ -122,6 +130,22 @@ struct Target {
     AXUIElementSetMessagingTimeout(ax, 0.20)
     return ax
   }
+  private static let engines = OSAllocatedUnfairLock(initialState: [String: Bool]())
+  /// Browsers and Electron apps such as Claude and ChatGPT draw web pages. Their text boxes
+  /// take key events, not direct edits.
+  var web: Bool {
+    if Sites.known.contains(bundle) { return true }
+    if let known = Self.engines.withLock({ $0[bundle] }) { return known }
+    let folder = NSRunningApplication(processIdentifier: pid)?.bundleURL?
+      .appendingPathComponent("Contents/Frameworks")
+    let found = ["Electron Framework.framework", "Chromium Embedded Framework.framework"].contains {
+      name in
+      folder.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent(name).path) }
+        == true
+    }
+    Self.engines.withLock { $0[bundle] = found }
+    return found
+  }
   private static let woken = OSAllocatedUnfairLock(initialState: Set<pid_t>())
   /// Ask a browser or Electron app to describe its page. Others ignore the request.
   func wake() {
@@ -162,7 +186,9 @@ struct Found {
   let element: AXUIElement
   let rect: CGRect
   let link: URL?
-  var canPress: Bool { ActionPolicy.allowedPress(info) && element.pressable }
+  func canPress(in bundle: String) -> Bool {
+    ActionPolicy.care(info, in: bundle) != .never && element.pressable
+  }
 }
 
 struct ViewState {
@@ -170,7 +196,10 @@ struct ViewState {
   let window: AXUIElement
   let entries: [Found]
   let frame: CGRect
+  /// The web page in this window, if there is one.
+  private(set) var page: URL?
   private let identity: Int
+  static let unnamed = "Text box"
   var controls: [Control] { entries.map(\.info) }
   static func fingerprint(_ win: AXUIElement) -> Int {
     // Catch tab/document changes without storing titles, paths or document URLs.
@@ -179,6 +208,27 @@ struct ViewState {
     hash.combine(win.text("AXDocument"))
     hash.combine(win.text("AXIdentifier"))
     return hash.finalize()
+  }
+  /// A window with one control that was already found, so nothing else is read.
+  init(_ target: Target, only el: AXUIElement) throws {
+    self.target = target
+    window = try target.window()
+    identity = Self.fingerprint(window)
+    guard let rect = window.bounds, let bounds = el.bounds, rect.intersects(bounds) else {
+      throw Problem("Window geometry unavailable.")
+    }
+    frame = rect
+    let role = el.text("AXRole")
+    let field = ActionPolicy.fields.contains(role)
+    let name = el.label.isEmpty && field ? Self.unnamed : el.label
+    guard field || ActionPolicy.buttons.contains(role), !name.isEmpty, ActionPolicy.clean(name),
+      !ActionPolicy.sensitive(name), !el.protectedField
+    else { throw Problem("That control changed.") }
+    let item = Found(
+      info: Control(1, role, name), element: el, rect: bounds,
+      link: role == "AXLink" ? el.attr("AXURL") as? URL : nil)
+    entries = [item]
+    try validate(item)
   }
   init(_ target: Target, scan: Bool = true) throws {
     self.target = target
@@ -207,6 +257,7 @@ struct ViewState {
           !["AXSheet", "AXDialog", "AXSecureTextField", "AXMenu", "AXMenuBar", "AXPopover"]
             .contains(role)
         else { continue }
+        if role == "AXWebArea", page == nil { page = el.attr("AXURL") as? URL }
         let field = ActionPolicy.fields.contains(role)
         if field && el.protectedField { continue }
         let active = field || ActionPolicy.buttons.contains(role)
@@ -214,7 +265,8 @@ struct ViewState {
           || (labels.count < 130
             && ["AXStaticText", "AXHeading", "AXImage", "AXRow", "AXCell"].contains(role))
         {
-          let name = el.label
+          let label = el.label
+          let name = label.isEmpty && field ? Self.unnamed : label
           if !name.isEmpty, ActionPolicy.clean(name), !ActionPolicy.sensitive(name),
             let bounds = el.bounds, rect.intersects(bounds), el.attr("AXHidden") as? Bool != true
           {
@@ -244,7 +296,8 @@ struct ViewState {
     else { throw Problem("The window changed. Ask again.") }
     if let item {
       guard item.element.process == target.pid, item.element.text("AXRole") == item.info.role,
-        item.element.label == item.info.label, item.element.belongs(to: window),
+        item.element.label == item.info.label
+          || (item.info.label == Self.unnamed && item.element.label.isEmpty), item.element.belongs(to: window),
         !item.element.protectedField,
         item.element.bounds == item.rect, item.element.attr("AXEnabled") as? Bool != false,
         item.element.attr("AXHidden") as? Bool != true, frame.intersects(item.rect),

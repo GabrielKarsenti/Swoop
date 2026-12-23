@@ -15,9 +15,26 @@ enum Mode: String, CaseIterable, Identifiable {
 final class Session: ObservableObject {
   typealias Executor = @MainActor (Proposal, Bool) async throws -> Outcome
   let runStep: Executor
-  private let preferences: UserDefaults
+  let preferences: UserDefaults
   let notebook: Notebook
+  let layouts: LayoutStore
   var earlier: Earlier?
+  /// The last request that failed, and the rewording that then worked.
+  var missed: Earlier?
+  var offer: Earlier?
+  var lastSimple: SwoopAction?
+  var finding: Finding?
+  // Always-on listening. Work is done in the order it was said.
+  var hearing: Task<Void, Never>?
+  var pumping: Task<Void, Never>?
+  var work = [Heard]()
+  var earlyFailed = false
+  @Published var heard = ""
+  @Published var typist: Typist?
+  /// Typing ended by itself, so later words are requests again.
+  var lostBox = false
+  /// Give the keyboard back to the app in front.
+  var onYield: (() -> Void)?
   /// Added to the result of a corrected request.
   var learned = ""
   /// Characters read from the last picture Swoop took itself. For the live check.
@@ -30,6 +47,9 @@ final class Session: ObservableObject {
   ) {
     self.preferences = preferences
     notebook = Notebook(preferences)
+    layouts = LayoutStore(
+      preferences === UserDefaults.standard
+        ? Worker.root.appendingPathComponent("layouts.json") : nil)
     self.runStep = runStep
   }
   @Published var mode = Mode.auto
@@ -52,11 +72,11 @@ final class Session: ObservableObject {
   @Published var lastActions = [String]()
   @Published var failed = false
   let model = Worker(.model), voice = Worker(.voice)
-  private let microphone = Microphone()
-  private var player: AVAudioPlayer?
+  let microphone = Microphone()
+  var player: AVAudioPlayer?
   var job: Task<Void, Never>?
-  private var watchdog: Task<Void, Never>?
-  private var run = UUID()
+  var watchdog: Task<Void, Never>?
+  var run = UUID()
   var completed = [String]()
   var sequence = [Intent]()
   var goal = ""
@@ -64,7 +84,7 @@ final class Session: ObservableObject {
   var expectedPID: pid_t?
   var expectedWindow: AXUIElement?
   var expiry: Task<Void, Never>?
-  private var utterance = UUID()
+  var utterance = UUID()
   @Published var live = false
   var watchID: UUID?
   var watchTask: Task<Void, Never>?
@@ -120,11 +140,10 @@ final class Session: ObservableObject {
   func refresh() {
     refreshPermissions()
     if let front = Target(NSWorkspace.shared.frontmostApplication) {
-      if target?.pid != front.pid {
-        stopSharing()
-        if recording { stop("Front app changed.") }
-      }
+      if target?.pid != front.pid { stopSharing() }
       target = front
+      // Words said while another app was in front go in once the user is back.
+      if typist?.waiting == true, front.pid == typist?.target.pid { take([.text("")]) }
     }
   }
   func requestMic() {
@@ -166,12 +185,18 @@ final class Session: ObservableObject {
     expiry?.cancel()
     stopSharing()
     microphone.stop()
+    recording = false
+    work = []
+    typist = nil
+    lostBox = false
+    earlyFailed = false
+    finding = nil
+    heard = ""
     if !preserveCache || busy || !keepWarm { unloadModels() }
     player?.stop()
     player = nil
     job = nil
     watchdog = nil
-    recording = false
     speaking = false
     busy = false
     proposal = nil
@@ -192,6 +217,8 @@ final class Session: ObservableObject {
     answered = false
     learned = ""
     prompt = ""
+    missed = nil
+    offer = nil
     recentQA = ""
     lastActions = []
     target = nil
@@ -229,9 +256,7 @@ final class Session: ObservableObject {
   }
   func fail(_ error: Error, _ id: UUID) {
     guard id == run else { return }
-    microphone.stop()
-    if recording { voice.cancel() }
-    recording = false
+    finding = nil
     proposal = nil
     sequence = []
     expectedWindow = nil
@@ -244,96 +269,15 @@ final class Session: ObservableObject {
     }
     Desktop.clear()
     earlier?.outcome = "Failed: " + error.localizedDescription
+    if (error as? Problem)?.gap == true || error is RoutingError, let earlier,
+      !earlier.text.isEmpty
+    {
+      missed = Earlier(text: earlier.text)
+      notebook.missed(earlier.text, error.localizedDescription)
+    }
     end(error.localizedDescription)
   }
 
-  func listen() {
-    guard !busy, proposal == nil else { return }
-    refresh()
-    guard mic else {
-      failed = true
-      status = "Allow Microphone access"
-      requestMic()
-      return
-    }
-    let token = begin("Listening…")
-    let original = target
-    expectedPID = original?.pid
-    expectedWindow = nil
-    let canStream = streaming && (quick || autoApprove) && [.auto, .assist, .steps].contains(mode)
-    do {
-      let stream = try microphone.start()
-      utterance = UUID()
-      let current = utterance
-      recording = true
-      prompt = ""
-      result = ""
-      completed = []
-      sequence = []
-      let automaticEnd = streaming
-      Task {
-        try? await Task.sleep(for: .seconds(30))
-        if self.utterance == current, self.recording { self.release() }
-      }
-      job = Task {
-        do {
-          var gate = StreamingGate()
-          var seconds: Double = 0
-          _ = try await voice.call(Request(op: "begin"))
-          try check(token)
-          for await chunk in stream {
-            try check(token)
-            let part = try await voice.call(
-              Request(op: "chunk", samples: chunk.data, rate: chunk.rate))
-            try check(token)
-            seconds += Double(chunk.data.count / 4) / chunk.rate
-            prompt = part.text ?? ""
-            if Rules.isStop(prompt) && part.ended == true {
-              stop()
-              return
-            }
-            if recording, canStream, let original, original.eligible, access,
-              let action = gate.observe(prompt, at: seconds)
-            {
-              let state = try await snapshot(original, false)
-              try check(token)
-              let move = Proposal(action: action, state: state, title: action.summary, quick: true)
-              guard move.decision == .quick, original.pid == target?.pid else {
-                throw Problem("The voice target changed.")
-              }
-              let outcome = try await runStep(move, false)
-              try check(token)
-              remember(move, outcome)
-              expectedWindow = state.window
-            }
-            if automaticEnd, part.ended == true, !prompt.isEmpty, recording { release() }
-          }
-          try check(token)
-          let decoded = try await voice.call(Request(op: "finish"))
-          try check(token)
-          prompt = decoded.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-          if prompt.isEmpty {
-            end("No speech detected")
-            return
-          }
-          guard original?.pid == target?.pid else {
-            throw Problem("The front app changed. Ask again.")
-          }
-          end("Transcribed on this Mac")
-          submit(gate, spoken: true)
-        } catch {
-          if token == run { voice.cancel() }
-          fail(error, token)
-        }
-      }
-    } catch { fail(error, token) }
-  }
-  func release() {
-    guard recording else { return }
-    microphone.stop()
-    recording = false
-    status = "Finishing transcription…"
-  }
   func speak() {
     if speaking {
       voice.cancel()
@@ -341,7 +285,7 @@ final class Session: ObservableObject {
       speaking = false
       return
     }
-    guard !result.isEmpty, !busy, proposal == nil else { return }
+    guard !result.isEmpty, !busy, !recording, proposal == nil else { return }
     let id = begin("Preparing Kokoro…")
     let excerpt = String(result.prefix(360))
     job = Task {

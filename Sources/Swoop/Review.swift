@@ -105,7 +105,13 @@ extension AppDelegate {
       self.reviewPanel.close()
       self.reviewPanel.contentViewController = nil
       guard self.session.proposal?.id == request.id else { return }
-      if approved { self.session.approve() } else { self.session.stop() }
+      if approved {
+        self.session.approve()
+      } else if self.session.recording {
+        self.session.cancelAction("Cancelled. Still listening.")
+      } else {
+        self.session.stop()
+      }
     }
     reviewPanel.behavior = .semitransient
     reviewPanel.animates = false

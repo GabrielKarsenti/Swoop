@@ -3,7 +3,8 @@ import Policy
 
 @MainActor
 extension Session {
-  func submit(_ gate: StreamingGate = StreamingGate(), spoken: Bool = false) {
+  /// `done` holds steps that already ran while the user was still speaking.
+  func submit(done: [Intent] = [], spoken: Bool = false) {
     let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !busy, proposal == nil, !text.isEmpty else { return }
     if Rules.isStop(text) {
@@ -14,14 +15,15 @@ extension Session {
     result = ""
     answered = false
     Desktop.clear()
-    if gate.committed == nil {
-      completed = []
-      expectedWindow = nil
-    }
+    if done.isEmpty { completed = [] }
+    expectedWindow = nil
+    finding = nil
+    if typist != nil { lostBox = true }
+    typist = nil
     expectedPID = target?.pid
     goal = text
     learned = ""
-    let feedback = gate.committed == nil ? Feedback.parse(text) : nil
+    let feedback = done.isEmpty ? Feedback.parse(text) : nil
     if feedback == nil { earlier = Earlier(text: text) }
     let id = begin("Working locally…")
     job = Task {
@@ -38,14 +40,18 @@ extension Session {
           answered = false
           text = corrected
           goal = corrected
-        } else if gate.committed == nil {
+        } else if done.isEmpty {
           text = notebook.lessons.expand(text)
         }
         switch mode {
         case .ask: sequence = [.question(text)]
         case .guide: sequence = [.guide(text)]
         case .auto, .steps, .assist:
-          sequence = try gate.remaining(in: Router.route(text, spoken: spoken))
+          if Router.repeats(text), let lastSimple {
+            sequence = [.action(lastSimple)]
+          } else {
+            sequence = try Ahead.remaining(in: Router.route(text, spoken: spoken), after: done)
+          }
           if sequence.count == 1, case .question = sequence.first,
             !text.lowercased().hasPrefix("ask ")
           {
@@ -74,7 +80,7 @@ extension Session {
     }
     return state
   }
-  private func advance(_ id: UUID) async throws {
+  func advance(_ id: UUID) async throws {
     while !sequence.isEmpty {
       try check(id)
       guard completed.count < Router.limit else { throw Problem("Stopped at 12 steps.") }
@@ -109,6 +115,7 @@ extension Session {
     }
     if result.isEmpty && !completed.isEmpty { result = completed.joined(separator: " · ") }
     earlier?.outcome = completed.isEmpty ? "Answered" : completed.joined(separator: ", ")
+    improve()
     if !learned.isEmpty {
       result += (result.isEmpty ? "" : "\n\n") + "Learned. " + learned
       answered = true
@@ -122,6 +129,22 @@ extension Session {
     expectedWindow = nil
     goal = ""
     end(completed.isEmpty ? "Ready on this Mac" : "Finished · \(completed.count) steps")
+  }
+  /// Notice when a rewording works after a miss, and offer to keep it.
+  private func improve() {
+    notebook.solved(goal)
+    guard let missed, missed.fresh, !goal.isEmpty, learned.isEmpty else { return }
+    let old = Set(Rules.normal(missed.text).split(separator: " "))
+    let new = Set(Rules.normal(goal).split(separator: " "))
+    let soon = ProcessInfo.processInfo.systemUptime - missed.time < 45
+    guard Rules.normal(missed.text) != Rules.normal(goal),
+      soon || !old.intersection(new).isEmpty, Lessons.allowed(missed.text, goal) == nil
+    else { return }
+    offer = Earlier(text: missed.text, outcome: goal)
+    self.missed = nil
+    result +=
+      (result.isEmpty ? "" : "\n\n") + "Say “learn that” and I’ll do this whenever you say “"
+      + missed.text + "”."
   }
   func approve() {
     guard let pending = proposal, !busy else { return }
@@ -145,8 +168,36 @@ extension Session {
       }
     }
     status = request.title + "…"
-    let outcome = try await runStep(request, approved)
+    switch request.action {
+    // Spotlight and typing need the keyboard to be with the app, not the pill.
+    case .open, .dictate: onYield?()
+    default: break
+    }
+    var outcome = try await runStep(request, approved)
     try check(id)
+    if let said = request.said, let state = request.state {
+      switch request.action {
+      case .press(let n), .focus(let n):
+        if let item = state.entries.first(where: { $0.info.id == n }) {
+          layouts.learn(said, item, in: state)
+        }
+      case .dictate:
+        if let box = request.box { layouts.learn(said, box, in: state) }
+      default: break
+      }
+    }
+    if case .dictate = request.action, let box = request.box, let state = request.state {
+      let typist = Typist(
+        state.target, field: state.target.app.element("AXFocusedUIElement") ?? box.element,
+        label: box.info.label)
+      if request.words.isEmpty {
+        self.typist = typist
+      } else {
+        try await typist.type(request.words)
+        guard !typist.waiting else { throw Problem("The text box lost focus. Ask again.") }
+        outcome = Outcome(typist.summary)
+      }
+    }
     remember(request, outcome)
     Desktop.clear()
     if let pid = outcome.nextPID {
@@ -180,6 +231,11 @@ extension Session {
     lastActions.insert(outcome.message, at: 0)
     lastActions = Array(lastActions.prefix(Router.limit))
     completed.append(request.title)
+    if Rules.simpleActions.contains(request.action) || request.action == .menu(.nextTab)
+      || request.action == .menu(.previousTab) || request.action == .menu(.back)
+    {
+      lastSimple = request.action
+    }
     answered = false
     result = completed.count > 1 ? "\(completed.count) steps · " + outcome.message : outcome.message
   }
@@ -198,6 +254,26 @@ extension Session {
       if let site = Sites.find(name) {
         return try visit(site.url, in: site.browser ?? current?.bundle)
       }
+      // “a new chat in Claude”: open the app, then look inside it.
+      if let part = Router.split(name) {
+        let app = await Task.detached {
+          AppChoice.matching(part.app, in: AppInventory.installed())
+        }.value
+        try check(id)
+        if app.count == 1 {
+          sequence.insert(.within(part.thing), at: 0)
+          return app[0].bundle == current?.bundle ? nil : launch(app[0])
+        }
+      }
+      if let current, current.valid, current.eligible, access, Sites.known.contains(current.bundle),
+        let view = try? await snapshot(current, false),
+        let saved = try? Bookmarks.find(Sites.name(name), in: current.app),
+        Rules.normal(saved.title) == Sites.name(name)
+      {
+        return Proposal(
+          action: .bookmark(saved.title), state: view, title: "Open bookmark “" + saved.title + "”",
+          menuItem: saved.item, quick: quick)
+      }
       if let current, current.valid, current.eligible, access,
         let item = try await inside(name, current: current, id: id)
       {
@@ -210,7 +286,7 @@ extension Session {
       }
       throw Problem(
         "Couldn’t find “" + name + "” as an app, a site I know"
-          + (current.map { " or something in " + $0.name } ?? "") + ".")
+          + (current.map { " or something in " + $0.name } ?? "") + ".", gap: true)
     case .within(let text):
       if let current, current.valid, current.eligible, access,
         let item = try await inside(text, current: current, id: id)
@@ -224,7 +300,7 @@ extension Session {
       }
       guard completed.isEmpty, sequence.isEmpty else {
         throw Problem(
-          "Couldn’t find “" + text + "” in " + (current?.name ?? "the front app") + ".")
+          "Couldn’t find “" + text + "” in " + (current?.name ?? "the front app") + ".", gap: true)
       }
       return try await prepare(.question(text), current: current, id: id)
     case .action(.open(let bundle)):
@@ -232,12 +308,38 @@ extension Session {
       return launch(app)
     case .action(.browse(let url)):
       return try visit(url, in: current?.bundle)
+    case .bookmark(let name): return try await bookmark(name, current: current, id: id)
+    case .find(let text): return try await find(text, current: current, id: id)
+    case .draft(let task, let field):
+      try await draft(task, field: field, id: id)
+      return nil
     case .question(let text):
+      let onScreen = Router.aboutScreen(text)
+      if !onScreen, !live, !share {
+        if let fact = Fact.parse(text), let known = Facts.answer(fact) {
+          answered = true
+          result = known
+          return nil
+        }
+        if finds, let place = known(text) { return try look(for: text, at: place) }
+      }
       let image = try await contextImage(
-        current, look: Router.aboutScreen(text) && current?.eligible == true)
+        current, look: onScreen && current?.eligible == true)
       let useHistory = image == nil && completed.isEmpty
       try await answer(
         text, id: id, context: useHistory ? recentQA : nil, image: image, current: current)
+      // “I don’t have access” isn’t an answer. Go and look instead.
+      if image == nil, let reply = Places.settled(result) {
+        result = reply
+      } else if image == nil {
+        guard let place = Places.suggested(result, for: text) else {
+          result = ""
+          throw Problem(
+            "I don’t know which site has that yet. Say “when I ask that, go to” and the site, and I’ll look there from now on.",
+            gap: true)
+        }
+        return try look(for: text, at: place)
+      }
       recentQA =
         useHistory
         ? String(("Previous user: " + text + "\nPrevious answer: " + result).suffix(2600)) : ""
@@ -253,12 +355,20 @@ extension Session {
       let state = try await snapshot(current, false)
       try check(id)
       if case .insert(let text) = action {
-        return try edit(text, in: state, selection: TextSelection(state, writable: true))
+        guard !current.web, let selection = try? TextSelection(state, writable: true) else {
+          return try await box(nil, words: text, current: current, id: id)
+        }
+        return try edit(text, in: state, selection: selection)
       }
       if case .menu(let operation) = action {
         return try nativeMenu(operation, in: state)
       }
       return Proposal(action: action, state: state, title: action.summary, quick: quick)
+    case .write(let words, let field):
+      guard ActionPolicy.clean(words), words.count <= 1200 else {
+        throw Problem("Use a single line of up to 1,200 characters.")
+      }
+      return try await box(field, words: words, current: current, id: id)
     case .guide(let text):
       if share || live {
         try await guide(text, current: current, id: id)

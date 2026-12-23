@@ -207,7 +207,7 @@ final class PillView: NSView, NSTextFieldDelegate {
   }
   /// Text for the box below, or nil when the bar can show everything.
   var overflow: String? {
-    guard !editing, !session.recording, session.proposal == nil else { return nil }
+    guard !editing, session.proposal == nil, session.typist == nil else { return nil }
     let message = session.failed ? session.status : session.result
     guard !message.isEmpty else { return nil }
     if session.answered && !session.failed { return message }
@@ -218,13 +218,20 @@ final class PillView: NSView, NSTextFieldDelegate {
   }
   func sync() {
     defer { onSync?() }
-    if session.busy || session.recording || session.proposal != nil { endEditing() }
+    if session.busy || session.proposal != nil { endEditing() }
     var label = "Start voice"
     var state = MicButton.State.ready
-    if session.recording {
+    if session.recording, session.proposal == nil {
       state = .recording
-      displayText = session.prompt.isEmpty ? "Listening…" : session.prompt
-      label = "Finish voice input"
+      label = "Turn off the microphone"
+      // What is being said comes first, then what Swoop is doing, then the last result.
+      if !session.heard.isEmpty {
+        displayText = session.heard
+      } else if session.busy || session.failed || session.typist != nil {
+        displayText = session.status
+      } else {
+        displayText = session.result.isEmpty ? "Listening…" : reply
+      }
     } else if let pending = session.proposal {
       state = .review
       displayText = "Review · " + pending.title
@@ -260,7 +267,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     guard !editing, !displayText.isEmpty else { return }
     let line = displayText.split(whereSeparator: { $0.isNewline }).joined(separator: " ")
     let style = NSMutableParagraphStyle()
-    style.lineBreakMode = session.recording ? .byTruncatingHead : .byTruncatingTail
+    style.lineBreakMode = session.recording && !session.heard.isEmpty ? .byTruncatingHead : .byTruncatingTail
     let attributes: [NSAttributedString.Key: Any] = [
       .font: NSFont.systemFont(ofSize: 12.5, weight: .regular),
       .foregroundColor: tone(230), .paragraphStyle: style,

@@ -1,14 +1,15 @@
-# Swoop 2.3
+# Swoop 2.4
 
-Swoop is a local Mac assistant in `~/Applications/Swoop.app`. It starts hidden behind the paper plane. There is no login item, persistent chat window, background listening or automatic screen sharing. The 240 × 36 point pill opens below the icon. Drag its empty surface to move it. Hide and reopen to return to the icon.
+Swoop is a local Mac assistant in `~/Applications/Swoop.app`. It starts hidden behind the paper plane. There is no login item, persistent chat window, wake word or automatic screen sharing. The mic is off until you turn it on, and then stays on until you turn it off. The 240 × 36 point pill opens below the icon. Drag its empty surface to move it. Hide and reopen to return to the icon.
 
 ## Start here
 
 | Control | What it does |
 | --- | --- |
 | Right Command + Shift + S | Open the pill for typing or refocus it. Global use needs Accessibility. |
-| Escape, either Command + Shift + X or the upper-left × | Stop, clear and hide while the pill is open. With global shortcuts available, these keys also work from another app. |
-| Space + S in the empty focused pill, or the mic button | Start the mic. Use again to finish early. |
+| Escape, either Command + Shift + X or the upper-left × | Stop, clear and hide while the pill is open. With global shortcuts available, these keys also work from another app. While the mic is on beside another app, press Escape twice within a second. One Escape goes to that app. |
+| Space + S in the empty focused pill, or the mic button | Turn the mic on. It stays on through as many requests as you like. Use again to turn it off, or say “stop listening”. |
+| Say “stop” | Stop the current action. The mic stays on. |
 | Space + E in the empty focused pill | Stop, clear and hide |
 | Return | Submit typed input |
 | Read an answer | Answers drop down in a box below the pill, up to 320 points tall. Scroll for more, or select text and press Command + C. Short action results stay in the pill. Longer results and errors use the box too. |
@@ -25,6 +26,13 @@ Start in **Auto**. These are command examples. App support depends on the curren
 
 | Try saying or typing | What happens |
 | --- | --- |
+| “Open Claude and write a prompt that says make the button blue” | Open Claude first, find the prompt box, then type your words as you say them. Pause and keep going. Say “scratch that”, “clean that up” or “stop typing”. Swoop never presses Return, so you send it. |
+| “Write a prompt about a budget app” | Swoop writes it and puts it in the prompt box. |
+| “Open Messages” | Open apps through Spotlight. Return is pressed only when Spotlight’s selected result is that app. Otherwise Swoop closes Spotlight and opens the app directly. |
+| “Open my Canvas bookmark” | Find a bookmark by name in the browser’s Bookmarks menu. |
+| “How much usage do I have left in Claude?” | Work out which page has the answer, open it in the browser, read it and tell you. Battery, storage, time and macOS version are answered on the spot. |
+| “When I ask that, go to example.org” | Teach Swoop where an answer lives. It also remembers pages that worked. |
+| “Learn that” | After a request fails and you find wording that works, link the two. |
 | “Open Finder then move it left” | Swoop resolves the app, checks the front window and verifies its new position. |
 | “Put Finder and Notes side by side” | Arrange both apps in four steps. Each needs a regular movable window. |
 | “Restore window” | Return the last moved window to its earlier frame if it still matches. |
@@ -51,16 +59,20 @@ Start in **Auto**. These are command examples. App support depends on the curren
 
 - **Auto-approve supported actions** is on in the installed copy. Right-click the paper plane and use **Controls** to change this when idle. It skips the review step for supported actions, including model-selected actions, launches, edits, links and searches. A mistaken interpretation can modify content or expose a query to an external website. Blocked targets and system permission prompts remain in effect. New preference profiles start with auto-approval off.
 - **Quick actions** applies when auto-approval is off. It allows explicit scrolling, window moves, restoring the last move, certain built-in app launches and a small set of native navigation buttons to run directly. Turn off both settings to require review for every action. A proposal expires after 45 seconds. Check the entire preview, including the web destination, field or app path.
-- **Stream voice commands** starts enabled. Parakeet can finish a request when speech ends. Only a stable initial move or scroll followed by “then” and a recognized next verb can run before the final transcript. This requires Quick actions or auto-approval. If the first clause changes, Swoop stops the rest. Disable streaming to finish by hand. The mic always stops after 30 seconds or when the pill loses focus. No wake word. Background speech can be misheard.
+- **Keep the mic on until I turn it off** starts enabled. Each pause ends a request, not the session. The mic keeps going while Swoop acts, answers and types, and when another app has the keyboard. It turns off when you press the mic, say “stop listening”, hide the pill, or the Mac sleeps. The pill shows what it hears. Speech that isn’t a request is ignored, but a TV or another person can still be misheard as a command, so turn the mic off when you’re done. In silence the speech model rests. Uncheck the setting to stop after one request.
+- **Stream voice commands** starts enabled. Swoop can open an app, move a window or scroll before you finish the sentence, once the next step has begun. This requires Quick actions or auto-approval. If the first clause changes, Swoop stops the rest. Words you dictate are typed as you say them.
+- **Open apps with Spotlight** starts enabled. It uses your Spotlight shortcut, or the system’s `spotlight:` link if that shortcut is off.
+- **Find answers online** starts enabled. When the local model doesn’t know something that is private to you or changes daily, Swoop looks it up in your browser with your sign-ins instead of refusing. It opens a page it knows, a page you taught it, or a well-known site the model suggests. Otherwise it searches Google, which sends the question to Google. Questions about your own accounts (“my”, “do I have”) are never searched unless you ask for a search. Swoop reads the page with the local model. If the answer isn’t there, it can scroll and follow up to four links or page tabs on that site. It never presses buttons or types while looking. If the page asks you to sign in, you do that. Uncheck the setting to keep every question on this Mac.
 - **Keep models warm for 10 minutes** starts enabled. Opening the pill begins loading Qwen and Parakeet. Kokoro can also warm up when idle. Hiding clears prompts, transcripts, images, action history and proposals. The text of the last request stays in memory for ten minutes so you can still correct it. Idle workers may stay in memory for up to ten minutes after use. Uncheck the setting or choose **Release model memory** to free them. Sleep and memory pressure also release idle models.
 - **Look at my screen when needed** starts enabled and needs Screen Recording. Swoop takes one picture of the front window when you ask about the screen, when labels alone don’t identify a control, or for each step in Steps mode. The status says “Looking at” and the app’s name. Pictures go only to the local model, stay in memory and are never saved. Excluded apps and windows with a focused protected field are not captured. A control found only by looking at the picture is highlighted and always waits for your approval, even with auto-approval on.
-- **Learning** keeps two lists in a Markdown note: shortcuts, which replace a phrase with a command, and lessons, which go with each local model request. Voice and typing work the same way. Swoop saves only what you say as feedback, plus the request it is about. It refuses text that looks like a password, code or long number. Edit or delete any line in the note. A learned command passes the same checks and approvals as one you type, and it can never type text for you. Open the note from **More → What Swoop has learned…**. It starts in the Swoop support folder. To keep it in an Obsidian vault, quit Swoop, run the command below, then reopen it. A synced vault also syncs this note.
+- **Learning** keeps four lists in a Markdown note: shortcuts, which replace a phrase with a command; lessons, which go with each local model request; where to look, which pairs a question with the page that answered it; and still working on, which lists requests that failed and why. A request leaves that last list once it works. Voice and typing work the same way. Swoop saves what you say as feedback, the request it is about, pages that answered a question (without search text) and requests that failed. It refuses text that looks like a password, code or long number. Edit or delete any line in the note. A learned command passes the same checks and approvals as one you type, and it can never type text for you. Open the note from **More → What Swoop has learned…**. It starts in the Swoop support folder. To keep it in an Obsidian vault, quit Swoop, run the command below, then reopen it. A synced vault also syncs this note.
 
   ```zsh
   defaults write local.swoop.assistant learningNote "/path/to/vault/Swoop Learned.md"
   ```
+- **Layouts.** Swoop starts with built-in guesses for where things sit in Claude, ChatGPT and Chrome, then remembers where each labeled control was the last time it worked. It uses that to look in the right place first and always checks the control’s label before pressing. Choose **More → Learn my apps’ layouts** to visit all three and learn them at once. Names and positions are kept in `layouts.json` in the Swoop support folder, never page contents.
 - **Share window once** applies to the next request. **Live view** tracks a single chosen window for up to ten minutes. A hollow cyan dot means one-shot sharing is queued. A solid dot means live view. Swoop refreshes the latest frame and OCR after a 1.25 second pause between captures. It uses the local model on demand. It captures no system audio. A different foreground app, different window, protected field, permission loss, sleep or hiding the pill stops live view. Right-click and choose **Stop live view** at any time. A window may contain sensitive material, including browser tabs and private pages. Swoop cannot detect every secret.
-- **App access** uses macOS Accessibility, including browser trees exposed by the app. Open uses running apps and standard Applications folders. Password tools, Terminal, System Settings, authorization prompts, dialogs and recognized sensitive fields are excluded. There is no shell executor, arbitrary keystroke tool, clipboard-based insertion, raw coordinate click or automatic Return after typing. Recognized send, purchase, deletion, account, installation and authorization controls are blocked. A label cannot prove what a third-party control will do. Review unfamiliar actions carefully.
+- **App access** uses macOS Accessibility, including browser trees exposed by the app. Open uses running apps and standard Applications folders. Password tools, Terminal, System Settings, authorization prompts, dialogs and recognized sensitive fields are excluded. There is no shell executor, arbitrary keystroke tool, clipboard-based insertion, raw coordinate click or automatic Return after typing. The keys Swoop sends are the text you dictate, and the ones that open, search, confirm and close Spotlight. Recognized send, purchase, deletion, account, installation and authorization controls are blocked. Google Chrome has wider access: Swoop can press any labeled control you name there. Buttons that send, submit, post, share, upload, remove or delete always wait for you to click Approve, even with auto-approval on. Paying, signing in, installing and granting permission stay blocked. A label cannot prove what a third-party control will do. Review unfamiliar actions carefully.
 - **Model limits** include possible incorrect matches, missed labels and hallucinations. The planner can choose only numbered actions. A visual point can draw a highlight or suggest the control under it for your approval. It never clicks at raw coordinates. A model-produced rewrite requires a selection request. Turn off auto-approval to review the replacement first. Read aloud is opt-in and speaks up to 360 characters. The last plain text exchange can inform the next question. Swoop learns only from feedback you give it. The model itself is not retrained, and there is no transcript history.
 
 ## Permissions
@@ -101,10 +113,16 @@ Tools/verify
 
 The packaging step creates a signed staging copy under the Swoop runtime folder. The last command checks the installed copy. Both verification modes use existing local dependencies, validate model hashes, check the worker sandbox and run the generated fixtures. The optional executable flag `--check-shortcuts` tests an invisible interface with simulated events and placeholder voice callbacks. Run that separate check only when the regular menu bar app is quit and changing input focus is acceptable.
 
-To test real app control, quit Swoop and run its fixed live check. It asks a question, presses 7 in Calculator, reads it back from a picture of the window, then opens Gmail and its Starred list in Chrome. Leave the Mac alone while it runs. Results go to `live-check.json` in the Swoop support folder.
+To test real app control, quit Swoop and run its fixed live check. It asks a question, presses 7 in Calculator, reads it back from a picture of the window, opens Messages through Spotlight, then types a test line into a temporary TextEdit file and the ChatGPT app and removes it. Nothing is sent. Leave the Mac alone while it runs. Results go to `live-check.json` in the Swoop support folder.
 
 ```zsh
 open -W -n ~/Applications/Swoop.app --args --check-live
 ```
 
+`--check-browser` does the same in your own Chrome: Gmail, its Starred list, a question about the page, and your Claude usage. It saves only pass or fail for private pages, in `browser-check.json`. `--check-spotlight` opens TextEdit through Spotlight and records how long it took.
+
 To remove Swoop, quit it, revoke its permissions and move the app and its Swoop Application Support folder to Trash. That support folder also contains models and backups. Keep the project to retain the source.
+
+## Credits
+
+Swoop is modeled on the behavior OpenAI describes for Skydive. No Skydive code was used or decompiled. These open-source projects were read for ideas, and no code was copied: [benson](https://github.com/kenveroworks/benson), [freefall](https://github.com/walidboulanouar/freefall), [wingsuit](https://github.com/loperdev/wingsuit), [open-skydive by Nexting-ai](https://github.com/Nexting-ai/open-skydive), [localdive](https://github.com/EschatiaLabs/localdive) and [open-skydive by Rikinshah787](https://github.com/Rikinshah787/open-skydive).

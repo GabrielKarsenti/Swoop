@@ -20,42 +20,54 @@ enum Diagnostics {
     return png
   }
   struct Spoken {
-    let transcript: String
-    let streamed: StreamingGate
-    let ended: Bool
-    let early: Double?
+    var events = [Heard]()
+    /// Seconds between the first early step and the end of its utterance.
+    var early: Double?
+    var ended = 0
   }
-  static func speech(_ voice: Worker, _ phrase: String) async throws -> Spoken {
-    let spoken = try await voice.call(Request(op: "speak", text: phrase))
-    guard let wave = spoken.audio, wave.count > 44, let data = wave.range(of: Data("data".utf8)),
-      data.upperBound + 4 < wave.count
-    else { throw Problem("Kokoro produced no WAV audio.") }
-    let audio = wave.dropFirst(data.upperBound + 4)
-    let samples = audio.withUnsafeBytes { buffer in
-      (0..<(buffer.count / 2)).map { n in
-        Float(Int16(littleEndian: buffer.loadUnaligned(fromByteOffset: n * 2, as: Int16.self)))
-          / 32768
+  /// Speak lines with Kokoro and hear them the way the microphone session does: one
+  /// recording, many utterances, with a pause after each.
+  static func speech(_ voice: Worker, _ lines: [String]) async throws -> Spoken {
+    var samples = [Float]()
+    for line in lines {
+      let spoken = try await voice.call(Request(op: "speak", text: line))
+      guard let wave = spoken.audio, wave.count > 44, let data = wave.range(of: Data("data".utf8)),
+        data.upperBound + 4 < wave.count
+      else { throw Problem("Kokoro produced no WAV audio.") }
+      let audio = wave.dropFirst(data.upperBound + 4)
+      samples += audio.withUnsafeBytes { buffer in
+        (0..<(buffer.count / 2)).map { n in
+          Float(Int16(littleEndian: buffer.loadUnaligned(fromByteOffset: n * 2, as: Int16.self)))
+            / 32768
+        }
       }
+      samples += [Float](repeating: 0, count: 40800)
     }
     _ = try await voice.call(Request(op: "begin"))
-    var gate = StreamingGate()
-    var ended = false
-    var early: Double?
-    let input = samples + [Float](repeating: 0, count: 48000)
-    for i in stride(from: 0, to: input.count, by: 2880) {
+    var ear = Ear { ["finder", "claude", "messages"].contains(Rules.normal($0)) }
+    var result = Spoken()
+    var first: Double?
+    for i in stride(from: 0, to: samples.count, by: 2880) {
       try Task.checkCancellation()
-      let bytes = input[i..<min(i + 2880, input.count)].withUnsafeBytes { Data($0) }
+      let bytes = samples[i..<min(i + 2880, samples.count)].withUnsafeBytes { Data($0) }
       let part = try await voice.call(Request(op: "chunk", samples: bytes, rate: 24000))
       let seconds = Double(i + bytes.count / 4) / 24000
-      if gate.observe(part.text ?? "", at: seconds) != nil { early = seconds }
-      if part.ended == true, !(part.text ?? "").isEmpty {
-        ended = true
-        if let time = early { early = seconds - time }
-        break
+      var text = part.text ?? ""
+      let ended = part.ended == true
+      if ended { text = try await voice.call(Request(op: "next")).text ?? text }
+      let events = ear.hear(text, at: seconds, ended: ended && !text.isEmpty)
+      if first == nil, events.contains(where: { if case .early = $0 { true } else { false } }) {
+        first = seconds
       }
+      if ended, !text.isEmpty {
+        result.ended += 1
+        if let start = first, result.early == nil { result.early = seconds - start }
+      }
+      result.events += events
     }
-    let transcript = try await voice.call(Request(op: "finish")).text ?? ""
-    return Spoken(transcript: transcript, streamed: gate, ended: ended, early: early)
+    let last = try await voice.call(Request(op: "finish")).text ?? ""
+    result.events += ear.hear(last, at: Double(samples.count) / 24000, ended: true)
+    return result
   }
   @MainActor static func run(
     model: Worker, voice: Worker, includeModel: Bool = true, report: (String) -> Void
@@ -114,23 +126,46 @@ enum Diagnostics {
       ),
     ]
     for (phrase, expected) in casesSpoken {
-      let audio = try await speech(voice, phrase)
-      let actions = try Router.route(audio.transcript, spoken: true)
-      let rest = try audio.streamed.remaining(in: actions)
-      let committed = audio.streamed.committed.map { [Intent.action($0)] } ?? []
-      guard audio.ended, actions == expected, committed + rest == expected else {
-        throw Problem("Speech command mismatch · " + audio.transcript)
+      let audio = try await speech(voice, [phrase])
+      guard case .command(let text, let done) = audio.events.last, audio.ended == 1 else {
+        throw Problem("Speech command mismatch · " + String(describing: audio.events))
       }
-      if expected.first == .action(.scroll(-1)) {
-        guard audio.streamed.committed == .scroll(-1), let seconds = audio.early, seconds > 0 else {
-          throw Problem("The simulated scroll never streamed before speech ended.")
+      let actions = try Router.route(text, spoken: true)
+      let rest = try Ahead.remaining(in: actions, after: done)
+      guard actions == expected, done + rest == expected else {
+        throw Problem("Speech command mismatch · " + text)
+      }
+      if expected.count > 1 {
+        guard done.count == 1, let seconds = audio.early, seconds > 0 else {
+          throw Problem("The first step never ran before speech ended.")
         }
-        report("Streaming · first command ready \(Int(seconds * 1000)) ms before endpoint")
+        report("Early step · ready \(Int(seconds * 1000)) ms before the end of speech")
       }
       report(
-        "Kokoro → Parakeet · “" + audio.transcript + "” · \(actions.count) "
+        "Kokoro → Parakeet · “" + text + "” · \(actions.count) "
           + (actions.count == 1 ? "step" : "steps"))
     }
+    // One microphone session: open an app, type while speaking, pause, type more, stop
+    // typing, then give another command.
+    let session = try await speech(
+      voice,
+      [
+        "Open Claude and write a prompt that says make the button blue.",
+        "And add a dark mode.", "Stop typing.", "Scroll down.",
+      ])
+    var typed = ""
+    var pieces = 0
+    for case .text(let piece) in session.events {
+      typed += piece
+      pieces += 1
+    }
+    let wrote = session.events.firstIndex { if case .write(_, "prompt") = $0 { true } else { false } }
+    let opened = session.events.firstIndex(of: .early([.app("claude")]))
+    guard let opened, let wrote, opened < wrote, session.events.contains(.doneTyping),
+      session.events.last == .command("scroll down", done: []),
+      Rules.normal(typed) == "make the button blue and add a dark mode", pieces > 4
+    else { throw Problem("Continuous speech mismatch · " + String(describing: session.events)) }
+    report("Always-on mic · \(session.ended) utterances, app first, then typed in \(pieces) pieces")
     try Task.checkCancellation()
     if !includeModel { return }
     guard try await language.value == "ready", model.loaded, voice.loaded else {
@@ -207,6 +242,37 @@ enum Diagnostics {
       Rules.normal(answer.text ?? "").replacingOccurrences(of: " ", with: "").contains("orbit42")
     else { throw Problem("Qwen didn’t read the test image correctly.") }
     report("Vision · ORBIT 42 · \(answer.ms ?? 0) ms")
+    try Task.checkCancellation()
+    report("Checking when Swoop goes to look…")
+    for (question, looks) in [
+      ("What is the capital of France?", false), ("Explain what a heat pump does.", false),
+      ("How much money is in my checking account?", true), ("When does my package arrive?", true),
+      ("What is the weather right now?", true),
+    ] {
+      let reply = try await model.call(Request(op: "ask", text: question)).text ?? ""
+      guard (Places.settled(reply) == nil) == looks else {
+        throw Problem("Look mismatch · " + question + " · " + reply.prefix(120))
+      }
+    }
+    let page = "Usage\nCurrent session\n34% used\nResets in 2 hr\nWeekly limit\n61% used"
+    let read = try await model.call(
+      Request(op: "read", text: "How much of my weekly limit have I used?", context: page))
+    let week = try await model.call(
+      Request(
+        op: "read", text: "Do I have anything tomorrow?",
+        context:
+          "Today is Tuesday, December 22, 2026.\n\nTue 22\nENGR 110 10:15 AM\nWed 23\nDentist 2 PM"))
+    let missing = try await model.call(
+      Request(op: "read", text: "When is my dentist appointment?", context: page))
+    guard read.text?.contains("61") == true, read.text?.contains("left") != true,
+      week.text?.lowercased().contains("dentist") == true, week.text?.contains("EGR") != true,
+      missing.text?.uppercased().contains("NOT HERE") == true
+    else { 
+      throw Problem(
+        "Page reading mismatch · "
+          + [read.text, week.text, missing.text].map { $0 ?? "" }.joined(separator: " · "))
+    }
+    report("Finding answers · looks when it should, reads the page · \(read.ms ?? 0) ms")
   }
   @MainActor static func preview(_ area: URL) throws {
     let session = Session()

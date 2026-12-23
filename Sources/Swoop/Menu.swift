@@ -70,6 +70,11 @@ extension AppDelegate {
           self?.show()
         }
       }
+      if session.recording {
+        menu.command("Turn off the microphone", checked: true) { [weak self] in
+          self?.session.release()
+        }
+      }
       if !session.result.isEmpty {
         menu.command("Copy response") { [weak self] in
           guard let text = self?.session.result, !text.isEmpty else { return }
@@ -77,7 +82,7 @@ extension AppDelegate {
           NSPasteboard.general.setString(text, forType: .string)
         }
         if !session.speaking {
-          menu.command("Read aloud", enabled: idle) { [weak self] in self?.session.speak() }
+          menu.command("Read aloud", enabled: idle && !session.recording) { [weak self] in self?.session.speak() }
         }
       }
     }
@@ -122,6 +127,16 @@ extension AppDelegate {
       self.session.looks.toggle()
       if self.session.looks, !self.session.screen { self.session.requestScreen() }
     }
+    behavior.command(
+      "Keep the mic on until I turn it off", checked: session.continuous,
+      enabled: idle && !session.recording
+    ) { [weak self] in self?.session.continuous.toggle() }
+    behavior.command("Open apps with Spotlight", checked: session.spotlight, enabled: idle) {
+      [weak self] in self?.session.spotlight.toggle()
+    }
+    behavior.command("Find answers online", checked: session.finds, enabled: idle) {
+      [weak self] in self?.session.finds.toggle()
+    }
     behavior.command("Stream voice commands", checked: session.streaming, enabled: idle) {
       [weak self] in
       self?.session.streaming.toggle()
@@ -163,9 +178,13 @@ extension AppDelegate {
     let more = menu.submenu("More")
     more.command("Right ⌘ ⇧ S     Open for typing", enabled: false) {}
     more.command("Space + S     Voice in an empty pill", enabled: false) {}
-    more.command("Esc or ⌘ ⇧ X     Clear and hide", enabled: false) {}
+    more.command("Esc or ⌘ ⇧ X     Clear and hide (Esc twice while listening)", enabled: false) {}
     more.addItem(.separator())
     more.command("What Swoop has learned…") { [weak self] in self?.session.notebook.open() }
+    more.command("Learn my apps’ layouts", enabled: idle && !session.recording) { [weak self] in
+      self?.show()
+      self?.session.learnLayouts()
+    }
     more.command("Check local models", enabled: idle) { [weak self] in
       self?.show()
       self?.session.diagnose()

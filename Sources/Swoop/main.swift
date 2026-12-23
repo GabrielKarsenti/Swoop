@@ -94,6 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     hotkeys.onOpen = { [weak self] in self?.show() }
     hotkeys.onVoice = { [weak self] in self?.toggleVoice() }
     hotkeys.onHide = { [weak self] in self?.hide() }
+    hotkeys.isListening = { [weak self] in self?.session.recording == true }
+    session.onYield = { [weak self] in self?.yieldKeyboard() }
     hotkeys.install(for: panel)
     let notifications = NSWorkspace.shared.notificationCenter
     notifications.addObserver(
@@ -113,6 +115,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [self] in
         Task { @MainActor in exit(await self.checkShortcuts() ? 0 : 1) }
       }
+    } else if CommandLine.arguments.contains("--check-spotlight") {
+      Task { @MainActor in exit(await self.checkSpotlight() ? 0 : 1) }
+    } else if CommandLine.arguments.contains("--check-browser") {
+      Task { @MainActor in exit(await self.checkLive(browser: true) ? 0 : 1) }
     } else if CommandLine.arguments.contains("--check-live") {
       Task { @MainActor in exit(await self.checkLive() ? 0 : 1) }
     } else {
@@ -122,7 +128,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func windowDidResignKey(_ notification: Notification) {
     hotkeys.resetPanel()
-    if session.recording { session.stop() }
+  }
+  /// Leave the pill on screen and return the keyboard to the app in front.
+  func yieldKeyboard() {
+    pill.endEditing()
+    guard panel.isVisible, panel.isKeyWindow || answerBox.panel.isKeyWindow else { return }
+    answerBox.close()
+    panel.orderOut(nil)
+    panel.orderFrontRegardless()
+    pill.sync()
   }
   // The box moves with the pill. Once a drag ends, keep it on screen.
   func windowDidMove(_ notification: Notification) {

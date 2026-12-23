@@ -7,21 +7,38 @@ final class Microphone {
   struct Chunk: Sendable {
     let data: Data
     let rate: Double
+    /// Loudness, to tell talking from silence.
+    var level: Float {
+      data.withUnsafeBytes { raw in
+        let samples = raw.bindMemory(to: Float.self)
+        guard !samples.isEmpty else { return 0 }
+        return (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
+      }
+    }
   }
   private var engine: AVAudioEngine?
   private var continuation: AsyncStream<Chunk>.Continuation?
+  private var changes: NSObjectProtocol?
   func start() throws -> AsyncStream<Chunk> {
     stop()
     guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
       throw Problem("Allow Microphone for Swoop.")
     }
+    let (stream, feed) = AsyncStream<Chunk>.makeStream(bufferingPolicy: .bufferingOldest(480))
+    continuation = feed
+    do { try open(feed) } catch {
+      stop()
+      throw error
+    }
+    return stream
+  }
+  private func open(_ feed: AsyncStream<Chunk>.Continuation) throws {
     let engine = AVAudioEngine()
     let input = engine.inputNode
     let format = input.outputFormat(forBus: 0)
     guard format.channelCount > 0, format.sampleRate > 0, format.commonFormat == .pcmFormatFloat32,
       !format.isInterleaved
     else { throw Problem("Choose a microphone in System Settings → Sound.") }
-    let (stream, feed) = AsyncStream<Chunk>.makeStream(bufferingPolicy: .bufferingOldest(480))
     let rate = format.sampleRate
     input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(rate * 0.12), format: format) {
       buffer, _ in
@@ -29,19 +46,30 @@ final class Microphone {
       feed.yield(Chunk(data: Data(bytes: ptr, count: Int(buffer.frameLength) * 4), rate: rate))
     }
     self.engine = engine
-    continuation = feed
-    do { try engine.start() } catch {
-      stop()
-      throw error
+    // Connecting headphones stops the engine. Reopen it so a long session keeps hearing.
+    changes = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in
+      guard let self, let feed = self.continuation else { return }
+      self.close()
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+        guard self.continuation != nil, self.engine == nil else { return }
+        do { try self.open(feed) } catch { self.stop() }
+      }
     }
-    return stream
+    try engine.start()
   }
-  func stop() {
+  private func close() {
+    if let changes { NotificationCenter.default.removeObserver(changes) }
+    changes = nil
     if let engine {
       engine.inputNode.removeTap(onBus: 0)
       engine.stop()
     }
     engine = nil
+  }
+  func stop() {
+    close()
     continuation?.finish()
     continuation = nil
   }
@@ -52,6 +80,8 @@ final class Shortcuts {
   var onOpen: (() -> Void)?
   var onVoice: (() -> Void)?
   var onHide: (() -> Void)?
+  /// True while the mic is on, when Escape is shared with the app in front.
+  var isListening: (() -> Bool)?
   private weak var panel: NSWindow?
   private var monitor: Any?
   private var local = PanelChord()
@@ -151,7 +181,9 @@ final class Shortcuts {
     let action = global.receive(
       code: code, down: type == .keyDown, flags: event.flags,
       repeated: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
-      visible: panel?.isVisible == true, fallback: Self.commandSides)
+      visible: panel?.isVisible == true,
+      relaxed: panel?.isKeyWindow != true && isListening?() == true,
+      at: ProcessInfo.processInfo.systemUptime, fallback: Self.commandSides)
     guard action != .pass else { return false }
     if action != .consume {
       // Return promptly to the event tap, including while a context menu tracks.

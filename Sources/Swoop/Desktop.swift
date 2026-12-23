@@ -13,6 +13,11 @@ struct Proposal {
   var details = ""
   /// Found by looking at the picture. Always reviewed.
   var guess = false
+  /// The text box to type in, and the words when they are already known.
+  var box: Found? = nil
+  var words = ""
+  /// What the user called this control, so its place can be remembered.
+  var said: String? = nil
   let created = ProcessInfo.processInfo.systemUptime
   let id = UUID()
   var age: TimeInterval { ProcessInfo.processInfo.systemUptime - created }
@@ -75,6 +80,15 @@ enum Desktop {
     if case .open(let id) = action {
       guard let app = request.app, app.bundle == id else { throw Problem("Unknown application.") }
       try AppInventory.validate(app)
+      if let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == id {
+        return Outcome(app.name + " is open.", pid: front.processIdentifier)
+      }
+      if !UserDefaults.standard.bool(forKey: "neverSpotlight"),
+        let running = await Spotlight.open(app)
+      {
+        return Outcome("Opened " + app.name + " with Spotlight.", pid: running.processIdentifier)
+      }
+      try Task.checkCancellation()
       let config = NSWorkspace.OpenConfiguration()
       config.activates = true
       config.promptsUserIfNeeded = false
@@ -119,10 +133,21 @@ enum Desktop {
         else { throw Problem("Couldn’t verify the focused field.") }
         return Outcome("Focused “" + item.info.label + "”.")
       }
-      guard item.canPress, item.link.map(ActionPolicy.safeWebsite) ?? true,
+      guard item.canPress(in: state.target.bundle), item.link.map(ActionPolicy.safeWebsite) ?? true,
         AXUIElementPerformAction(item.element, kAXPressAction as CFString) == .success
       else { throw Problem("That control can’t be pressed safely.") }
       return Outcome("Sent a press to “" + item.info.label + "”.")
+    case .dictate:
+      guard let box = request.box else { throw Problem("Missing text box.") }
+      try state.validate(box, matchFrame: false)
+      try await focus(box, in: state)
+      return Outcome("Ready to type in " + state.target.name + ".")
+    case .bookmark(let title):
+      guard let item = request.menuItem, item.process == state.target.pid,
+        item.text("AXTitle") == title, item.attr("AXEnabled") as? Bool != false,
+        AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+      else { throw Problem("That bookmark changed. Ask again.") }
+      return Outcome("Opened “" + title + "” in " + state.target.name + ".")
     case .menu(let command):
       let item = try state.menuItem(command)
       guard let previous = request.menuItem, CFEqual(previous, item) else {

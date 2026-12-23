@@ -16,6 +16,7 @@ public struct ShortcutFilter {
   public static let leftCommand = CGEventFlags(rawValue: UInt64(NX_DEVICELCMDKEYMASK))
   public static let rightCommand = CGEventFlags(rawValue: UInt64(NX_DEVICERCMDKEYMASK))
   private var captured = Set<Int>()
+  private var escaped = -10.0
   public init() {}
   public mutating func reset() { captured.removeAll() }
 
@@ -23,6 +24,7 @@ public struct ShortcutFilter {
   /// device bits. Ambiguous, absent or simultaneous Command keys pass through.
   public mutating func receive(
     code: Int, down: Bool, flags: CGEventFlags, repeated: Bool, visible: Bool,
+    relaxed: Bool = false, at time: Double = 0,
     fallback: () -> Sides = { Sides(left: false, right: false) }
   ) -> Action {
     guard code == kVK_ANSI_S || code == kVK_ANSI_X || code == kVK_Escape else { return .pass }
@@ -32,7 +34,13 @@ public struct ShortcutFilter {
     captured.remove(code)
     guard flags.intersection([.maskControl, .maskAlternate, .maskSecondaryFn, .maskHelp]).isEmpty
     else { return .pass }
+    // While Swoop listens beside another app, one Escape belongs to that app. Two close Swoop.
+    if code == kVK_Escape, visible, relaxed, time - escaped > 1 {
+      escaped = time
+      return .pass
+    }
     if code == kVK_Escape, visible {
+      escaped = -10
       captured.insert(code)
       return .hide
     }

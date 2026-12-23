@@ -25,7 +25,8 @@ extension Session {
     preheat = nil
     cacheExpiry?.cancel()
     model.cancel()
-    voice.cancel()
+    // The speech model is in use while the mic is on.
+    if !recording { voice.cancel() }
   }
   func expireCache() {
     cacheExpiry?.cancel()

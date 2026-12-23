@@ -1,0 +1,208 @@
+import AppKit
+import Carbon.HIToolbox
+import Policy
+
+/// Types into one app's text box while the user speaks. It never sends Return, Tab or any
+/// shortcut, and it stops if the box becomes a protected field.
+@MainActor
+final class Typist {
+  let target: Target
+  private var field: AXUIElement
+  private let label: String
+  /// Ordinary Mac text fields accept text directly. Web pages need key events.
+  private var direct: Bool
+  private var pieces = [String]()
+  private var current = ""
+  private var held = ""
+  private var confirmed = false
+  var waiting: Bool { !held.isEmpty }
+  var total: String { pieces.joined() + current }
+  var summary: String {
+    let words = total.split(separator: " ").count
+    guard words > 0 else { return "Nothing was typed." }
+    return "Typed \(words) \(words == 1 ? "word" : "words") in " + target.name + "."
+      + (confirmed ? "" : " Check it, since this app doesn’t show me its text.")
+      + " Nothing was sent."
+  }
+
+  init(_ target: Target, field: AXUIElement, label: String) {
+    self.target = target
+    self.field = field
+    self.label = label
+    direct = !target.web && field.settable("AXSelectedText")
+  }
+
+  /// True when typing would land in the user's box. False means another app or window is in front.
+  private func ready() throws -> Bool {
+    guard !IsSecureEventInputEnabled() else {
+      throw Problem("A password field is in use, so I stopped typing.")
+    }
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+      let focus = target.app.element("AXFocusedUIElement"), focus.process == target.pid
+    else { return false }
+    guard !focus.protectedField else { throw Problem("I don’t type into protected fields.") }
+    if CFEqual(focus, field) { return true }
+    // Like the Mac's own dictation, follow the cursor to another box in this app.
+    guard ActionPolicy.fields.contains(focus.text("AXRole")) else { return false }
+    field = focus
+    direct = !target.web && focus.settable("AXSelectedText")
+    return true
+  }
+
+  func type(_ text: String) async throws {
+    guard ActionPolicy.clean(text), !text.contains(where: \.isNewline) else {
+      throw Problem("I only type plain words.")
+    }
+    held += text
+    // Keep the words until the user comes back to the box.
+    guard try ready() else { return }
+    var words = held
+    guard !words.isEmpty else { return }
+    held = ""
+    if total.isEmpty { words = spaced(words) }
+    try await insert(words)
+    current += words
+  }
+  /// Remember where a pause was, so “scratch that” removes one stretch.
+  func mark() {
+    guard !current.isEmpty else { return }
+    pieces.append(current)
+    current = ""
+  }
+  func scratch() async throws {
+    mark()
+    held = ""
+    guard let last = pieces.last else { return }
+    guard try ready() else { throw Problem("Click back into " + target.name + " first.") }
+    try await remove(last)
+    pieces.removeLast()
+  }
+  func replace(with text: String) async throws {
+    mark()
+    guard try ready() else { throw Problem("Click back into " + target.name + " first.") }
+    let old = total
+    let space = old.hasPrefix(" ") ? " " : ""
+    try await remove(old)
+    pieces = []
+    try await insert(space + text)
+    pieces = [space + text]
+  }
+
+  /// One space between existing text and new text, none in an empty box.
+  private func spaced(_ words: String) -> String {
+    let bare = words.hasPrefix(" ") ? String(words.dropFirst()) : words
+    guard let before = field.before(1), let last = before.last else { return bare }
+    return last.isWhitespace ? bare : " " + bare
+  }
+  private func insert(_ text: String) async throws {
+    let size = field.length
+    if direct {
+      let cursor = field.value("AXSelectedTextRange", .cfRange, CFRange())
+      if AXUIElementSetAttributeValue(field, "AXSelectedText" as CFString, text as CFString)
+        == .success
+      {
+        let after = field.value("AXSelectedTextRange", .cfRange, CFRange())
+        if field.length != size || after?.location != cursor?.location {
+          confirmed = true
+          return
+        }
+      }
+      // The field said yes and did nothing, so use key events from now on.
+      direct = false
+    }
+    try await keys(text)
+    guard !confirmed, let size else { return }
+    for _ in 0..<10 {
+      if field.length != size {
+        confirmed = true
+        return
+      }
+      try await Task.sleep(for: .milliseconds(30))
+    }
+  }
+  /// Delete text only after reading that it is still there, right before the cursor.
+  private func remove(_ text: String) async throws {
+    let count = text.utf16.count
+    func same(_ raw: String?) -> Bool {
+      raw.map { $0.filter { !$0.isWhitespace } } == text.filter { !$0.isWhitespace }
+    }
+    guard same(field.before(count)) else {
+      throw Problem("The text changed, so I left it. Press ⌘Z to undo.")
+    }
+    if direct, let cursor = field.value("AXSelectedTextRange", .cfRange, CFRange()),
+      cursor.length == 0
+    {
+      var range = CFRange(location: cursor.location - count, length: count)
+      if let value = AXValueCreate(.cfRange, &range),
+        AXUIElementSetAttributeValue(field, "AXSelectedTextRange" as CFString, value) == .success,
+        AXUIElementSetAttributeValue(field, "AXSelectedText" as CFString, "" as CFString)
+          == .success
+      {
+        return
+      }
+    }
+    for n in 0..<text.count {
+      if n % 20 == 0 {
+        guard try ready() else { throw Problem("The box changed, so I stopped.") }
+      }
+      post(key: CGKeyCode(kVK_Delete))
+      if n % 20 == 19 { try await Task.sleep(for: .milliseconds(8)) }
+    }
+  }
+
+  private func keys(_ text: String) async throws {
+    var chunk = [UniChar]()
+    func flush() {
+      if !chunk.isEmpty { post(characters: chunk) }
+      chunk = []
+    }
+    for character in text {
+      let units = Array(String(character).utf16)
+      if chunk.count + units.count > 20 {
+        flush()
+        try await Task.sleep(for: .milliseconds(4))
+      }
+      chunk += units
+    }
+    flush()
+  }
+  /// Events go to this app's process only, never to whatever is in front.
+  private func post(key: CGKeyCode = 0, characters: [UniChar]? = nil) {
+    for down in [true, false] {
+      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else {
+        return
+      }
+      event.flags = []
+      if let characters {
+        event.keyboardSetUnicodeString(stringLength: characters.count, unicodeString: characters)
+      }
+      event.postToPid(target.pid)
+    }
+  }
+}
+
+extension AXUIElement {
+  /// How much text a field holds. The text itself isn't kept.
+  var length: Int? {
+    attr("AXNumberOfCharacters") as? Int ?? (attr("AXValue") as? String)?.utf16.count
+  }
+  /// The characters just before the cursor.
+  func before(_ count: Int) -> String? {
+    guard let cursor = value("AXSelectedTextRange", .cfRange, CFRange()), cursor.location >= 0
+    else { return nil }
+    let size = min(cursor.location, count)
+    guard size > 0 else { return "" }
+    var range = CFRange(location: cursor.location - size, length: size)
+    var found: CFTypeRef?
+    if let value = AXValueCreate(.cfRange, &range),
+      AXUIElementCopyParameterizedAttributeValue(
+        self, "AXStringForRange" as CFString, value, &found) == .success, let text = found as? String
+    {
+      return text
+    }
+    guard let all = attr("AXValue") as? String, all.utf16.count >= cursor.location else {
+      return nil
+    }
+    return (all as NSString).substring(with: NSRange(location: range.location, length: size))
+  }
+}

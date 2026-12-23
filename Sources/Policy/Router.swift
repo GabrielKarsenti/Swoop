@@ -12,6 +12,13 @@ public enum Intent: Equatable, Sendable {
   case readWindow(String)
   case question(String)
   case plan(String)
+  /// Find the text box, then type these exact words. Empty while the user is still talking.
+  case write(String, field: String?)
+  /// Come up with the text on this Mac, then put it in the box.
+  case draft(String, field: String?)
+  case bookmark(String)
+  /// Go and look for the answer, starting from a place that is likely to have it.
+  case find(String)
 }
 
 public struct RoutingError: LocalizedError {
@@ -51,10 +58,94 @@ public enum Router {
   }
   private static func stripped(_ raw: String) -> String {
     var text = trimmed(raw)
-    for prefix in ["hey swoop ", "swoop ", "can you ", "could you ", "please "] {
-      if let body = after([prefix], text) { text = body }
+    var before = ""
+    while before != text {
+      before = text
+      for prefix in fillers { if let body = after([prefix], text) { text = body } }
     }
     return text
+  }
+  private static let fillers = [
+    "hey swoop ", "hey swoop, ", "swoop ", "swoop, ", "can you ", "could you ", "please ", "okay ",
+    "okay, ", "ok ", "ok, ", "so ", "um ", "uh ", "alright ", "alright, ", "now ", "let's ",
+    "i want you to ", "i need you to ", "i'd like you to ", "go ahead and ",
+  ]
+  /// “a new chat in Claude” names something inside an app.
+  public static func split(_ name: String) -> (thing: String, app: String)? {
+    for word in [" in ", " on ", " inside ", " from "] {
+      guard let cut = name.range(of: word, options: [.caseInsensitive, .backwards]) else { continue }
+      let thing = trimmed(String(name[..<cut.lowerBound]))
+      let app = Sites.name(String(name[cut.upperBound...]))
+      if !thing.isEmpty, !app.isEmpty { return (thing, app) }
+    }
+    return nil
+  }
+  /// Repeat the last simple step: “again”, “a little more”.
+  public static func repeats(_ text: String) -> Bool {
+    [
+      "again", "do it again", "do that again", "one more time", "more", "a little more",
+      "a bit more", "keep going", "repeat", "repeat that", "once more",
+    ].contains(Rules.normal(text))
+  }
+  /// “in Claude” before dictated text means opening Claude.
+  static func place(_ raw: String) -> String {
+    after(["in ", "inside ", "on "], raw).map { "open " + $0 } ?? raw
+  }
+  private static let verbs: Set<String> = [
+    "open", "switch", "launch", "bring", "show", "scroll", "page", "move", "snap", "tile",
+    "center", "maximize", "restore", "fill", "put", "press", "click", "focus", "highlight",
+    "type", "insert", "dictate", "write", "navigate", "visit", "go", "search", "google",
+    "zoom", "new", "next", "previous", "reload", "refresh", "hide", "find", "copy",
+    "select", "undo", "redo", "summarize", "explain", "rewrite", "ask", "back", "forward",
+    "draft", "close", "start",
+  ]
+  /// “open Chrome and how many tabs are open”: a question may follow a command.
+  static func asks(_ text: String) -> Bool {
+    let words = Rules.normal(text).split(separator: " ").prefix(2).map(String.init)
+    guard words.count == 2 else { return false }
+    return [
+      "what", "whats", "how", "who", "whos", "when", "where", "wheres", "why", "which",
+    ].contains(words[0].replacingOccurrences(of: "'", with: ""))
+      || ["is there", "are there", "do i", "did i", "am i", "do you", "can you"]
+        .contains(words.joined(separator: " "))
+  }
+  /// Steps already complete in unfinished speech: each is followed by “then” or “and” and
+  /// the beginning of another command.
+  static func finished(_ partial: String) -> [Intent] {
+    var text = stripped(Spoken.fix(partial))
+    var steps = [Intent]()
+    while !consumesTail(text), steps.count < limit {
+      let range = NSRange(text.startIndex..., in: text)
+      guard let separator = spokenChain.firstMatch(in: text, range: range),
+        let cut = Range(separator.range, in: text)
+      else { break }
+      let right = stripped(String(text[cut.upperBound...]))
+      let next = right.split(separator: " ").first.map { $0.lowercased() } ?? ""
+      guard
+        verbs.contains(next) || controls.contains(next) || Spoken.writes.contains(next)
+          || asks(right),
+        let step = try? single(trimmed(String(text[..<cut.lowerBound])))
+      else { break }
+      steps.append(step)
+      text = right
+    }
+    return steps
+  }
+  private static let asks: Set<String> = [
+    "what", "what's", "who", "who's", "where", "where's", "when", "when's", "why", "how", "how's",
+    "which", "whose", "is", "are", "am", "was", "were", "do", "does", "did", "can", "could", "will",
+    "would", "should", "tell", "explain", "describe", "give", "summarize", "translate", "define",
+    "calculate", "compare", "list", "help", "write", "draft", "make", "find", "check", "look",
+    "ask", "read", "solve", "name", "suggest", "recommend", "remember", "learn", "forget", "no",
+  ]
+  /// While the mic stays on, tell a request from talk in the room.
+  public static func addressed(_ raw: String) -> Bool {
+    let text = raw.lowercased()
+    if text.contains("swoop") || Feedback.parse(raw) != nil { return true }
+    guard let steps = try? route(raw, spoken: true) else { return true }
+    guard steps.count == 1, case .question(let question) = steps[0] else { return true }
+    let words = question.lowercased().replacingOccurrences(of: "’", with: "'").split(separator: " ")
+    return words.count > 1 && asks.contains(String(words[0]))
   }
   static func consumesTail(_ text: String) -> Bool {
     after(literals + search + ["rewrite selection ", "rewrite the selection ", "ask "], text) != nil
@@ -97,10 +188,13 @@ public enum Router {
 
   public static func route(_ raw: String, spoken: Bool = false) throws -> [Intent] {
     var text = stripped(raw)
+    if spoken, !consumesTail(text) { text = stripped(Spoken.fix(text)) }
     guard !text.isEmpty, text.count <= 4000 else {
       throw RoutingError("Use 1 to 4,000 characters.")
     }
     if let layout = try layout(text) { return layout }
+    if let bookmark = bookmark(text) { return [bookmark] }
+    if let typed = try dictated(text, spoken: spoken) { return typed }
     var intents: [Intent] = []
     while !consumesTail(text) {
       let range = NSRange(text.startIndex..., in: text)
@@ -115,13 +209,7 @@ public enum Router {
       case .question, .readWindow, .selected, .guide, .plan: break
       default:
         let next = right.split(separator: " ").first.map { $0.lowercased() } ?? ""
-        if ![
-          "open", "switch", "launch", "bring", "show", "scroll", "page", "move", "snap", "tile",
-          "center", "maximize", "restore", "fill", "put", "press", "click", "focus", "highlight",
-          "type", "insert", "dictate", "write", "navigate", "visit", "go", "search", "google",
-          "zoom", "new", "next", "previous", "reload", "refresh", "hide", "find", "copy",
-          "select", "undo", "redo", "summarize", "explain", "rewrite", "ask", "back", "forward",
-        ].contains(next), !controls.contains(next) {
+        if !verbs.contains(next), !controls.contains(next), !asks(right) {
           if text[cut].lowercased().contains("then") || !intents.isEmpty {
             throw RoutingError("Unrecognized step. No actions started.")
           }
@@ -134,14 +222,60 @@ public enum Router {
       }
       break
     }
+    if !intents.isEmpty, let draft = draft(text) { return intents + [draft] }
     let last = try single(text)
-    if !intents.isEmpty, case .question = last, !text.lowercased().hasPrefix("ask ") {
+    if !intents.isEmpty, case .question = last, !text.lowercased().hasPrefix("ask "), !asks(text) {
       throw RoutingError("Unrecognized last step. No actions started.")
     }
     return intents + [last]
   }
 
+  /// “write a prompt that says …” names its box. Plain “type …” keeps using the current one.
+  private static func dictated(_ text: String, spoken: Bool) throws -> [Intent]? {
+    let words = text.split(separator: " ").map(String.init)
+    guard case .found(let start) = Dictation.match(words, ended: true), start.field != nil,
+      start.start < words.count
+    else { return nil }
+    // Typed requests keep their own capitals and punctuation.
+    let body = words[start.start...].joined(separator: " ")
+    let plain = body.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”"))
+    guard !plain.isEmpty, plain.count <= 1200, ActionPolicy.clean(plain) else {
+      throw RoutingError("Insert a single line of up to 1,200 characters.")
+    }
+    let steps = start.before.isEmpty ? [] : try route(place(start.before), spoken: spoken)
+    return steps + [.write(plain, field: start.field)]
+  }
+  /// “open Claude and write a prompt about dogs”: Swoop writes it.
+  private static func draft(_ text: String) -> Intent? {
+    let words = Rules.normal(text).split(separator: " ").map(String.init)
+    guard words.count > 3, ["write", "draft", "compose"].contains(words[0]),
+      let thing = words.prefix(5).first(where: {
+        ["prompt", "message", "note", "email", "reply", "comment", "post", "text"].contains($0)
+      }), let next = words.drop(while: { $0 != thing }).dropFirst().first,
+      ["about", "for", "to", "on", "that", "asking", "telling", "explaining", "with"].contains(next)
+    else { return nil }
+    return .draft(text, field: thing)
+  }
+  private static let bookmarks = [
+    #"(?:open|go to|click|press|show) (?:on )?(?:the |my )?bookmark (?:called |named |for )?(.+)"#,
+    #"(?:open|go to|click|press|show) (?:on )?(?:the |my )?(.+?) bookmark"#,
+    #"(?:open|go to|click|press|show) (?:on )?(?:the |my )?(.+?) (?:from|in|on|inside) (?:the |my )?bookmarks?(?: bar| menu)?"#,
+  ].map { try! NSRegularExpression(pattern: "(?i)^" + $0 + "[.]?$") }
+  private static func bookmark(_ text: String) -> Intent? {
+    guard text.count <= 100, chain.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil
+    else { return nil }
+    for pattern in bookmarks {
+      if let found = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+        let name = Range(found.range(at: 1), in: text)
+      {
+        return .bookmark(trimmed(String(text[name])))
+      }
+    }
+    return nil
+  }
+
   private static func single(_ text: String) throws -> Intent {
+    if let bookmark = bookmark(text) { return bookmark }
     let phrase = Rules.normal(text)
     if let question = after(["ask "], text) { return .question(question) }
     if let value = after(["type this "] + literals, text) {
@@ -226,6 +360,13 @@ public enum Router {
         if let site = Sites.find(destination), site.browser == nil {
           return .action(.browse(site.url))
         }
+        // “go to Messages” is an app. “go to the next page” is something in the window.
+        let words = Rules.normal(destination).split(separator: " ").map(String.init)
+        if words.count <= 3, !words.isEmpty,
+          !["page", "tab", "button", "section", "top", "bottom", "end"].contains(words.last!)
+        {
+          return .app(destination)
+        }
         return .press(text)
       }
       return .app(destination)
@@ -239,54 +380,5 @@ public enum Router {
       return .within(text)
     }
     return .question(text)
-  }
-}
-
-/// A stable first spoken clause may run during dictation. A later correction
-/// cannot cause a second execution or silently substitute another first step.
-public struct StreamingGate: Sendable {
-  public private(set) var committed: SwoopAction?
-  private var candidate: SwoopAction?
-  private var start: Double = 0
-  public init() {}
-  public mutating func observe(_ partial: String, at audioSeconds: Double) -> SwoopAction? {
-    guard committed == nil else { return nil }
-    let words = Rules.normal(partial).components(separatedBy: " ")
-    guard let then = words.firstIndex(where: { $0 == "then" || $0 == "than" }), then > 0,
-      then + 1 < words.count,
-      [
-        "scroll", "move", "zoom", "tile", "open", "snap", "go", "click", "press", "focus", "show",
-        "maximize", "center", "ask", "highlight", "summarize", "explain",
-      ].contains(words[then + 1]),
-      !words.contains(where: {
-        ["no", "stop", "wait", "cancel", "instead", "never", "don"].contains($0)
-      })
-    else {
-      candidate = nil
-      return nil
-    }
-    var first = Array(words.prefix(then))
-    if first.last == "and" { first.removeLast() }
-    guard let action = Rules.direct(first.joined(separator: " ")),
-      Rules.simpleActions.contains(action)
-    else {
-      candidate = nil
-      return nil
-    }
-    if candidate != action {
-      candidate = action
-      start = audioSeconds
-      return nil
-    }
-    guard audioSeconds - start >= 0.32 else { return nil }
-    committed = action
-    return action
-  }
-  public func remaining(in sequence: [Intent]) throws -> [Intent] {
-    guard let committed else { return sequence }
-    guard sequence.first == .action(committed) else {
-      throw RoutingError("The first step ran. Speech changed, so I stopped.")
-    }
-    return Array(sequence.dropFirst())
   }
 }

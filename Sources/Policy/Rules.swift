@@ -22,6 +22,9 @@ public enum SwoopAction: Equatable, Sendable {
   case browse(URL)
   case menu(MenuOperation)
   case restore
+  /// Put the cursor in a text box and type what the user says there.
+  case dictate
+  case bookmark(String)
   case guide, answer
   public var summary: String {
     switch self {
@@ -34,6 +37,8 @@ public enum SwoopAction: Equatable, Sendable {
     case .browse: return "Open website"
     case .menu(let operation): return operation.rawValue
     case .restore: return "Restore window"
+    case .dictate: return "Type as you speak"
+    case .bookmark(let name): return "Open bookmark " + name
     case .guide: return "Show target"
     case .answer: return "Answer locally"
     }
@@ -156,7 +161,9 @@ public enum Rules {
     case .press(let id):
       let matches = controls.filter { $0.id == id }
       return matches.count == 1 && canPress(matches[0], in: bundle)
-    case .answer, .guide, .insert, .browse, .menu, .restore, .focus: return false
+    case .answer, .guide, .insert, .browse, .menu, .restore, .focus, .dictate,
+      .bookmark:
+      return false
     }
   }
 }

@@ -9,6 +9,8 @@ public enum Feedback: Equatable, Sendable {
   /// Anything else worth remembering. `last` means it is about the last request.
   case note(String, last: Bool)
   case recall, forget
+  /// “Learn that.” Keep the rewording that worked after a miss.
+  case keep
 
   private static func match(_ pattern: String, _ text: String) -> [String]? {
     guard let regex = try? NSRegularExpression(pattern: "(?i)^" + pattern + "$"),
@@ -39,12 +41,15 @@ public enum Feedback: Equatable, Sendable {
     case "forget that", "forget the last one", "forget what i just said", "forget the last lesson",
       "unlearn that", "undo that lesson", "don t remember that":
       return .forget
+    case "learn that", "yes learn that", "yes learn it", "learn it", "remember that",
+      "yes remember that":
+      return .keep
     default: break
     }
     guard !text.hasSuffix("?") else { return nil }
 
     let opening = #"(?:(?:remember|next time|from now on)(?: that)?[,]?\s+)?"#
-    let spoken = #"(?:when|whenever|if) i (?:say|ask for|ask you to|tell you to|type)\s+"#
+    let spoken = #"(?:when|whenever|if) i (?:say|ask for|ask you to|tell you to|ask you|ask|type)\s+"#
     let verbs = "open|go to|show|launch|search|google|press|click|visit|switch to|scroll|play"
     for pattern in [
       opening + spoken
@@ -94,8 +99,22 @@ public struct Lessons: Equatable, Sendable {
   }
   public private(set) var shortcuts = [Shortcut]()
   public private(set) var notes = [String]()
+  /// Questions Swoop found the answer to, and the page that had it.
+  public private(set) var routes = [Route]()
+  /// Requests that haven't worked yet.
+  public private(set) var misses = [String]()
+  public struct Route: Equatable, Sendable {
+    public let question: String
+    public let url: URL
+    public init(question: String, url: URL) {
+      self.question = question
+      self.url = url
+    }
+  }
   public static let shortcutsTitle = "## Shortcuts"
   public static let notesTitle = "## Lessons"
+  public static let routesTitle = "## Where to look"
+  public static let missesTitle = "## Still working on"
   public static let template = """
     # Swoop Learned
 
@@ -104,6 +123,10 @@ public struct Lessons: Equatable, Sendable {
     ## Shortcuts
 
     ## Lessons
+
+    ## Where to look
+
+    ## Still working on
 
     """
   public init() {}
@@ -135,8 +158,53 @@ public struct Lessons: Equatable, Sendable {
       } else if section == Self.notesTitle, line.hasPrefix("- ") || line.hasPrefix("* ") {
         let text = Self.body(line).dropFirst(2).trimmingCharacters(in: .whitespaces)
         if !text.isEmpty, text.count <= 400, Self.savable(text) { notes.append(text) }
+      } else if section == Self.routesTitle, let item = Self.shortcut(line),
+        let url = URL(string: item.command), ActionPolicy.safeWebsite(url)
+      {
+        routes.append(Route(question: item.said, url: url))
+      } else if section == Self.missesTitle, let said = Self.quoted(line) {
+        misses.append(said)
       }
     }
+  }
+
+  private static func quoted(_ line: String) -> String? {
+    guard line.hasPrefix("- “") || line.hasPrefix("* “"), let end = line.firstIndex(of: "”")
+    else { return nil }
+    return String(line[line.index(line.startIndex, offsetBy: 3)..<end])
+  }
+  private static let common: Set<String> = [
+    "how", "much", "many", "do", "does", "did", "i", "my", "me", "the", "a", "an", "is", "are",
+    "what", "s", "whats", "have", "has", "had", "in", "on", "of", "for", "to", "you", "can",
+    "tell", "show", "right", "now", "still", "currently", "about", "there", "it", "that", "this",
+    "please", "check", "with", "and", "at", "be", "got", "get",
+  ]
+  private static func key(_ text: String) -> Set<String> {
+    Set(Rules.normal(text).split(separator: " ").map(String.init)).subtracting(common)
+  }
+  /// The page that answered a question like this one before.
+  public func route(for question: String) -> URL? {
+    let asked = Self.key(question)
+    guard !asked.isEmpty else { return nil }
+    let best = routes.map { route -> (Double, URL) in
+      let known = Self.key(route.question)
+      let shared = Double(asked.intersection(known).count)
+      return (shared / Double(max(1, asked.union(known).count)), route.url)
+    }.max { $0.0 < $1.0 }
+    return best.flatMap { $0.0 >= 0.6 ? $0.1 : nil }
+  }
+  public func missed(_ text: String) -> Bool {
+    misses.contains { Rules.normal($0) == Rules.normal(text) }
+  }
+  /// Keep a page, without anything that could identify a search or a session.
+  public static func page(_ url: URL) -> URL? {
+    guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+    parts.query = nil
+    if let part = parts.fragment, part.count > 24 || !savable(part) { parts.fragment = nil }
+    guard let clean = parts.url, ActionPolicy.safeWebsite(clean), clean.absoluteString.count <= 160,
+      savable(clean.absoluteString), clean.host != "www.google.com" || clean.path != "/search"
+    else { return nil }
+    return clean
   }
 
   /// The note may sync to other devices, so secrets and long numbers stay out of it.
@@ -154,9 +222,25 @@ public struct Lessons: Equatable, Sendable {
       case .action(let action):
         if case .insert = action { return false }
         return true
-      case .selected, .question, .plan: return false
+      case .bookmark, .find: return true
+      case .selected, .question, .plan, .write, .draft: return false
       }
     }
+  }
+  private static func asks(_ step: Intent) -> Bool {
+    switch step {
+    case .question, .find: true
+    default: false
+    }
+  }
+  /// A question paired with a site: go there and read the answer.
+  public static func route(_ said: String, _ command: String) -> Route? {
+    guard savable(said), said.split(separator: " ").count > 2,
+      let steps = try? Router.route(said), steps.count == 1, asks(steps[0]),
+      let place = try? Router.route(command), place.count == 1,
+      case .action(.browse(let url)) = place[0], let page = page(url)
+    else { return nil }
+    return Route(question: said, url: page)
   }
   /// Why a shortcut can't be saved, or nil when it can.
   public static func allowed(_ said: String, _ command: String) -> String? {
@@ -207,6 +291,7 @@ public struct Lessons: Equatable, Sendable {
   public var summary: String {
     let lines =
       shortcuts.suffix(12).map { "“" + $0.said + "” → " + $0.command } + notes.suffix(12)
+      + routes.suffix(6).map { "“" + $0.question + "” → " + ($0.url.host ?? "") }
     return lines.isEmpty
       ? "Nothing yet. Correct me with “no, I meant…”, or say “when I say…” or “remember that…”."
       : lines.joined(separator: "\n")
@@ -217,10 +302,7 @@ public struct Lessons: Equatable, Sendable {
   public static func add(shortcut: Shortcut?, note: String?, to markdown: String, at date: Date)
     -> String
   {
-    let format = DateFormatter()
-    format.locale = Locale(identifier: "en_US_POSIX")
-    format.dateFormat = "yyyy-MM-dd HH:mm:ss"
-    let stamp = " · " + format.string(from: date)
+    let stamp = stamp(date)
     var lines = markdown.components(separatedBy: "\n")
     if let shortcut {
       // The newest meaning of a phrase replaces the old one.
@@ -236,10 +318,49 @@ public struct Lessons: Equatable, Sendable {
     if let note { insert("- " + note + stamp, notesTitle, &lines) }
     return lines.joined(separator: "\n")
   }
+  public static func add(route: Route, to markdown: String, at date: Date) -> String {
+    var lines = markdown.components(separatedBy: "\n")
+    remove(route.question, from: routesTitle, in: &lines)
+    remove(route.question, from: missesTitle, in: &lines)
+    insert(
+      "- “" + route.question + "” → " + route.url.absoluteString + stamp(date), routesTitle, &lines)
+    return lines.joined(separator: "\n")
+  }
+  /// Note a request that failed and why. Asking again replaces the older line.
+  public static func add(miss: String, reason: String, to markdown: String, at date: Date) -> String
+  {
+    var lines = markdown.components(separatedBy: "\n")
+    remove(miss, from: missesTitle, in: &lines)
+    if let (start, end) = range(missesTitle, in: lines) {
+      let old = (start..<end).filter { quoted(lines[$0]) != nil }
+      for n in old.prefix(max(0, old.count - 29)).reversed() { lines.remove(at: n) }
+    }
+    insert("- “" + miss + "” · " + reason + stamp(date), missesTitle, &lines)
+    return lines.joined(separator: "\n")
+  }
+  /// It works now, so it comes off the list.
+  public static func solve(_ text: String, in markdown: String) -> String {
+    var lines = markdown.components(separatedBy: "\n")
+    remove(text, from: missesTitle, in: &lines)
+    return lines.joined(separator: "\n")
+  }
+  private static func remove(_ said: String, from title: String, in lines: inout [String]) {
+    guard let (start, end) = range(title, in: lines) else { return }
+    let phrase = Rules.normal(said)
+    for n in (start..<end).reversed()
+    where quoted(lines[n]).map({ Rules.normal($0) == phrase }) == true { lines.remove(at: n) }
+  }
+  private static func stamp(_ date: Date) -> String {
+    let format = DateFormatter()
+    format.locale = Locale(identifier: "en_US_POSIX")
+    format.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    return " · " + format.string(from: date)
+  }
+
   /// Remove what was saved last. Lines the user wrote have no time and are never chosen.
   public static func forget(in markdown: String) -> (text: String, removed: [String]) {
     var lines = markdown.components(separatedBy: "\n")
-    let spans = [shortcutsTitle, notesTitle].compactMap { range($0, in: lines) }
+    let spans = [shortcutsTitle, notesTitle, routesTitle].compactMap { range($0, in: lines) }
     let candidates = spans.flatMap { Array($0.0..<$0.1) }
     guard let newest = candidates.compactMap({ time(lines[$0]) }).max() else {
       return (markdown, [])

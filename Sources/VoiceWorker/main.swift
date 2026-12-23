@@ -66,6 +66,16 @@ while let line = readLine() {
       _ = try await recognizer.process(audioBuffer: pcm(request.samples, rate: request.rate))
       try emit(
         Reply(text: await recognizer.getPartialTranscript(), ended: await recognizer.eouDetected))
+    case "next":
+      // Hand over this utterance and keep listening. Audio since the pause is replayed.
+      guard active else { throw Failure.badRequest }
+      let text = await recognizer.getPartialTranscript()
+      try await recognizer.rearm(keepTranscript: false)
+      try emit(Reply(text: text))
+    case "cancel":
+      active = false
+      if loadedInput { await recognizer.reset() }
+      try emit(Reply(text: "ready"))
     case "finish":
       guard active else { throw Failure.badRequest }
       active = false

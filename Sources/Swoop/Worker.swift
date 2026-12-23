@@ -3,7 +3,12 @@ import Policy
 
 struct Problem: LocalizedError {
   let message: String
-  init(_ message: String) { self.message = message }
+  /// Something Swoop couldn't find or do yet, worth keeping on its list to improve.
+  let gap: Bool
+  init(_ message: String, gap: Bool = false) {
+    self.message = message
+    self.gap = gap
+  }
   var errorDescription: String? { message }
 }
 

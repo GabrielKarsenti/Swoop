@@ -24,7 +24,8 @@ mx.set_cache_limit(512 * 1024**2)
 INSTRUCTIONS = {
     "select": "Select the one visible UI element that corresponds to the request. Return only its numeric id. Return 0 if missing or ambiguous.",
     "point": "Locate the requested control in the image. Give its center as [x,y] on a 0 to 1000 scale from the upper left. Give [] if missing. No other text.",
-    "ask": "Your name is Swoop. Answer the user's question directly and briefly. You cannot operate their computer, access outside data or claim to have acted. If asked to draft or rewrite, return just the new text.",
+    "ask": "Your name is Swoop. Answer the user's question directly and briefly. Facts, definitions, math, advice, how-to and coding questions you answer yourself. If asked to draft or rewrite, return just the new text. Never say that you lack access or cannot check something. Only when the answer is private to the user, such as their accounts, mail or plans, or changes from day to day, such as weather, news, scores, prices and opening hours, do not guess. Reply then with one line that says where to look: LOOK: and a web address that shows it, or LOOK: search and a few search words. A picture, context or earlier answer that already holds the answer needs no LOOK.",
+    "read": "Answer the user's question using only this page. Be brief. State each figure with exactly the word the page puts beside it. A figure marked used is used, never left. Do not calculate. If the page does not show the answer, reply only NOT HERE.",
     "plan": "Plan the next step only. Choose one id from the listed available steps to advance the user's task. Give just that positive integer. Give 0 if finished, blocked, ambiguous, already tried or impossible. Never repeat a completed step.",
     "learn": "The user is giving feedback about their last command to a Mac assistant. If the feedback clearly says what that command should do, return one full replacement command, such as: open chrome and go to gmail.com. Or: press compose. If the feedback only says it was wrong, right or liked, return NONE. Return only the command or NONE.",
 }
@@ -79,7 +80,7 @@ def predict(request):
         prompt=prompt,
         image=[image] if image is not None else None,
         verbose=False,
-        max_tokens={"ask": 512, "point": 20, "learn": 60}.get(op, 10),
+        max_tokens={"ask": 512, "read": 200, "point": 20, "learn": 60}.get(op, 10),
         temperature=0.0,
     )
     text = re.sub(r"^.*?</think>", "", result.text, flags=re.DOTALL).strip()

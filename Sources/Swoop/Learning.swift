@@ -31,6 +31,23 @@ struct Notebook {
     }
     try write(Lessons.add(shortcut: shortcut, note: note, to: current, at: Date()))
   }
+  /// Remember the page that answered a question.
+  func found(_ question: String, at url: URL) throws {
+    guard question.count <= 160, Lessons.savable(question) else { return }
+    try write(Lessons.add(route: .init(question: question, url: url), to: try read(), at: Date()))
+  }
+  /// Keep a request that didn't work, so it can be fixed later.
+  func missed(_ text: String, _ reason: String) {
+    let reason = String(reason.prefix(140))
+    guard text.count <= 160, Lessons.savable(text), Lessons.savable(reason),
+      let note = try? read()
+    else { return }
+    try? write(Lessons.add(miss: text, reason: reason, to: note, at: Date()))
+  }
+  func solved(_ text: String) {
+    guard let note = try? read(), Lessons(markdown: note).missed(text) else { return }
+    try? write(Lessons.solve(text, in: note))
+  }
   func forget() throws -> [String] {
     let (text, removed) = Lessons.forget(in: try read())
     if !removed.isEmpty { try write(text) }
@@ -86,7 +103,24 @@ extension Session {
       result =
         removed.isEmpty
         ? "There’s nothing recent to forget." : "Forgot: " + removed.joined(separator: "\n")
+    case .keep:
+      guard let offer, offer.fresh else {
+        result = "Tell me what to learn: “when I say …, open …”."
+        break
+      }
+      try notebook.save(
+        shortcut: .init(said: offer.text, command: offer.outcome), note: nil)
+      notebook.solved(offer.text)
+      result = "Learned. " + pair(offer.text, offer.outcome)
+      self.offer = nil
     case .shortcut(let said, let command):
+      // “When I ask that, go to …” refers to the last question.
+      let asked = ["that", "this", "it"].contains(Rules.normal(said)) ? last?.text ?? said : said
+      if let route = Lessons.route(asked, command) {
+        try notebook.found(route.question, at: route.url)
+        result = "Learned. For “" + asked + "” I’ll look in " + (route.url.host ?? "there") + "."
+        break
+      }
       if let reason = Lessons.allowed(said, command) { throw Problem(reason) }
       try notebook.save(shortcut: .init(said: said, command: command), note: nil)
       result = "Learned. " + pair(said, command)

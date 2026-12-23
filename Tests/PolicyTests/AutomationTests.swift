@@ -143,17 +143,17 @@ private func decision(
   }
 }
 @Test func streamingReconcilesExactlyOnce() throws {
-  var gate = StreamingGate()
-  #expect(gate.observe("Scroll down", at: 0) == nil)
-  #expect(gate.observe("Scroll down then move", at: 1) == nil)
-  #expect(gate.observe("Scroll down then move it", at: 1.15) == nil)
-  #expect(gate.observe("Scroll down then move it right", at: 1.4) == .scroll(-1))
-  #expect(gate.observe("Scroll down then move it right", at: 2) == nil)
+  var ahead = Ahead()
+  #expect(ahead.observe("Scroll down", at: 0) == [])
+  #expect(ahead.observe("Scroll down then move", at: 1) == [])
+  #expect(ahead.observe("Scroll down then move it", at: 1.1) == [])
+  #expect(ahead.observe("Scroll down then move it right", at: 1.4) == [.action(.scroll(-1))])
+  #expect(ahead.observe("Scroll down then move it right", at: 2) == [])
   #expect(
-    try gate.remaining(in: Router.route("Scroll down then move it right")) == [
+    try ahead.remaining(in: Router.route("Scroll down then move it right")) == [
       .action(.tile("right"))
     ])
-  #expect(throws: RoutingError.self) { try gate.remaining(in: [.action(.scroll(1))]) }
+  #expect(throws: RoutingError.self) { try ahead.remaining(in: [.action(.scroll(1))]) }
 }
 @Test func spokenHomophonesOnlyAffectCommands() throws {
   #expect(
@@ -171,18 +171,25 @@ private func decision(
     ])
 }
 @Test func partialCommandsAndCorrections() {
+  // Opening an app early is new: it is harmless, and “Open Claude and write…” depends on it.
   for phrase in [
-    "Type hi then go", "Click Send then go", "Open Finder then go", "Scroll down",
-    "Scroll down then wait", "Scroll down then no", "Move it left then stop",
+    "Type hi then go", "Click Send then go", "Scroll down", "Scroll down then wait",
+    "Scroll down then no", "Move it left then stop",
   ] {
-    var gate = StreamingGate()
-    #expect(gate.observe(phrase, at: 0) == nil)
-    #expect(gate.observe(phrase, at: 1) == nil)
+    var ahead = Ahead()
+    #expect(ahead.observe(phrase, at: 0) == [])
+    #expect(ahead.observe(phrase, at: 1) == [], "\(phrase)")
   }
-  var gate = StreamingGate()
-  #expect(gate.observe("scroll down then zoom", at: 0) == nil)
-  #expect(gate.observe("scroll up then zoom", at: 0.5) == nil)
-  #expect(gate.observe("scroll up then zoom", at: 0.98) == .scroll(1))
+  var ahead = Ahead()
+  #expect(ahead.observe("Open Finder then go", at: 0) == [])
+  #expect(ahead.observe("Open Finder then go", at: 1) == [.action(.open(finder))])
+  ahead = Ahead()
+  #expect(ahead.observe("Open Finder then go", at: 0, opens: false) == [])
+  #expect(ahead.observe("Open Finder then go", at: 1, opens: false) == [])
+  ahead = Ahead()
+  #expect(ahead.observe("scroll down then zoom", at: 0) == [])
+  #expect(ahead.observe("scroll up then zoom", at: 0.5) == [])
+  #expect(ahead.observe("scroll up then zoom", at: 0.98) == [.action(.scroll(1))])
 }
 @Test func autoApprovalRoutesChromeEditsMenusAndModelSuggestions() {
   let chrome = AppChoice(
