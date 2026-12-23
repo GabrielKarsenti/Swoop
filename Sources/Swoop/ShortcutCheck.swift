@@ -354,9 +354,11 @@ extension AppDelegate {
 
   /// Speech events in, actions out, with a recording executor. Nothing opens or types.
   private func checkQueue() async -> Bool {
-    let suite = "local.swoop.assistant.test." + UUID().uuidString
+    // macOS keeps an empty settings file for every name, so the checks reuse three of them.
+    let suite = "local.swoop.assistant.test.one"
     let note = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".md")
     guard let prefs = UserDefaults(suiteName: suite) else { return false }
+    prefs.removePersistentDomain(forName: suite)
     defer {
       prefs.removePersistentDomain(forName: suite)
       try? FileManager.default.removeItem(at: note)
@@ -417,10 +419,11 @@ extension AppDelegate {
 
   /// Correct a mistake, then repeat it, using a temporary note and a recording executor.
   private func checkLearning() async -> Bool {
-    let suite = "local.swoop.assistant.test." + UUID().uuidString
+    let suite = "local.swoop.assistant.test.two"
     let note = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".md")
     let memory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
     guard let prefs = UserDefaults(suiteName: suite) else { return false }
+    prefs.removePersistentDomain(forName: suite)
     defer {
       prefs.removePersistentDomain(forName: suite)
       try? FileManager.default.removeItem(at: note)
@@ -473,8 +476,9 @@ extension AppDelegate {
   /// Run the real parser, app lookup, proposal gate and queue against a
   /// private preference suite and a recording executor. No apps are launched.
   private func checkChromeFlow() async -> Bool {
-    let suite = "local.swoop.assistant.test." + UUID().uuidString
+    let suite = "local.swoop.assistant.test.three"
     guard let prefs = UserDefaults(suiteName: suite) else { return false }
+    prefs.removePersistentDomain(forName: suite)
     defer { prefs.removePersistentDomain(forName: suite) }
     var hits = 0
     let sample = Session(preferences: prefs) { proposal, approved in
