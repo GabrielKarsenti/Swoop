@@ -1,0 +1,13 @@
+(version 1)
+; Local inference only. Host sends the entire request through inherited pipes.
+(allow default)
+(deny network*)
+(deny appleevent-send)
+(deny mach-lookup (global-name "com.apple.axserver") (global-name "com.apple.tccd"))
+(deny file-read-data (subpath (param "USERHOME")))
+(allow file-read-data (subpath (param "ROOT")) (subpath (param "BUNDLE"))
+    (subpath (param "PYBASE")) (subpath (param "CACHE")))
+(deny file-write*)
+(allow file-write* (subpath (param "CACHE")) (literal "/dev/null"))
+; Apple's model compilation and shader caches, scoped to these named paths.
+(allow file-read* file-write* (subpath (param "GRAPH")) (subpath (param "METAL")) (subpath (param "VOICE")))

@@ -1,0 +1,118 @@
+"""Fetch only allowlisted data files at pinned revisions. Verify each Hub object."""
+
+import argparse
+import hashlib
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from huggingface_hub import hf_hub_download
+
+ROOT = Path.home() / "Library/Application Support/Swoop"
+REPOS = {
+    "qwen": (
+        "mlx-community/Qwen3.5-9B-MLX-4bit",
+        "938d8919941c6e7efd3c7150eff7fe9d12afa631",
+    ),
+    "eou": (
+        "FluidInference/parakeet-realtime-eou-120m-coreml",
+        "40a23f4c0b333aa17ad8c0f2ea47ec2347f2f355",
+    ),
+    "kokoro": (
+        "FluidInference/kokoro-82m-coreml",
+        "2a6fab11d9a58509115c37b56a82a1b3357893b9",
+    ),
+}
+
+
+def include(which, path):
+    if ".." in Path(path).parts or path.startswith("/"):
+        raise ValueError(path)
+    if which == "qwen":
+        return "/" not in path and path.endswith((".jinja", ".safetensors", ".json"))
+    if which == "eou":
+        return (path.startswith("160ms/") and ".mlmodelc/" in path) or path in {
+            "vocab.json",
+            "config.json",
+            "tokenizer.model",
+            "metadata.json",
+            "160ms/vocab.json",
+        }
+    if path.startswith("ANE/"):
+        return path in {"ANE/vocab.json", "ANE/af_heart.bin"} or (
+            ".mlmodelc/" in path
+            and Path(path).parts[1]
+            in {
+                f"Kokoro{name}.mlmodelc"
+                for name in (
+                    "Albert",
+                    "PostAlbert",
+                    "Alignment",
+                    "Prosody_v2",
+                    "Noise_v2",
+                    "Tail_v2",
+                    "Vocoder",
+                    "Vocoder_v2",
+                )
+            }
+        )
+    return path in {"g2p_vocab.json", "us_lexicon_cache.json"} or path.startswith(
+        ("G2PEncoder.mlmodelc/", "G2PDecoder.mlmodelc/")
+    )
+
+
+def verify(path, entry):
+    if not path.is_file() or path.stat().st_size != entry["size"]:
+        return False
+    lfs = entry.get("lfs")
+    h = hashlib.sha256() if lfs else hashlib.sha1(f"blob {entry['size']}\0".encode())
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(4 * 1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest() == (lfs["sha256"] if lfs else entry["blobId"])
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("model", choices=REPOS)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    repo, rev = REPOS[args.model]
+    base = ROOT / "models" / args.model
+    meta = json.loads(
+        (
+            Path(__file__).resolve().parents[1]
+            / "Manifests"
+            / (repo.split("/")[-1] + ".json")
+        ).read_text()
+    )
+    assert meta["sha"] == rev
+    entries = [i for i in meta["siblings"] if include(args.model, i["rfilename"])]
+    assert entries
+    print(repo, rev, len(entries), sum(e["size"] for e in entries), flush=True)
+
+    def fetch(item):
+        name = item["rfilename"]
+        dest = (
+            base.parent / "kokoro-82m-coreml"
+            if args.model == "kokoro" and name.startswith("ANE/")
+            else base
+        )
+        path = dest / name
+        if not args.check and not verify(path, item):
+            hf_hub_download(
+                repo, filename=name, revision=rev, local_dir=dest, token=False
+            )
+        if not verify(path, item):
+            raise RuntimeError("Integrity failure: " + name)
+        print("verified", name, flush=True)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(fetch, entries))
+    print("Verified", repo, flush=True)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    main()

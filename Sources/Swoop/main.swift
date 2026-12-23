@@ -1,0 +1,271 @@
+import AppKit
+import Combine
+import Policy
+
+final class SwoopPanel: NSPanel {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+      event.charactersIgnoringModifiers == "v", !(firstResponder is NSTextView),
+      let pill = contentView as? PillView
+    {
+      pill.beginEditing()
+    }
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+      let editor = firstResponder as? NSTextView
+    {
+      switch event.charactersIgnoringModifiers {
+      case "v": editor.pasteAsPlainText(nil)
+      case "c": editor.copy(nil)
+      case "x": editor.cut(nil)
+      case "a": editor.selectAll(nil)
+      case "z": editor.undoManager?.undo()
+      default: return super.performKeyEquivalent(with: event)
+      }
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+  var item: NSStatusItem!
+  var panel: SwoopPanel!
+  let session = Session()
+  let hotkeys = Shortcuts()
+  let reviewPanel = NSPopover()
+  private var observation: AnyCancellable?
+  private var pressure: DispatchSourceMemoryPressure?
+  lazy var pill = PillView(session: session)
+  private let checking = CommandLine.arguments.contains("--check-shortcuts")
+  private var permissionRetry: Timer?
+  weak var trackingMenu: NSMenu?
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    NSApp.setActivationPolicy(.accessory)
+    item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    item.button?.image = NSImage(
+      systemSymbolName: "paperplane.fill", accessibilityDescription: "Swoop")
+    item.button?.toolTip = nil
+    item.button?.removeAllToolTips()
+    item.button?.target = self
+    item.button?.action = #selector(clicked)
+    item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+    panel = SwoopPanel(
+      contentRect: NSRect(origin: .zero, size: PillLayout.size),
+      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.title = "Swoop"
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.animationBehavior = .none
+    panel.level = .floating
+    panel.isFloatingPanel = true
+    panel.hidesOnDeactivate = false
+    panel.isMovable = true
+    panel.isMovableByWindowBackground = true
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    panel.isReleasedWhenClosed = false
+    panel.isRestorable = false
+    panel.delegate = self
+    panel.contentView = pill
+    panel.initialFirstResponder = pill
+    panel.setContentSize(PillLayout.size)
+    pill.onVoice = { [weak self] in self?.toggleVoice() }
+    pill.onMenu = { [weak self] in self?.makeMenu() ?? NSMenu() }
+    pill.onReview = { [weak self] request in self?.review(request) }
+    observation = session.$proposal.sink { [weak self] pending in
+      if pending == nil {
+        self?.reviewPanel.close()
+        self?.reviewPanel.contentViewController = nil
+      }
+    }
+    pressure = DispatchSource.makeMemoryPressureSource(
+      eventMask: [.warning, .critical], queue: .main)
+    pressure?.setEventHandler { [weak self] in
+      guard let self else { return }
+      if !self.session.busy { self.session.unloadModels() }
+    }
+    pressure?.resume()
+    pill.onHide = { [weak self] in self?.hide() }
+    hotkeys.onOpen = { [weak self] in self?.show() }
+    hotkeys.onVoice = { [weak self] in self?.toggleVoice() }
+    hotkeys.onHide = { [weak self] in self?.hide() }
+    hotkeys.install(for: panel)
+    let notifications = NSWorkspace.shared.notificationCenter
+    notifications.addObserver(
+      self, selector: #selector(frontChanged), name: NSWorkspace.didActivateApplicationNotification,
+      object: nil)
+    notifications.addObserver(
+      self, selector: #selector(sleepNow), name: NSWorkspace.willSleepNotification, object: nil)
+    notifications.addObserver(
+      self, selector: #selector(frontChanged), name: NSWorkspace.didWakeNotification, object: nil)
+    for name in [
+      NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification,
+    ] {
+      notifications.addObserver(self, selector: #selector(sleepNow), name: name, object: nil)
+    }
+    panel.orderOut(nil)
+    if checking {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [self] in
+        Task { @MainActor in exit(await self.checkShortcuts() ? 0 : 1) }
+      }
+    } else {
+      hotkeys.refreshGlobal()
+      updateSetupReport()
+    }
+  }
+  func windowDidResignKey(_ notification: Notification) {
+    hotkeys.resetPanel()
+    if session.recording { session.stop() }
+  }
+  @objc func frontChanged() {
+    if !checking {
+      let previous = hotkeys.available
+      hotkeys.refreshGlobal()
+      if previous != hotkeys.available { updateSetupReport(force: true) }
+    }
+    if panel.isVisible { session.refresh() }
+  }
+  @objc func sleepNow() {
+    hotkeys.resetGlobal()
+    hide()
+    session.unloadModels()
+  }
+  @objc func clicked() {
+    let event = NSApp.currentEvent
+    if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+      if let button = item.button {
+        makeMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY), in: button)
+      }
+    } else if panel.isVisible {
+      hide()
+    } else {
+      show()
+    }
+  }
+  func toggleVoice() {
+    guard panel.isVisible else { return }
+    if session.recording {
+      session.release()
+    } else if !session.busy && session.proposal == nil {
+      pill.endEditing()
+      session.listen()
+    }
+    pill.sync()
+  }
+  func hide() {
+    trackingMenu?.cancelTracking()
+    trackingMenu = nil
+    hotkeys.resetPanel()
+    reviewPanel.close()
+    reviewPanel.contentViewController = nil
+    pill.endEditing()
+    session.clear()
+    session.target = nil
+    pill.sync()
+    panel.orderOut(nil)
+  }
+  func openingOrigin() -> NSPoint {
+    if let button = item.button, let window = button.window, let screen = window.screen {
+      let icon = window.convertToScreen(button.convert(button.bounds, to: nil))
+      if icon.intersects(screen.frame) && icon.maxY > screen.frame.midY {
+        return PillLayout.origin(below: icon, in: screen.visibleFrame)
+      }
+    }
+    let screen =
+      NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
+    let frame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    return PillLayout.origin(
+      below: NSRect(x: frame.maxX - 160, y: frame.maxY, width: 24, height: 24), in: frame)
+  }
+  func show() {
+    trackingMenu?.cancelTracking()
+    trackingMenu = nil
+    session.refresh()
+    if !panel.isVisible {
+      pill.sync()
+      panel.setFrameOrigin(openingOrigin())
+    }
+    panel.makeKeyAndOrderFront(nil)
+    session.isOpen = true
+    if !checking { session.prepareModels() }
+    if !session.busy && session.proposal == nil {
+      pill.beginEditing()
+    } else if !(panel.firstResponder is NSTextView) {
+      panel.makeFirstResponder(pill)
+    }
+  }
+  func refreshPermissions(retry: Bool = false) {
+    session.refreshPermissions()
+    if !checking {
+      hotkeys.refreshGlobal(retry: retry)
+      updateSetupReport(force: true)
+    }
+  }
+  func requestShortcut() {
+    session.requestAccess()
+    permissionRetry?.invalidate()
+    var remaining = 60
+    permissionRetry = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) {
+      [weak self] timer in
+      MainActor.assumeIsolated {
+        guard let self else {
+          timer.invalidate()
+          return
+        }
+        remaining -= 1
+        if AXIsProcessTrusted() || remaining <= 0 {
+          self.refreshPermissions()
+          timer.invalidate()
+        }
+      }
+    }
+  }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  { false }
+  func applicationWillTerminate(_ notification: Notification) { session.stop() }
+}
+
+signal(SIGPIPE, SIG_IGN)
+MainActor.assumeIsolated {
+  let app = NSApplication.shared
+  if CommandLine.arguments.contains("--render-test") {
+    do {
+      try Diagnostics.preview(URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
+      exit(0)
+    } catch {
+      print(error.localizedDescription)
+      exit(1)
+    }
+  }
+  if CommandLine.arguments.contains("--check") || CommandLine.arguments.contains("--check-speech") {
+    app.setActivationPolicy(.prohibited)
+    Task { @MainActor in
+      let voice = Worker(.voice)
+      let model = Worker(.model)
+      var code: Int32 = 0
+      do {
+        try await Diagnostics.run(
+          model: model, voice: voice, includeModel: CommandLine.arguments.contains("--check")
+        ) {
+          print($0)
+          fflush(stdout)
+        }
+        print("PASS")
+      } catch {
+        print(error.localizedDescription)
+        code = 1
+      }
+      voice.cancel()
+      model.cancel()
+      exit(code)
+    }
+    app.run()
+    return
+  }
+  let delegate = AppDelegate()
+  app.delegate = delegate
+  withExtendedLifetime(delegate) { app.run() }
+}

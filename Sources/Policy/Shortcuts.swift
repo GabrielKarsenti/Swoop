@@ -1,0 +1,93 @@
+import Carbon.HIToolbox
+import CoreGraphics
+import IOKit.hidsystem
+
+/// Distinguish the Command keys at the time of the event. A normal Carbon
+/// registration for Command-Shift-S would reserve Save As on both sides.
+public struct ShortcutFilter {
+  public enum Action: Equatable { case pass, consume, type, hide }
+  public struct Sides: Equatable {
+    public let left, right: Bool
+    public init(left: Bool, right: Bool) {
+      self.left = left
+      self.right = right
+    }
+  }
+  public static let leftCommand = CGEventFlags(rawValue: UInt64(NX_DEVICELCMDKEYMASK))
+  public static let rightCommand = CGEventFlags(rawValue: UInt64(NX_DEVICERCMDKEYMASK))
+  private var captured = Set<Int>()
+  public init() {}
+  public mutating func reset() { captured.removeAll() }
+
+  /// The fallback is queried only for a Command-Shift-S event without
+  /// device bits. Ambiguous, absent or simultaneous Command keys pass through.
+  public mutating func receive(
+    code: Int, down: Bool, flags: CGEventFlags, repeated: Bool, visible: Bool,
+    fallback: () -> Sides = { Sides(left: false, right: false) }
+  ) -> Action {
+    guard code == kVK_ANSI_S || code == kVK_ANSI_X || code == kVK_Escape else { return .pass }
+    if !down { return captured.remove(code) != nil ? .consume : .pass }
+    if repeated { return captured.contains(code) ? .consume : .pass }
+    // A lost key-up must never swallow a later, unrelated press.
+    captured.remove(code)
+    guard flags.intersection([.maskControl, .maskAlternate, .maskSecondaryFn, .maskHelp]).isEmpty
+    else { return .pass }
+    if code == kVK_Escape, visible {
+      captured.insert(code)
+      return .hide
+    }
+    guard flags.contains([.maskCommand, .maskShift]) else { return .pass }
+    if code == kVK_ANSI_X, visible {
+      captured.insert(code)
+      return .hide
+    }
+    guard code == kVK_ANSI_S, !flags.contains(Self.leftCommand) else { return .pass }
+    if !flags.contains(Self.rightCommand) {
+      let state = fallback()
+      guard state.right, !state.left else { return .pass }
+    }
+    captured.insert(code)
+    return .type
+  }
+}
+
+/// Legacy voice and dismiss chords are confined to a focused, empty pill
+/// or its non-editing states. Ordinary typing never goes through a global Space hook.
+public struct PanelChord {
+  public enum Key { case space, s, e, other }
+  public enum Action: Equatable { case pass, consume, space, spaceThenPass, voice, hide }
+  private var held = false
+  private var used = false
+  private var swallowed: Key?
+  public init() {}
+  public mutating func reset() { self = Self() }
+  public mutating func receive(
+    _ key: Key, down: Bool, modified: Bool = false, repeated: Bool = false
+  ) -> Action {
+    if key == swallowed {
+      if !down {
+        swallowed = nil
+        return .consume
+      }
+      if repeated { return .consume }
+      swallowed = nil
+    }
+    if key == .space {
+      if !down {
+        guard held else { return .pass }
+        held = false
+        return used ? .consume : .space
+      }
+      if repeated { return held ? .consume : .pass }
+      guard !modified else { return .pass }
+      held = true
+      used = false
+      return .consume
+    }
+    guard down, held, !used else { return .pass }
+    used = true
+    guard !modified, !repeated, key == .s || key == .e else { return .spaceThenPass }
+    swallowed = key
+    return key == .s ? .voice : .hide
+  }
+}

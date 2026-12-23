@@ -1,0 +1,192 @@
+import AppKit
+import Policy
+
+struct Proposal {
+  let action: SwoopAction
+  let state: ViewState?
+  let title: String
+  var app: AppChoice? = nil
+  var selection: TextSelection? = nil
+  var menuItem: AXUIElement? = nil
+  var explicit = true
+  var quick = false
+  var details = ""
+  let created = ProcessInfo.processInfo.systemUptime
+  let id = UUID()
+  var age: TimeInterval { ProcessInfo.processInfo.systemUptime - created }
+  var expired: Bool { age >= 45 }
+  var decision: ActionPolicy.Decision {
+    ActionPolicy.decide(
+      action, bundle: state?.target.bundle ?? "", controls: state?.controls ?? [],
+      app: app, explicit: explicit, quick: quick)
+  }
+  var targetName: String { state?.target.name ?? app?.name ?? "Swoop" }
+}
+
+struct Outcome {
+  let message: String
+  let nextPID: pid_t?
+  init(_ message: String, pid: pid_t? = nil) {
+    self.message = message
+    self.nextPID = pid
+  }
+}
+
+@MainActor
+enum Desktop {
+  static func flip(_ r: CGRect) -> CGRect {
+    CGRect(
+      x: r.minX, y: (NSScreen.screens.first?.frame.height ?? 0) - r.maxY, width: r.width,
+      height: r.height)
+  }
+  static var outline: NSPanel?
+  static func clear() {
+    outline?.orderOut(nil)
+    outline = nil
+  }
+  static func highlight(_ rect: CGRect) {
+    clear()
+    let panel = NSPanel(
+      contentRect: flip(rect.insetBy(dx: -5, dy: -5)),
+      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.level = .popUpMenu
+    panel.ignoresMouseEvents = true
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    panel.contentView?.wantsLayer = true
+    panel.contentView?.layer?.borderWidth = 3
+    panel.contentView?.layer?.cornerRadius = 8
+    panel.contentView?.layer?.borderColor = NSColor.systemBlue.cgColor
+    panel.contentView?.layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.13).cgColor
+    outline = panel
+    panel.orderFrontRegardless()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if outline === panel { clear() } }
+  }
+
+  static var previous: (pid: pid_t, window: AXUIElement, before: CGRect, after: CGRect)?
+  static func execute(_ request: Proposal, approved: Bool) async throws -> Outcome {
+    guard request.decision.authorized(approved: approved, age: request.age)
+    else { throw Problem("Action blocked or approval expired.") }
+    try Task.checkCancellation()
+    let action = request.action
+    if case .open(let id) = action {
+      guard let app = request.app, app.bundle == id else { throw Problem("Unknown application.") }
+      try AppInventory.validate(app)
+      let config = NSWorkspace.OpenConfiguration()
+      config.activates = true
+      config.promptsUserIfNeeded = false
+      let running = try await NSWorkspace.shared.openApplication(at: app.url, configuration: config)
+      guard running.bundleIdentifier == id, !running.isTerminated,
+        running.bundleURL?.resolvingSymlinksInPath().path == app.url.path
+      else {
+        throw Problem("Launch wasn’t verified.")
+      }
+      return Outcome("Opened " + app.name + ".", pid: running.processIdentifier)
+    }
+    if case .browse(let url) = action {
+      guard approved, let app = request.app, try AppInventory.browser(for: url) == app else {
+        throw Problem("Default browser changed. Ask again.")
+      }
+      let config = NSWorkspace.OpenConfiguration()
+      config.promptsUserIfNeeded = false
+      let running = try await NSWorkspace.shared.open(
+        [url], withApplicationAt: app.url, configuration: config)
+      guard running.bundleIdentifier == app.bundle else { throw Problem("Browser changed.") }
+      return Outcome("Sent the link to " + app.name + ".", pid: running.processIdentifier)
+    }
+    guard let state = request.state else { throw Problem("No window selected.") }
+    try state.validate()
+    let win = state.window
+    switch action {
+    case .press(let id), .focus(let id):
+      guard let item = state.entries.first(where: { $0.info.id == id }) else {
+        throw Problem("Control not found.")
+      }
+      try state.validate(item)
+      if case .focus = action {
+        guard item.element.settable("AXFocused"),
+          AXUIElementSetAttributeValue(item.element, "AXFocused" as CFString, kCFBooleanTrue)
+            == .success
+        else { throw Problem("This app declined focus.") }
+        try await Task.sleep(for: .milliseconds(100))
+        guard let current = state.target.app.element("AXFocusedUIElement"),
+          CFEqual(current, item.element)
+        else { throw Problem("Couldn’t verify the focused field.") }
+        return Outcome("Focused “" + item.info.label + "”.")
+      }
+      guard item.canPress, item.link.map(ActionPolicy.safeWebsite) ?? true,
+        AXUIElementPerformAction(item.element, kAXPressAction as CFString) == .success
+      else { throw Problem("That control can’t be pressed safely.") }
+      return Outcome("Sent a press to “" + item.info.label + "”.")
+    case .menu(let command):
+      let item = try state.menuItem(command)
+      guard let previous = request.menuItem, CFEqual(previous, item) else {
+        throw Problem("The menu changed. Ask again.")
+      }
+      try state.validate()
+      guard AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
+        throw Problem("The app declined the menu action.")
+      }
+      return Outcome("Chose " + command.rawValue + " in " + state.target.name + ".")
+    case .insert(let text):
+      guard let selection = request.selection else { throw Problem("Missing field.") }
+      try selection.validate(state)
+      guard
+        AXUIElementSetAttributeValue(
+          selection.field, "AXSelectedText" as CFString, text as CFString) == .success
+      else { throw Problem("This field declined the text edit.") }
+      return Outcome(selection.replacing ? "Replaced the selection." : "Inserted text.")
+    case .restore:
+      guard let last = previous, last.pid == state.target.pid, CFEqual(last.window, win),
+        last.after == win.bounds
+      else { throw Problem("No recent move to restore in this window.") }
+      try win.setRect(last.before)
+      try await Task.sleep(for: .milliseconds(220))
+      guard let frame = win.bounds, abs(frame.minX - last.before.minX) < 15,
+        abs(frame.minY - last.before.minY) < 15, abs(frame.width - last.before.width) < 20,
+        abs(frame.height - last.before.height) < 20
+      else { throw Problem("Check the restored window position.") }
+      previous = nil
+      return Outcome("Restored the window.")
+    case .tile(let side):
+      guard let current = win.bounds else { throw Problem("Window geometry unavailable.") }
+      let frame = flip(current)
+      guard
+        let screen = NSScreen.screens.max(by: { a, b in
+          let x = a.frame.intersection(frame)
+          let y = b.frame.intersection(frame)
+          return x.width * x.height < y.width * y.height
+        })
+      else { throw Problem("No display.") }
+      var r = screen.visibleFrame
+      if side == "left" || side == "right" {
+        r.size.width = (r.width / 2).rounded(.down)
+        if side == "right" { r.origin.x += r.width }
+      } else if side == "center" {
+        r = CGRect(
+          x: r.midX - frame.width / 2, y: r.midY - frame.height / 2, width: frame.width,
+          height: frame.height)
+      }
+      let goal = flip(r.integral)
+      try win.setRect(goal)
+      try await Task.sleep(for: .milliseconds(220))
+      if let moved = win.bounds { previous = (state.target.pid, win, current, moved) }
+      guard let updated = win.bounds, abs(updated.midX - goal.midX) < 15,
+        abs(updated.midY - goal.midY) < 15,
+        abs(updated.width - goal.width) < 20, abs(updated.height - goal.height) < 20
+      else { throw Problem("The app constrained its window. Check its position.") }
+      return Outcome("Verified the new window position.")
+    case .scroll(let direction):
+      guard let rect = win.bounds,
+        let event = CGEvent(
+          scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+          wheel1: Int32(direction * 420), wheel2: 0, wheel3: 0)
+      else { throw Problem("Scroll unavailable.") }
+      event.location = CGPoint(x: rect.midX, y: rect.midY)
+      event.postToPid(state.target.pid)
+      return Outcome("Sent a scroll to " + state.target.name + ".")
+    default: throw Problem("Unsupported operation.")
+    }
+  }
+}

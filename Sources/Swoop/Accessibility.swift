@@ -1,0 +1,337 @@
+import AppKit
+import ApplicationServices
+import Policy
+
+extension AXUIElement {
+  func attr(_ key: String) -> CFTypeRef? {
+    var result: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(self, key as CFString, &result) == .success else {
+      return nil
+    }
+    return result
+  }
+  func text(_ key: String) -> String { attr(key) as? String ?? "" }
+  func element(_ key: String) -> AXUIElement? {
+    guard let v = attr(key), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+    return (v as! AXUIElement)
+  }
+  func value<T>(_ key: String, _ type: AXValueType, _ fallback: T) -> T? {
+    guard let v = attr(key), CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+    var copy = fallback
+    guard withUnsafeMutablePointer(to: &copy, { AXValueGetValue(v as! AXValue, type, $0) }) else {
+      return nil
+    }
+    return copy
+  }
+  var bounds: CGRect? {
+    guard let p = value("AXPosition", .cgPoint, CGPoint.zero),
+      let s = value("AXSize", .cgSize, CGSize.zero), s.width > 0, s.height > 0
+    else { return nil }
+    return CGRect(origin: p, size: s)
+  }
+  var label: String {
+    for key in ["AXTitle", "AXDescription", "AXHelp", "AXPlaceholderValue"] {
+      let s = text(key).trimmingCharacters(in: .whitespacesAndNewlines)
+      if !s.isEmpty { return String(s.prefix(120)) }
+    }
+    if ["AXStaticText", "AXHeading"].contains(text("AXRole")) {
+      return String(text("AXValue").prefix(120))
+    }
+    return ""
+  }
+  func setRect(_ rect: CGRect) throws {
+    var size = rect.size
+    var pos = rect.origin
+    guard let s = AXValueCreate(.cgSize, &size), let p = AXValueCreate(.cgPoint, &pos) else {
+      throw Problem("Invalid window size.")
+    }
+    _ = AXUIElementSetAttributeValue(self, "AXSize" as CFString, s)
+    guard AXUIElementSetAttributeValue(self, "AXPosition" as CFString, p) == .success else {
+      throw Problem("That window can’t be moved.")
+    }
+    _ = AXUIElementSetAttributeValue(self, "AXSize" as CFString, s)
+  }
+}
+
+extension AXUIElement {
+  var process: pid_t? {
+    var pid: pid_t = 0
+    return AXUIElementGetPid(self, &pid) == .success ? pid : nil
+  }
+  func settable(_ key: String) -> Bool {
+    var writable: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(self, key as CFString, &writable) == .success
+      && writable.boolValue
+  }
+  var pressable: Bool {
+    var actions: CFArray?
+    return AXUIElementCopyActionNames(self, &actions) == .success
+      && (actions as? [String])?.contains(kAXPressAction as String) == true
+  }
+  var protectedField: Bool {
+    let role = text("AXRole")
+    let detail = text("AXSubrole").lowercased()
+    if role == "AXSecureTextField" || detail.contains("secure") || detail.contains("password")
+      || attr("AXProtectedContent") as? Bool == true
+    {
+      return true
+    }
+    if ActionPolicy.fields.contains(role) {
+      return ActionPolicy.sensitive(
+        label + " " + text("AXIdentifier") + " " + text("AXPlaceholderValue"))
+    }
+    return false
+  }
+  func belongs(to window: AXUIElement) -> Bool {
+    if let owner = element("AXWindow") { return CFEqual(owner, window) }
+    var parent = element("AXParent")
+    for _ in 0..<32 {
+      guard let current = parent else { return false }
+      if CFEqual(current, window) { return true }
+      parent = current.element("AXParent")
+    }
+    return false
+  }
+}
+
+struct Target {
+  let pid: pid_t
+  let bundle: String
+  let name: String
+  let regular: Bool
+  init?(_ app: NSRunningApplication?) {
+    guard let app, let id = app.bundleIdentifier, app.processIdentifier != getpid(),
+      !app.isTerminated
+    else { return nil }
+    pid = app.processIdentifier
+    bundle = id
+    name = app.localizedName ?? id
+    regular = app.activationPolicy == .regular
+  }
+  var eligible: Bool { regular && ActionPolicy.allowsApp(bundle, name: name) }
+  var valid: Bool {
+    guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+      app.bundleIdentifier == bundle
+    else { return false }
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    return front == pid || front == getpid()
+  }
+  var app: AXUIElement {
+    let ax = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(ax, 0.20)
+    return ax
+  }
+  func window() throws -> AXUIElement {
+    guard eligible, valid else { throw Problem("Select a supported app window first.") }
+    guard AXIsProcessTrusted() else { throw Problem("Enable Accessibility in Permissions.") }
+    let ax = app
+    if ax.element("AXFocusedUIElement")?.protectedField == true {
+      throw Problem("Protected fields are excluded.")
+    }
+    guard let win = ax.element("AXFocusedWindow") ?? ax.element("AXMainWindow"),
+      win.process == pid, win.text("AXRole") == "AXWindow",
+      win.attr("AXModal") as? Bool != true, win.attr("AXMinimized") as? Bool != true,
+      !["AXDialog", "AXSystemDialog", "AXFloatingWindow"].contains(win.text("AXSubrole")),
+      (win.attr("AXSheets") as? [AXUIElement] ?? []).isEmpty, win.bounds != nil
+    else { throw Problem("Open a regular window and dismiss any dialogs.") }
+    return win
+  }
+}
+
+struct Found {
+  let info: Control
+  let element: AXUIElement
+  let rect: CGRect
+  let link: URL?
+  var canPress: Bool { ActionPolicy.allowedPress(info) && element.pressable }
+}
+
+struct ViewState {
+  let target: Target
+  let window: AXUIElement
+  let entries: [Found]
+  let frame: CGRect
+  private let identity: Int
+  var controls: [Control] { entries.map(\.info) }
+  static func fingerprint(_ win: AXUIElement) -> Int {
+    // Catch tab/document changes without storing titles, paths or document URLs.
+    var hash = Hasher()
+    hash.combine(win.text("AXTitle"))
+    hash.combine(win.text("AXDocument"))
+    hash.combine(win.text("AXIdentifier"))
+    return hash.finalize()
+  }
+  init(_ target: Target, scan: Bool = true) throws {
+    self.target = target
+    let win = try target.window()
+    window = win
+    identity = Self.fingerprint(win)
+    guard let rect = win.bounds else { throw Problem("Window geometry unavailable.") }
+    frame = rect
+    var interactive = [Found]()
+    var labels = [Found]()
+    let start = ProcessInfo.processInfo.systemUptime
+    if scan {
+      var queue = [win]
+      var seen = Set<AXUIElement>()
+      var pos = 0
+      while pos < queue.count, pos < 950, interactive.count < 120,
+        ProcessInfo.processInfo.systemUptime - start < 2.3
+      {
+        try Task.checkCancellation()
+        let el = queue[pos]
+        pos += 1
+        guard seen.insert(el).inserted else { continue }
+        let role = el.text("AXRole")
+        guard
+          !["AXSheet", "AXDialog", "AXSecureTextField", "AXMenu", "AXMenuBar", "AXPopover"]
+            .contains(role)
+        else { continue }
+        let field = ActionPolicy.fields.contains(role)
+        if field && el.protectedField { continue }
+        let active = field || ActionPolicy.buttons.contains(role)
+        if active
+          || (labels.count < 130
+            && ["AXStaticText", "AXHeading", "AXImage", "AXRow", "AXCell"].contains(role))
+        {
+          let name = el.label
+          if !name.isEmpty, ActionPolicy.clean(name), !ActionPolicy.sensitive(name),
+            let bounds = el.bounds, rect.intersects(bounds), el.attr("AXHidden") as? Bool != true
+          {
+            let link = role == "AXLink" ? el.attr("AXURL") as? URL : nil
+            let entry = Found(info: Control(0, role, name), element: el, rect: bounds, link: link)
+            if active { interactive.append(entry) } else { labels.append(entry) }
+          }
+        }
+        // Traverse browser accessibility trees, without reading text field values or
+        // descending into a field's private text children.
+        if field { continue }
+        let kids = el.attr("AXVisibleChildren") as? [AXUIElement] ?? []
+        let children = kids.isEmpty ? (el.attr("AXChildren") as? [AXUIElement] ?? []) : kids
+        queue.append(contentsOf: children.prefix(min(150, max(0, 1600 - queue.count))))
+      }
+    }
+    entries = (interactive + labels).enumerated().map { n, item in
+      Found(
+        info: Control(n + 1, item.info.role, item.info.label), element: item.element,
+        rect: item.rect, link: item.link)
+    }
+    try validate()
+  }
+  func validate(_ item: Found? = nil, matchFrame: Bool = true) throws {
+    guard CFEqual(try target.window(), window), Self.fingerprint(window) == identity,
+      !matchFrame || window.bounds == frame
+    else { throw Problem("The window changed. Ask again.") }
+    if let item {
+      guard item.element.process == target.pid, item.element.text("AXRole") == item.info.role,
+        item.element.label == item.info.label, item.element.belongs(to: window),
+        !item.element.protectedField,
+        item.element.bounds == item.rect, item.element.attr("AXEnabled") as? Bool != false,
+        item.element.attr("AXHidden") as? Bool != true, frame.intersects(item.rect),
+        item.info.role != "AXLink" || (item.element.attr("AXURL") as? URL) == item.link
+      else { throw Problem("That control moved or changed. Ask again.") }
+    }
+  }
+
+  func menuItem(_ operation: MenuOperation) throws -> AXUIElement {
+    try validate()
+    guard let bar = target.app.element("AXMenuBar"),
+      let roots = bar.attr("AXChildren") as? [AXUIElement]
+    else {
+      throw Problem("This app doesn’t expose a menu bar.")
+    }
+    let rootsForItem = roots.filter { operation.roots.contains($0.text("AXTitle")) }
+    var matches = [AXUIElement]()
+    for root in rootsForItem {
+      var queue = root.attr("AXChildren") as? [AXUIElement] ?? []
+      var pos = 0
+      while pos < queue.count && pos < 140 {
+        let item = queue[pos]
+        pos += 1
+        let name = item.text("AXTitle")
+        let role = item.text("AXRole")
+        if role == "AXMenuItem", operation.titles.contains(name),
+          item.process == target.pid, item.attr("AXEnabled") as? Bool != false, item.pressable,
+          (item.attr("AXChildren") as? [AXUIElement] ?? []).isEmpty
+        {
+          matches.append(item)
+        }
+        if role == "AXMenu" || (operation == .find && name == "Find") || name == "Zoom" {
+          queue.append(contentsOf: (item.attr("AXChildren") as? [AXUIElement] ?? []).prefix(140))
+        }
+      }
+    }
+    guard matches.count == 1, let item = matches.first else {
+      throw Problem("No unique enabled “" + operation.rawValue + "” menu item.")
+    }
+    return item
+  }
+}
+
+/// Binding for explicit text edits. Never pastes through the system clipboard,
+/// sends Return, or replaces the entire value when selected-text editing is unavailable.
+struct TextSelection {
+  let field: AXUIElement
+  let label: String
+  let range: CFRange
+  private let digest: Int
+  var replacing: Bool { range.length > 0 }
+  init(_ state: ViewState, writable: Bool) throws {
+    try state.validate()
+    guard let field = state.target.app.element("AXFocusedUIElement"),
+      field.process == state.target.pid,
+      field.belongs(to: state.window), !field.protectedField,
+      ActionPolicy.fields.contains(field.text("AXRole")), field.attr("AXEnabled") as? Bool != false,
+      !writable || field.settable("AXSelectedText"),
+      let range = field.value("AXSelectedTextRange", .cfRange, CFRange()),
+      range.location >= 0, range.length >= 0, range.length <= 6000
+    else { throw Problem("Choose an editable, nonsecure text field first.") }
+    self.field = field
+    self.range = range
+    label = field.label.isEmpty ? "focused field" : field.label
+    digest = Self.fingerprint(field)
+  }
+  private static func fingerprint(_ field: AXUIElement) -> Int {
+    var hash = Hasher()
+    hash.combine(field.text("AXSelectedText"))
+    hash.combine(field.attr("AXNumberOfCharacters") as? Int)
+    hash.combine(field.text("AXIdentifier"))
+    if let cursor = field.value("AXSelectedTextRange", .cfRange, CFRange()), cursor.location > 0 {
+      let count = min(cursor.location, 48)
+      var before = CFRange(location: cursor.location - count, length: count)
+      var context: CFTypeRef?
+      if let value = AXValueCreate(.cfRange, &before),
+        AXUIElementCopyParameterizedAttributeValue(
+          field, "AXStringForRange" as CFString, value, &context) == .success
+      {
+        hash.combine(context as? String)
+      }
+    }
+    return hash.finalize()
+  }
+  func validate(_ state: ViewState) throws {
+    let current = try TextSelection(state, writable: true)
+    guard CFEqual(current.field, field), current.label == label,
+      range.location == current.range.location, range.length == current.range.length,
+      digest == current.digest
+    else { throw Problem("The field or selection changed. Ask again.") }
+  }
+  func read() throws -> String {
+    let selected = field.text("AXSelectedText")
+    guard replacing, !selected.isEmpty, selected.utf16.count == range.length else {
+      throw Problem("Select up to 6,000 characters first.")
+    }
+    return selected
+  }
+}
+
+extension ViewState {
+  func readSelection() throws -> String {
+    try validate()
+    guard let field = target.app.element("AXFocusedUIElement"), field.process == target.pid,
+      field.belongs(to: window), !field.protectedField,
+      let text = field.attr("AXSelectedText") as? String, !text.isEmpty, text.count <= 6000
+    else { throw Problem("Select up to 6,000 characters in an accessible document.") }
+    return text
+  }
+}

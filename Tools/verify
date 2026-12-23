@@ -1,0 +1,36 @@
+#!/bin/zsh
+# Only uses files already installed on this Mac. Does not request macOS permissions.
+set -euo pipefail
+cd "${0:A:h:h}"
+app="$HOME/Applications/Swoop.app"
+root="$HOME/Library/Application Support/Swoop"
+if [[ ${1:-} == --staged ]]; then
+    app="$root/build/Swoop.app"
+fi
+python="$root/runtime/bin/python"
+export HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
+codesign --verify --deep --strict --verbose=1 "$app"
+test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = local.swoop.assistant
+for key in CFBundleName CFBundleDisplayName CFBundleExecutable CFBundleIconFile; do
+    test "$(plutil -extract "$key" raw -o - "$app/Contents/Info.plist")" = Swoop
+done
+test -x "$app/Contents/MacOS/Swoop"
+cmp "$app/Contents/Resources/Swoop.icns" Resources/Swoop.icns
+echo "Swoop $(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")"
+for f in worker.sb infer.py; do
+    cmp "$app/Contents/Resources/$f" "Resources/$f"
+done
+uv --offline pip check --python "$python"
+for name in eou kokoro qwen; do
+    "$python" -IB Tools/models.py "$name" --check | tail -1
+done
+"$python" -IB - <<'PY'
+import subprocess
+import tempfile
+from pathlib import Path
+home = Path.home()
+with tempfile.NamedTemporaryFile(dir=home,prefix=".swoop-probe") as probe:
+    subprocess.run(["Tools/confined",home/"Library/Application Support/Swoop/runtime/bin/python","-IB",Path.cwd()/"Tools/check_sandbox.py",probe.name], check=True)
+PY
+"$app/Contents/MacOS/Swoop" --check
+"$python" -IB Tools/voice_test.py "$app/Contents/MacOS/VoiceWorker"

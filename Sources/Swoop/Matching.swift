@@ -1,0 +1,149 @@
+import AppKit
+import Policy
+
+@MainActor
+extension Session {
+  enum MatchKind { case guide, focus, press }
+  func guide(_ text: String, current: Target, id: UUID) async throws {
+    guard let image = try await contextImage(current, fresh: true) else {
+      throw Problem("No window image.")
+    }
+    try check(id)
+    status = "Locating the control…"
+    let answer = try await model.call(
+      Request(op: "point", text: text, ocr: image.ocr, image: image.png))
+    try check(id)
+    try image.validate(current)
+    guard let pt = answer.point, pt.count == 2, pt.allSatisfy({ (0...1000).contains($0) })
+    else { throw Problem("No reliable match. Try its visible label.") }
+    let rect = image.rect
+    Desktop.highlight(
+      CGRect(
+        x: rect.minX + rect.width * CGFloat(pt[0]) / 1000 - 18,
+        y: rect.minY + rect.height * CGFloat(pt[1]) / 1000 - 16, width: 36, height: 32))
+    result = "Estimated location in " + current.name + "."
+  }
+
+  func match(_ text: String, current: Target, kind: MatchKind, id: UUID) async throws -> Proposal? {
+    let view = try await snapshot(current, true)
+    try check(id)
+    let options = view.controls.filter { info in
+      switch kind {
+      case .guide: return true
+      case .focus: return ActionPolicy.fields.contains(info.role)
+      case .press:
+        return ActionPolicy.buttons.contains(info.role) || ActionPolicy.fields.contains(info.role)
+      }
+    }
+    guard !options.isEmpty else {
+      throw Problem("No labeled targets. Try Guide with a window image.")
+    }
+    var selected = Rules.exact(text, options)
+    let exact = selected != nil
+    if selected == nil {
+      // A known duplicate or a manual-only target must never be reinterpreted
+      // as an instruction to act on a different button.
+      if options.filter({ Rules.exact(text, [$0]) != nil }).count > 1 {
+        throw Problem("Several controls have that label.")
+      }
+      status = "Matching visible controls…"
+      let frame = try await contextImage(current)
+      try check(id)
+      selected = try await model.call(
+        Request(
+          op: "select", text: text, controls: Array(options.prefix(120)),
+          ocr: frame?.ocr, image: frame?.png)
+      ).id
+      try check(id)
+      try frame?.validate(current)
+    }
+    guard let item = view.entries.first(where: { $0.info.id == selected }),
+      options.contains(item.info)
+    else { throw Problem("No unique target. Try its exact label.") }
+    try view.validate(item)
+    Desktop.highlight(item.rect)
+    if kind == .guide {
+      result = "Highlighted “" + item.info.label + "” in " + current.name + "."
+      return nil
+    }
+    return try control(item, in: view, explicit: exact)
+  }
+
+  private func control(_ item: Found, in view: ViewState, explicit: Bool) throws -> Proposal {
+    let info = item.info
+    let focus = ActionPolicy.fields.contains(info.role)
+    if focus {
+      guard item.element.settable("AXFocused") else {
+        throw Problem("This field can’t take focus.")
+      }
+    } else {
+      guard item.canPress, item.link.map(ActionPolicy.safeWebsite) ?? true else {
+        throw Problem("Use Guide for this control. Manual action required.")
+      }
+    }
+    let title = (focus ? "Focus “" : "Press “") + info.label + "”"
+    let details =
+      info.role == "AXLink"
+      ? item.link?.absoluteString ?? "The app hides this link’s destination." : info.role
+    return Proposal(
+      action: focus ? .focus(info.id) : .press(info.id), state: view,
+      title: title, explicit: explicit, quick: quick, details: details)
+  }
+
+  /// A planner may select one numbered capability at a time. It has no channel
+  /// for returning script, typed text, URLs, screen coordinates or keystrokes.
+  func planned(_ text: String, current: Target?, id: UUID) async throws -> Proposal? {
+    var view: ViewState?
+    if let current, access, current.eligible {
+      view = try await snapshot(current, true)
+    }
+    let installed = await Task.detached { AppInventory.installed() }.value
+    try check(id)
+    var options = [Proposal]()
+    let normalized = " " + Rules.normal(text) + " "
+    let choices = installed.filter {
+      $0.bundle != current?.bundle
+        && (Rules.apps[$0.bundle] != nil || normalized.contains(" " + Rules.normal($0.name) + " "))
+    }
+    for app in choices.prefix(30) where choices.filter({ $0.name == app.name }).count == 1 {
+      options.append(launch(app, explicit: false))
+    }
+    if let view {
+      for action in Rules.simpleActions {
+        options.append(
+          Proposal(action: action, state: view, title: action.summary, explicit: false))
+      }
+      for entry in view.entries where options.count < 110 {
+        guard
+          ActionPolicy.buttons.contains(entry.info.role)
+            || ActionPolicy.fields.contains(entry.info.role)
+        else { continue }
+        if let item = try? control(entry, in: view, explicit: false), item.decision == .review {
+          options.append(item)
+        }
+      }
+    }
+    guard !options.isEmpty else { throw Problem("There are no available actions.") }
+    let frame = try await contextImage(current, fresh: !completed.isEmpty)
+    try check(id)
+    let menu = options.enumerated().map { Control($0.offset + 1, "step", $0.element.title) }
+    status = "Planning step \(completed.count + 1) of \(Router.limit)…"
+    let reply = try await model.call(
+      Request(
+        op: "plan", text: text, controls: menu,
+        context: "Current app: " + (current?.name ?? "none"), ocr: frame?.ocr, completed: completed,
+        image: frame?.png))
+    try check(id)
+    try view?.validate()
+    if let current { try frame?.validate(current) }
+    guard let n = reply.id, n > 0, n <= options.count else {
+      result = completed.isEmpty ? "No supported step found." : completed.joined(separator: " · ")
+      return nil
+    }
+    let suggestion = options[n - 1]
+    guard !completed.contains(suggestion.title) else {
+      throw Problem("Stopped at a repeated step.")
+    }
+    return suggestion
+  }
+}

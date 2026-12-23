@@ -1,0 +1,174 @@
+import AppKit
+import Policy
+
+@MainActor
+private final class MenuCommand: NSMenuItem {
+  private let perform: () -> Void
+  init(_ label: String, perform: @escaping () -> Void) {
+    self.perform = perform
+    super.init(title: label, action: #selector(run), keyEquivalent: "")
+    target = self
+  }
+  required init(coder: NSCoder) { fatalError() }
+  @objc private func run() { perform() }
+}
+
+@MainActor
+extension NSMenu {
+  fileprivate func command(
+    _ text: String, checked: Bool = false, enabled: Bool = true, _ run: @escaping () -> Void
+  ) {
+    let item = MenuCommand(text, perform: run)
+    if checked { item.state = .on }
+    item.isEnabled = enabled
+    addItem(item)
+  }
+  fileprivate func submenu(_ text: String) -> NSMenu {
+    let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+    let sub = NSMenu(title: text)
+    sub.autoenablesItems = false
+    item.submenu = sub
+    addItem(item)
+    return sub
+  }
+}
+
+extension AppDelegate {
+  func makeMenu() -> NSMenu {
+    session.refresh()
+    refreshPermissions()
+    let menu = NSMenu()
+    trackingMenu = menu
+    menu.autoenablesItems = false
+    let idle = !session.busy && session.proposal == nil
+    if let proposal = session.proposal {
+      menu.command("Review step in " + proposal.targetName + "…") { [weak self] in
+        DispatchQueue.main.async { self?.review(proposal) }
+      }
+      menu.command("Cancel action") { [weak self] in self?.session.stop() }
+      menu.addItem(.separator())
+    }
+    menu.command(panel.isVisible ? "Hide and clear" : "Open Swoop") { [weak self] in
+      guard let self else { return }
+      if self.panel.isVisible { self.hide() } else { self.show() }
+    }
+    if !hotkeys.available {
+      menu.command(session.access ? "Retry Right ⌘ ⇧ S" : "Enable Right ⌘ ⇧ S…") { [weak self] in
+        guard let self else { return }
+        if self.session.access {
+          self.refreshPermissions(retry: true)
+        } else {
+          self.requestShortcut()
+        }
+      }
+    }
+    if panel.isVisible {
+      if session.busy || session.speaking {
+        menu.command("Stop") { [weak self] in self?.session.stop() }
+      } else if idle {
+        menu.command("Type a command") { [weak self] in
+          self?.show()
+        }
+      }
+      if !session.result.isEmpty {
+        menu.command("Copy response") { [weak self] in
+          guard let text = self?.session.result, !text.isEmpty else { return }
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(text, forType: .string)
+        }
+        if !session.speaking {
+          menu.command("Read aloud", enabled: idle) { [weak self] in self?.session.speak() }
+        }
+      }
+    }
+    let modes = menu.submenu("Mode")
+    for mode in Mode.allCases {
+      modes.command(mode.rawValue, checked: session.mode == mode, enabled: idle) { [weak self] in
+        guard let self else { return }
+        self.session.mode = mode
+        if self.session.share { self.session.stopSharing() }
+        self.session.result = ""
+      }
+    }
+    if panel.isVisible, let target = session.target, target.eligible {
+      menu.addItem(.separator())
+      if session.live {
+        menu.command("Stop live view · " + target.name, checked: true) { [weak self] in
+          self?.session.toggleLive()
+        }
+      } else {
+        menu.command("Share \(target.name) window once", checked: session.share, enabled: idle) {
+          [weak self] in self?.session.shareOnce()
+        }
+        menu.command("Live view · \(target.name) window", enabled: idle) { [weak self] in
+          self?.session.toggleLive()
+        }
+      }
+    }
+    let behavior = menu.submenu("Controls")
+    behavior.command("Auto-approve supported actions", checked: session.autoApprove, enabled: idle)
+    { [weak self] in
+      guard let self else { return }
+      self.session.autoApprove.toggle()
+      self.updateSetupReport(force: true)
+    }
+    behavior.command("Quick actions", checked: session.quick, enabled: idle && !session.autoApprove)
+    { [weak self] in
+      self?.session.quick.toggle()
+    }
+    behavior.command("Stream voice commands", checked: session.streaming, enabled: idle) {
+      [weak self] in
+      self?.session.streaming.toggle()
+    }
+    behavior.command("Keep models warm for 10 minutes", checked: session.keepWarm, enabled: idle) {
+      [weak self] in
+      guard let self else { return }
+      self.session.keepWarm.toggle()
+      if self.session.keepWarm { self.session.prepareModels() } else { self.session.unloadModels() }
+    }
+    behavior.command(
+      "Release model memory", enabled: idle && (session.voice.loaded || session.model.loaded)
+    ) {
+      [weak self] in self?.session.unloadModels()
+    }
+    let permissions = menu.submenu("Permissions")
+    permissions.command("Accessibility", checked: session.access) { [weak self] in
+      if self?.session.access == true {
+        self?.session.privacy("Accessibility")
+      } else {
+        self?.requestShortcut()
+      }
+    }
+    permissions.command("Microphone", checked: session.mic) { [weak self] in
+      self?.session.requestMic()
+    }
+    permissions.command("Screen Recording", checked: session.screen) { [weak self] in
+      if self?.session.screen == true {
+        self?.session.privacy("ScreenCapture")
+      } else {
+        self?.session.requestScreen()
+      }
+    }
+    permissions.command("Full Disk Access…") { [weak self] in
+      self?.session.privacy("AllFiles")
+    }
+    permissions.addItem(.separator())
+    permissions.command("Recheck") { [weak self] in self?.refreshPermissions() }
+    let more = menu.submenu("More")
+    more.command("Right ⌘ ⇧ S     Open for typing", enabled: false) {}
+    more.command("Space + S     Voice in an empty pill", enabled: false) {}
+    more.command("Esc or ⌘ ⇧ X     Clear and hide", enabled: false) {}
+    more.addItem(.separator())
+    more.command("Check local models", enabled: idle) { [weak self] in
+      self?.show()
+      self?.session.diagnose()
+    }
+    if !session.lastActions.isEmpty {
+      let history = more.submenu("Recent actions")
+      for title in session.lastActions { history.command(title, enabled: false) {} }
+    }
+    menu.addItem(.separator())
+    menu.command("Quit Swoop") { NSApp.terminate(nil) }
+    return menu
+  }
+}

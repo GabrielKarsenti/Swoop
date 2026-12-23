@@ -1,0 +1,431 @@
+{
+  "id": "FluidInference/kokoro-82m-coreml",
+  "sha": "2a6fab11d9a58509115c37b56a82a1b3357893b9",
+  "siblings": [
+    {
+      "rfilename": "ANE/KokoroAlbert.mlmodelc/analytics/coremldata.bin",
+      "blobId": "580b1888b295003ad643b50abd1c51f5b848f6b7",
+      "size": 243,
+      "lfs": {
+        "sha256": "14a61873d8759a38b79c93f9021ae865f408f56301209a0168dbfc2283265ccd",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroAlbert.mlmodelc/coremldata.bin",
+      "blobId": "997a80c291c7301766ef68b234834ffb30ae7f92",
+      "size": 433,
+      "lfs": {
+        "sha256": "70b6d2f8429229f6800dda9480341669f7ac0eabf05a82934d8632ab2b4b63a6",
+        "size": 433,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroAlbert.mlmodelc/metadata.json",
+      "blobId": "b9a1f8813310676f0da678fbfe5357ace88552ed",
+      "size": 2480
+    },
+    {
+      "rfilename": "ANE/KokoroAlbert.mlmodelc/model.mil",
+      "blobId": "65b0736004217e920d9772a030c83629def7c099",
+      "size": 101485
+    },
+    {
+      "rfilename": "ANE/KokoroAlbert.mlmodelc/weights/weight.bin",
+      "blobId": "3ea054a139169a5f302b6326f08b9393b20a2818",
+      "size": 5718848,
+      "lfs": {
+        "sha256": "36089a39359b800d3e2c60e5e8ac9217d8f2d1010a8b9273192290e621f1fabc",
+        "size": 5718848,
+        "pointerSize": 132
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroAlignment.mlmodelc/analytics/coremldata.bin",
+      "blobId": "6f09301b472052ca09b2bcd82010f108f934d481",
+      "size": 243,
+      "lfs": {
+        "sha256": "f6074d1039a9151d0f97dc6ec9ee0cd9c7b865f1af646d718ab38b659fa84f3f",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroAlignment.mlmodelc/coremldata.bin",
+      "blobId": "316ee65ff3692541905815f787165dc864af1aab",
+      "size": 484,
+      "lfs": {
+        "sha256": "9a0fb4a536f665a052914d7f17b0e6ac80a3614f702e4be87ac0302c1143a4ea",
+        "size": 484,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroAlignment.mlmodelc/metadata.json",
+      "blobId": "c9d9986943d22b3f7886f2c6777c487461e7569e",
+      "size": 3021
+    },
+    {
+      "rfilename": "ANE/KokoroAlignment.mlmodelc/model.mil",
+      "blobId": "b4b2b6754f7479b0f755c4adade0ebaf1557b021",
+      "size": 8194
+    },
+    {
+      "rfilename": "ANE/KokoroAlignment.mlmodelc/weights/weight.bin",
+      "blobId": "6104dbdaf764de798e11c12c90ac8fa596b41bd5",
+      "size": 4128,
+      "lfs": {
+        "sha256": "2e7d69128b59d615fc3d3cf85637a687235fc086b1eb136359adb11a61615f6b",
+        "size": 4128,
+        "pointerSize": 129
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroNoise_v2.mlmodelc/analytics/coremldata.bin",
+      "blobId": "392282df5ece450140979a514d3d43722429849e",
+      "size": 243,
+      "lfs": {
+        "sha256": "53af6bf61482f6002bdb6e3a62f30774cde6e96411aebd888222a34b369f3d04",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroNoise_v2.mlmodelc/coremldata.bin",
+      "blobId": "353d3c3f4373b8ffe8bd207490fe45ea8559b174",
+      "size": 440,
+      "lfs": {
+        "sha256": "9911047f924b41f8b92811c32c50b7c718bd7b0c14842b3bc1b66b9ffe341a19",
+        "size": 440,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroNoise_v2.mlmodelc/metadata.json",
+      "blobId": "354fb0c4ad45aee7ca1c166e0783ea3df6e01a05",
+      "size": 3020
+    },
+    {
+      "rfilename": "ANE/KokoroNoise_v2.mlmodelc/model.mil",
+      "blobId": "dd96ab2082f5c51a15e51f12c00f5cb1cc8f40ad",
+      "size": 93152
+    },
+    {
+      "rfilename": "ANE/KokoroNoise_v2.mlmodelc/weights/weight.bin",
+      "blobId": "d81342c6856d163be9c9f601092883f763f8170a",
+      "size": 4580160,
+      "lfs": {
+        "sha256": "1102fc2d31dfcfe3de3978a4c78b65202ff8b0a4d55a9304213bd4e8bda66bc2",
+        "size": 4580160,
+        "pointerSize": 132
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroPostAlbert.mlmodelc/analytics/coremldata.bin",
+      "blobId": "c5e434ae529e2f44e38c641d2a979d4a31c9b50f",
+      "size": 243,
+      "lfs": {
+        "sha256": "6640044c875505382edbc361cdd56f3f1c30f082953e0f9473a31ae3f71e6c43",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroPostAlbert.mlmodelc/coremldata.bin",
+      "blobId": "7b932cf041dbd809652e133e13aee72135f478c2",
+      "size": 556,
+      "lfs": {
+        "sha256": "86de3ab0c1e8c6f8842b57bc24695a5099590c49b864e3fa2737b1fb5b15ba3b",
+        "size": 556,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroPostAlbert.mlmodelc/metadata.json",
+      "blobId": "b4c3f82936a69ad26ecca74d9fcbd56ae6469468",
+      "size": 4171
+    },
+    {
+      "rfilename": "ANE/KokoroPostAlbert.mlmodelc/model.mil",
+      "blobId": "2c61bf098a595b09f11fbd5e767ebe204f5c1487",
+      "size": 60047
+    },
+    {
+      "rfilename": "ANE/KokoroPostAlbert.mlmodelc/weights/weight.bin",
+      "blobId": "b69a4f75779298b1bbd5c56a3ef3d68c980f2eb3",
+      "size": 13806464,
+      "lfs": {
+        "sha256": "e4f300a23cc2e05d38680d9fc94681cc722d445076d1d248f83255122ba091c8",
+        "size": 13806464,
+        "pointerSize": 133
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroProsody_v2.mlmodelc/analytics/coremldata.bin",
+      "blobId": "55c5a25a5080666919c9363717cecbd628e96f9e",
+      "size": 243,
+      "lfs": {
+        "sha256": "804d7d2e9a8fed345cedb57da61bd27fdd95db22a070cfa7d42ccd4f8e80a443",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroProsody_v2.mlmodelc/coremldata.bin",
+      "blobId": "48dd20e5e80818a8a1c92b5ece72d73c111ea42a",
+      "size": 421,
+      "lfs": {
+        "sha256": "db8776a4896f690fd254cdb68a4551c168411c9b3fb98219630215bc3c357986",
+        "size": 421,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroProsody_v2.mlmodelc/model.mil",
+      "blobId": "989a67f877974a78dae29fb5b9a331783df55be8",
+      "size": 73353
+    },
+    {
+      "rfilename": "ANE/KokoroProsody_v2.mlmodelc/weights/weight.bin",
+      "blobId": "626371a81839764315507f8319b53fe19c262a67",
+      "size": 8513664,
+      "lfs": {
+        "sha256": "70eea4cd2523992fa1fea840e31ab6f4fdd69c1598e220985a2ae6ea5da1e944",
+        "size": 8513664,
+        "pointerSize": 132
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroTail_v2.mlmodelc/analytics/coremldata.bin",
+      "blobId": "e0d13de333d78cb4e5d4c25df52dab4d447457c1",
+      "size": 243,
+      "lfs": {
+        "sha256": "a06e4b91c2b8a8be3ff701558a5f1f6484921f948202663fe6df78f248d42222",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroTail_v2.mlmodelc/coremldata.bin",
+      "blobId": "104166a1da8fae22b2d0fbaab0aef355915f3151",
+      "size": 392,
+      "lfs": {
+        "sha256": "527271f6df56cc308a5f89374c92108aef7b837ab15f0ba4900d555588dbd905",
+        "size": 392,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroTail_v2.mlmodelc/metadata.json",
+      "blobId": "7b64b026357b111557d44d7b80f14f27b01c39f2",
+      "size": 1872
+    },
+    {
+      "rfilename": "ANE/KokoroTail_v2.mlmodelc/model.mil",
+      "blobId": "24c17efb2e66b789ab3329a6b00bdaa29fc1695e",
+      "size": 7014
+    },
+    {
+      "rfilename": "ANE/KokoroTail_v2.mlmodelc/weights/weight.bin",
+      "blobId": "21f8ff72d34f81c715fa7c952cd483a60fccd1b0",
+      "size": 81088,
+      "lfs": {
+        "sha256": "8ede31ec20df7d86a124287ac12d13507651e2a693e9d4f35f0e7f92cba422c7",
+        "size": 81088,
+        "pointerSize": 130
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroVocoder.mlmodelc/analytics/coremldata.bin",
+      "blobId": "9aee204c31342373e52242208f70e791e89fce16",
+      "size": 243,
+      "lfs": {
+        "sha256": "1cc4f1e6436597c6d458a845570d9d0ace458813ff90f225d08e0e713496b463",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroVocoder.mlmodelc/coremldata.bin",
+      "blobId": "3bb61960fc8f99064bc1522f84d796c35da98cc7",
+      "size": 626,
+      "lfs": {
+        "sha256": "71bac80d2f2f077fefc0d66cdc39c0faaa96540b3a6149093ef29de01b1f8764",
+        "size": 626,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroVocoder.mlmodelc/metadata.json",
+      "blobId": "7d0b1c31d3483958e4f56ace8f2b6678ec6838e2",
+      "size": 4331
+    },
+    {
+      "rfilename": "ANE/KokoroVocoder.mlmodelc/model.mil",
+      "blobId": "46c45a24280861807f7e709e0d4819a89764073c",
+      "size": 309000
+    },
+    {
+      "rfilename": "ANE/KokoroVocoder.mlmodelc/weights/weight.bin",
+      "blobId": "fb88aab245ab34ccf07fc8f69bba1f78c2f20e86",
+      "size": 48889920,
+      "lfs": {
+        "sha256": "6d1f96eb50218ab687b12d6d862d2ae854c12b7165c3cd9b6b5cef261ef02ff1",
+        "size": 48889920,
+        "pointerSize": 133
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroVocoder_v2.mlmodelc/analytics/coremldata.bin",
+      "blobId": "3d006dc72f7d2aa5b0721af44050ecd018180db3",
+      "size": 243,
+      "lfs": {
+        "sha256": "adef3747bd00e98eb1835a6d4f5d3255f0e7b8a4fb2c9978fd25f23f164f489b",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroVocoder_v2.mlmodelc/coremldata.bin",
+      "blobId": "201287e04b059faa6a97749cafefa3b7f5133a33",
+      "size": 628,
+      "lfs": {
+        "sha256": "25bfff2648761222286f9030cd961a617ab877e5e46d7d609645db2496c5e447",
+        "size": 628,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "ANE/KokoroVocoder_v2.mlmodelc/metadata.json",
+      "blobId": "d5d8f7ac1154d456afa3d49c35de8f51175407b1",
+      "size": 4416
+    },
+    {
+      "rfilename": "ANE/KokoroVocoder_v2.mlmodelc/model.mil",
+      "blobId": "e0d3d66dfd2c478ba18edf85bc14d2d00e195538",
+      "size": 277524
+    },
+    {
+      "rfilename": "ANE/KokoroVocoder_v2.mlmodelc/weights/weight.bin",
+      "blobId": "d5831f78191056930f4c074eabcc8aebddacb856",
+      "size": 49084224,
+      "lfs": {
+        "sha256": "0a923a2f471764073d584ac9eea41b74f6e92ad39a746b3222121a2aed0eb3aa",
+        "size": 49084224,
+        "pointerSize": 133
+      }
+    },
+    {
+      "rfilename": "ANE/af_heart.bin",
+      "blobId": "e256d26664ef513affbcf7bace1246bbcffea5c3",
+      "size": 522240,
+      "lfs": {
+        "sha256": "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b",
+        "size": 522240,
+        "pointerSize": 131
+      }
+    },
+    {
+      "rfilename": "ANE/vocab.json",
+      "blobId": "a487b6d23202e7fbd78f3a1bd9f2a5cd9381e01f",
+      "size": 1416
+    },
+    {
+      "rfilename": "G2PDecoder.mlmodelc/analytics/coremldata.bin",
+      "blobId": "c84340b0ccb949dce940a54b3078ed7b0e11f375",
+      "size": 243,
+      "lfs": {
+        "sha256": "dbf1767747fdc188222d467a45b04608b396c76c71db3abb18a5fb3680ef9827",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "G2PDecoder.mlmodelc/coremldata.bin",
+      "blobId": "f008fd814b5b3680c0e1319f0413498547550c87",
+      "size": 545,
+      "lfs": {
+        "sha256": "607e960f19b4d9a30317a5a11869fcce84b300a909fcab2cc756c0d98e2dacd9",
+        "size": 545,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "G2PDecoder.mlmodelc/metadata.json",
+      "blobId": "14a7991cc66167e7d70ad3cae487e9f272e1a337",
+      "size": 3064
+    },
+    {
+      "rfilename": "G2PDecoder.mlmodelc/model.mil",
+      "blobId": "1ebf9a6a97bafe433918f7104acf7e81cd62ba51",
+      "size": 19737
+    },
+    {
+      "rfilename": "G2PDecoder.mlmodelc/weights/weight.bin",
+      "blobId": "5e8b8fbfe1ddfab9d2966dcab454e508730984b8",
+      "size": 828030,
+      "lfs": {
+        "sha256": "cbaeb4e743359f607ab161af0c6d8a817462fdaec622ee788ef8ef952c5f8214",
+        "size": 828030,
+        "pointerSize": 131
+      }
+    },
+    {
+      "rfilename": "G2PEncoder.mlmodelc/analytics/coremldata.bin",
+      "blobId": "e9344e499b612514b32da57ae4039fa67c3ffbe3",
+      "size": 243,
+      "lfs": {
+        "sha256": "cf7fbd7e7a65529b2d2bf3941e458a0ab6dff7a298bf48e205a1727c81c26a99",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "G2PEncoder.mlmodelc/coremldata.bin",
+      "blobId": "c46bd79935a0d55714afb36fd8ff6febd4a4b2c7",
+      "size": 398,
+      "lfs": {
+        "sha256": "0f14d46ca9fd06c68b4717294575b2b99449e67d40b7a2c56f926bf05cd90b11",
+        "size": 398,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "G2PEncoder.mlmodelc/metadata.json",
+      "blobId": "a6976b81bf2ac9adedef1dfe76950e5bc67f510e",
+      "size": 2034
+    },
+    {
+      "rfilename": "G2PEncoder.mlmodelc/model.mil",
+      "blobId": "aa1fcfca108654608989936bd1412d3d416c7457",
+      "size": 20392
+    },
+    {
+      "rfilename": "G2PEncoder.mlmodelc/weights/weight.bin",
+      "blobId": "d8e23a106b824ee7373a1b9dc142a3588fda9167",
+      "size": 694592,
+      "lfs": {
+        "sha256": "6926bcd2827d21fec82839487b987e06f85fd8a6a5bb896bc4f6062461d014ec",
+        "size": 694592,
+        "pointerSize": 131
+      }
+    },
+    {
+      "rfilename": "g2p_vocab.json",
+      "blobId": "32f4c8035afbfe2ff30b5a4ff39b4441de876c7b",
+      "size": 1665
+    },
+    {
+      "rfilename": "us_lexicon_cache.json",
+      "blobId": "58b22ebce0ebddbde48b08a09e22e8baab13f4b4",
+      "size": 10444631,
+      "lfs": {
+        "sha256": "6b36ba313202227d6914ad32cd684a0304bd2757e9ec4158ea7bc36ec40e224e",
+        "size": 10444631,
+        "pointerSize": 133
+      }
+    }
+  ]
+}

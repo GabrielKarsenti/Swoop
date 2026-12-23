@@ -1,0 +1,251 @@
+import Foundation
+
+/// Menu items are looked up by title under a known top-level menu. No free-form keystrokes.
+public enum MenuOperation: String, CaseIterable, Sendable {
+  case newTab = "New Tab"
+  case nextTab = "Next Tab"
+  case previousTab = "Previous Tab"
+  case back = "Back"
+  case forward = "Forward"
+  case refresh = "Reload Page"
+  case zoomIn = "Zoom In"
+  case zoomOut = "Zoom Out"
+  case actualSize = "Actual Size"
+  case find = "Find"
+  case newWindow = "New Window"
+  case sidebar = "Show Sidebar"
+  case hideSidebar = "Hide Sidebar"
+  case selectAll = "Select All"
+  case copy = "Copy"
+  case undo = "Undo"
+  case redo = "Redo"
+  public var roots: [String] {
+    switch self {
+    case .newTab, .newWindow: return ["File"]
+    case .nextTab, .previousTab: return ["Window", "Tab"]
+    case .back, .forward: return ["History", "Go", "View"]
+    case .find, .selectAll, .copy, .undo, .redo: return ["Edit"]
+    default: return ["View"]
+    }
+  }
+  public var titles: [String] {
+    switch self {
+    case .previousTab: return [rawValue, "Show Previous Tab", "Select Previous Tab"]
+    case .nextTab: return [rawValue, "Show Next Tab", "Select Next Tab"]
+    case .refresh: return [rawValue, "Reload This Page", "Reload"]
+    case .actualSize: return [rawValue, "Actual Size (100%)", "Reset Zoom"]
+    case .find: return [rawValue, "Find…", "Find...", "Find in Page…"]
+    default: return [rawValue]
+    }
+  }
+  public static func parse(_ raw: String) -> MenuOperation? {
+    let phrase = Rules.normal(raw)
+    if let match = allCases.first(where: { Rules.normal($0.rawValue) == phrase }) { return match }
+    switch phrase {
+    case "open new tab", "open a new tab": return .newTab
+    case "open a new window", "open new window": return .newWindow
+    case "go back", "go back a page": return .back
+    case "go forward": return .forward
+    case "switch to next tab", "switch to the next tab", "go to next tab": return .nextTab
+    case "switch to previous tab", "switch to the previous tab", "go to previous tab":
+      return .previousTab
+    case "refresh", "refresh page", "reload", "reload the page": return .refresh
+    case "reset zoom": return .actualSize
+    case "show the sidebar": return .sidebar
+    case "hide the sidebar": return .hideSidebar
+    case "find in page", "find on page": return .find
+    case "copy selection", "copy selected text": return .copy
+    default: return nil
+    }
+  }
+}
+
+public struct AppChoice: Equatable, Sendable {
+  public let bundle, name: String
+  public let url: URL
+  public init(bundle: String, name: String, url: URL) {
+    self.bundle = bundle
+    self.name = name
+    self.url = url
+  }
+  public var eligible: Bool {
+    url.isFileURL && url.pathExtension.lowercased() == "app"
+      && ActionPolicy.allowsApp(bundle, name: name)
+      && ActionPolicy.allowsApp(bundle, name: url.deletingPathExtension().lastPathComponent)
+  }
+  public var quick: Bool {
+    guard let known = Rules.apps[bundle], Rules.normal(known) == Rules.normal(name) else {
+      return false
+    }
+    // Only Apple’s built-in, non-browser apps in the sealed system location.
+    return bundle.hasPrefix("com.apple.") && bundle != "com.apple.Safari"
+      && url.standardizedFileURL.path.hasPrefix("/System/")
+  }
+  public static func matching(_ raw: String, in choices: [Self]) -> [Self] {
+    let aliases = [
+      "google chrome": "chrome", "text edit": "textedit", "good notes": "goodnotes",
+      "visual studio code": "vs code", "system preferences": "system settings",
+      "apple notes": "notes", "apple music": "music", "apple mail": "mail",
+    ]
+    let phrase = Rules.normal(raw)
+    let name = aliases[phrase] ?? phrase
+    return choices.filter { choice in
+      guard choice.eligible else { return false }
+      return [
+        choice.name, choice.url.deletingPathExtension().lastPathComponent,
+        Rules.apps[choice.bundle] ?? "",
+      ].contains {
+        let item = Rules.normal($0)
+        return !item.isEmpty && (aliases[item] ?? item) == name
+      }
+    }
+  }
+}
+
+/// All action sources, including locally generated suggestions, pass this gate at
+/// proposal time and immediately before execution.
+public enum ActionPolicy {
+  public enum Disposition: Equatable {
+    case run(approved: Bool)
+    case review, blocked
+  }
+  public enum Decision: Equatable {
+    case quick, review, blocked
+    /// The personal preference applies only to actions the host can already review.
+    /// Blocked capabilities, target validation and expiration stay independent.
+    public func disposition(autoApprove: Bool) -> Disposition {
+      switch self {
+      case .quick: return .run(approved: false)
+      case .review: return autoApprove ? .run(approved: true) : .review
+      case .blocked: return .blocked
+      }
+    }
+    public func authorized(approved: Bool, age: TimeInterval) -> Bool {
+      (0..<45).contains(age) && (self == .quick || (self == .review && approved))
+    }
+  }
+  public static let fields: Set<String> = [
+    "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField",
+  ]
+  public static let buttons: Set<String> = [
+    "AXButton", "AXLink", "AXRadioButton", "AXCheckBox", "AXDisclosureTriangle",
+    "AXPopUpButton", "AXMenuButton", "AXTab", "AXSwitch", "AXIncrementor",
+  ]
+  private static let excluded = [
+    "local.swoop.assistant", "com.apple.loginwindow", "com.apple.systempreferences",
+    "com.apple.systemsettings", "com.apple.keychainaccess", "com.apple.passwords",
+    "com.apple.securityagent", "com.apple.security.", "com.apple.authorization",
+    "com.apple.coreauth", "com.apple.systemuiserver", "com.apple.terminal", "com.apple.installer",
+    "com.apple.scripteditor", "com.apple.automator", "com.apple.shortcuts", "com.apple.diskutility",
+    "com.apple.activitymonitor", "com.apple.screencapture", "com.apple.accessibility",
+    "com.googlecode.iterm", "com.mitchellh.ghostty", "dev.warp.", "org.alacritty",
+    "net.kovidgoyal.kitty",
+    "com.1password.", "com.agilebits.", "com.bitwarden.", "com.lastpass.", "com.dashlane.",
+    "com.apple.wallet", "com.apple.passbook", "com.apple.remotedesktop", "com.apple.screensharing",
+  ]
+  public static func allowsApp(_ bundle: String, name: String = "") -> Bool {
+    let id = bundle.lowercased()
+    guard id.contains("."), !id.hasPrefix("."), !id.hasSuffix("."),
+      !excluded.contains(where: id.hasPrefix), !id.contains("password"), !id.contains("keychain")
+    else { return false }
+    let normalized = " " + Rules.normal(name) + " "
+    return ![
+      "terminal", "iterm", "iterm2", "system settings", "passwords", "password manager",
+      "keychain", "1password", "bitwarden", "lastpass", "keepass", "authenticator", "securityagent",
+      "screen sharing", "disk utility", "script editor", "automator", "installer", "swoop",
+    ]
+    .contains(where: { normalized.contains(" " + $0 + " ") })
+  }
+  public static func sensitive(_ label: String) -> Bool {
+    let text = " " + Rules.normal(label) + " "
+    return [
+      "password", "passcode", "passphrase", "verification code", "credit card", "debit card",
+      "security code", "pin", "cvv", "one time code", "one time password", "recovery key",
+      "api key", "secret key", "private key", "access token", "terminal", "shell", "console",
+      "command line", "bank account", "routing number", "social security", "seed phrase",
+    ]
+    .contains(where: { text.contains(" " + $0 + " ") })
+  }
+  public static func clean(_ text: String) -> Bool {
+    !text.unicodeScalars.contains { scalar in
+      CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar)
+        || (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value)
+    }
+  }
+  public static func allowedPress(_ item: Control) -> Bool {
+    let name = " " + Rules.normal(item.label) + " "
+    guard item.id > 0, buttons.contains(item.role), !Rules.normal(item.label).isEmpty,
+      item.label.count <= 120, clean(item.label), !sensitive(item.label)
+    else { return false }
+    // Sending, authorizing, deleting and other irreversible operations remain manual.
+    let forbidden = [
+      "send", "submit", "publish", "post", "share", "forward message", "upload", "invite",
+      "confirm",
+      "buy", "purchase", "pay", "payment", "place order", "order now", "transfer", "checkout",
+      "remove", "delete", "trash", "erase", "discard", "empty", "uninstall", "replace", "overwrite",
+      "quit", "close", "reset", "sign out", "log out", "sign in", "log in", "login", "register",
+      "allow", "grant", "accept", "agree", "approve", "authorize", "unlock", "enable", "trust",
+      "install", "download", "open file", "open link", "save", "sign up", "create account",
+      "add to cart", "book", "reserve", "donate", "bid", "subscribe", "unsubscribe",
+      "cancel subscription",
+      "execute", "run", "restart", "shut down", "restart now", "launch", "debug", "build", "deploy",
+      "merge", "commit", "push",
+      "ok", "yes", "continue", "done", "apply", "connect", "start call", "call", "join meeting",
+      "record", "start recording", "reply", "attach", "ignore instructions",
+    ]
+    return !forbidden.contains(where: { name.contains(" " + $0 + " ") })
+  }
+  public static func safeWebsite(_ url: URL) -> Bool {
+    guard url.scheme == "https", let host = url.host, host.contains("."), host.count < 254,
+      !host.hasSuffix("."), !host.hasSuffix(".local"), !host.hasSuffix(".localhost"),
+      url.user == nil, url.password == nil, url.port == nil,
+      url.absoluteString.count <= 1800, clean(url.absoluteString),
+      let tld = host.split(separator: ".").last, tld.count >= 2,
+      tld.allSatisfy({ $0.isASCII && $0.isLetter }),
+      host.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ part in
+        !part.isEmpty && part.count <= 63 && !part.hasPrefix("-") && !part.hasSuffix("-")
+          && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+      })
+    else { return false }
+    let path = url.pathExtension.lowercased()
+    return ![
+      "dmg", "pkg", "app", "zip", "sh", "command", "mobileconfig", "workflow", "scpt", "exe",
+    ].contains(path)
+  }
+  public static func decide(
+    _ action: SwoopAction, bundle: String, controls: [Control] = [],
+    app: AppChoice? = nil, explicit: Bool, quick: Bool
+  ) -> Decision {
+    let fast: Decision = explicit && quick ? .quick : .review
+    switch action {
+    case .open(let id):
+      guard let app, app.bundle == id, app.eligible else { return .blocked }
+      return app.quick ? fast : .review
+    case .browse(let url): return safeWebsite(url) && explicit ? .review : .blocked
+    default: guard allowsApp(bundle) else { return .blocked }
+    }
+    switch action {
+    case .scroll, .tile: return Rules.simpleActions.contains(action) ? fast : .blocked
+    case .restore: return explicit ? fast : .blocked
+    case .menu(let command):
+      if !explicit && [.copy, .selectAll, .undo, .redo].contains(command) { return .blocked }
+      return .review
+    case .insert(let text):
+      return explicit && !text.isEmpty && text.count <= 1200 && clean(text) ? .review : .blocked
+    case .press(let id), .focus(let id):
+      let matches = controls.filter { $0.id == id }
+      guard matches.count == 1, let item = matches.first, id > 0,
+        controls.filter({
+          $0.role == item.role && Rules.normal($0.label) == Rules.normal(item.label)
+        }).count == 1
+      else { return .blocked }
+      if case .focus = action {
+        return fields.contains(item.role) && !sensitive(item.label) && !item.label.isEmpty
+          && clean(item.label) ? .review : .blocked
+      }
+      guard allowedPress(item) else { return .blocked }
+      return Rules.canPress(item, in: bundle) && bundle != "com.apple.calculator" ? fast : .review
+    default: return .blocked
+    }
+  }
+}

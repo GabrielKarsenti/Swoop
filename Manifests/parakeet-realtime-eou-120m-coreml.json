@@ -1,0 +1,196 @@
+{
+  "id": "FluidInference/parakeet-realtime-eou-120m-coreml",
+  "sha": "40a23f4c0b333aa17ad8c0f2ea47ec2347f2f355",
+  "siblings": [
+    {
+      "rfilename": "160ms/decoder.mlmodelc/analytics/coremldata.bin",
+      "blobId": "c6f51dedd2638184c5a2d71512339ceea086abc0",
+      "size": 243,
+      "lfs": {
+        "sha256": "3996975a8cbc1949159c55605b3132b39b2484f51acbd55d796d93c70de02b49",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "160ms/decoder.mlmodelc/coremldata.bin",
+      "blobId": "71936e61ffe7697e4af55bae8870d95c1fbb66c5",
+      "size": 497,
+      "lfs": {
+        "sha256": "c3ccbff963d8cf07e2be2bd56ea3384a89ea49628922c6bd95ff62e2ae57dc34",
+        "size": 497,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "160ms/decoder.mlmodelc/metadata.json",
+      "blobId": "3581673bcb062f7e0e1e0efa9f59edc5f218d50e",
+      "size": 3283
+    },
+    {
+      "rfilename": "160ms/decoder.mlmodelc/model.mil",
+      "blobId": "5ead417fbdc13f8bf0c05a26039b2828503d4eca",
+      "size": 7409
+    },
+    {
+      "rfilename": "160ms/decoder.mlmodelc/weights/weight.bin",
+      "blobId": "cde1618cbed235b421984a302289e3bdd7e3df02",
+      "size": 7873600,
+      "lfs": {
+        "sha256": "0b4cacecdcd9df79ab1e56de67230baf5a8664d2afe0bb8f3408eefa972cb2f4",
+        "size": 7873600,
+        "pointerSize": 132
+      }
+    },
+    {
+      "rfilename": "160ms/joint_decision.mlmodelc/analytics/coremldata.bin",
+      "blobId": "ff9929e12bae25c509655bda0ebda6b9fe13fade",
+      "size": 243,
+      "lfs": {
+        "sha256": "5bca32ad130dcad6605cc00044c752aa5b45ef57d14c17f2d1a2fa49d6cf55b5",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "160ms/joint_decision.mlmodelc/coremldata.bin",
+      "blobId": "1aa5afe7c02e93f9baba2757cad5c21f563157bf",
+      "size": 493,
+      "lfs": {
+        "sha256": "22d4abc4625b935ee035b5f8ce7cb28d1041b9b01c12173e287bf4b5f5d99625",
+        "size": 493,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "160ms/joint_decision.mlmodelc/metadata.json",
+      "blobId": "a0a319857f429f5ec4b106397cd52ec354ef2e96",
+      "size": 3181
+    },
+    {
+      "rfilename": "160ms/joint_decision.mlmodelc/model.mil",
+      "blobId": "172a7579866c84407b32b5f746b7f1ae132599d8",
+      "size": 9608
+    },
+    {
+      "rfilename": "160ms/joint_decision.mlmodelc/weights/weight.bin",
+      "blobId": "ec3d2c1dea18b332fa1a3cd8d31981bae4e3f649",
+      "size": 2794182,
+      "lfs": {
+        "sha256": "7039b2010a269153f5a96edf28637f921a86ef8822f248f2d6712f7a6bce84b4",
+        "size": 2794182,
+        "pointerSize": 132
+      }
+    },
+    {
+      "rfilename": "160ms/parakeet_eou_preprocessor.mlmodelc/analytics/coremldata.bin",
+      "blobId": "ca93efecf9fbf12e37943f7e192cd324a39e9f94",
+      "size": 243,
+      "lfs": {
+        "sha256": "f4ada8b0b99ac1d2ba7acbffacfbbf1a06cb69d30e9410d237ee0aa4c2b0ad63",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "160ms/parakeet_eou_preprocessor.mlmodelc/coremldata.bin",
+      "blobId": "ca69399b73b039b35bb1b4967b25b7a7a12e8178",
+      "size": 422,
+      "lfs": {
+        "sha256": "dc7252fa47622fe39577361233627062019a3bb740fdbb5366a7bae09df0ec5e",
+        "size": 422,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "160ms/parakeet_eou_preprocessor.mlmodelc/metadata.json",
+      "blobId": "98b70ffcae507184b68f87d7adaad706e5c68c9a",
+      "size": 2764
+    },
+    {
+      "rfilename": "160ms/parakeet_eou_preprocessor.mlmodelc/model.mil",
+      "blobId": "25db6a1374c1718340459f374949bfba2bff85bb",
+      "size": 13429
+    },
+    {
+      "rfilename": "160ms/parakeet_eou_preprocessor.mlmodelc/weights/weight.bin",
+      "blobId": "99f6476377d3e7474aa570db365b7429f9d7b5b8",
+      "size": 1184512,
+      "lfs": {
+        "sha256": "009bba4fde82dc55db9b55d77cf3ba5f791ce366c49f079285fe25a3b6e2291d",
+        "size": 1184512,
+        "pointerSize": 132
+      }
+    },
+    {
+      "rfilename": "160ms/streaming_encoder.mlmodelc/analytics/coremldata.bin",
+      "blobId": "042b43c0828ad617d3510bdaea4d7e87e0d9d2d8",
+      "size": 243,
+      "lfs": {
+        "sha256": "a981b257db79b4f86e6fa06a92562160a0ae71554746c24af24d8634b85f0356",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "160ms/streaming_encoder.mlmodelc/coremldata.bin",
+      "blobId": "7c32b6d8b90a4cfb081aa7a8531b4a8dc5765a4b",
+      "size": 670,
+      "lfs": {
+        "sha256": "e762abc60d999bcd10aab985b68191a602f2e8e03165cf08671c60f93936037a",
+        "size": 670,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "160ms/streaming_encoder.mlmodelc/metadata.json",
+      "blobId": "32148a71ed327b665c0b11778846e2378749683d",
+      "size": 5327
+    },
+    {
+      "rfilename": "160ms/streaming_encoder.mlmodelc/model.mil",
+      "blobId": "52cb37c36ef8f9be82cd6744ed43a2e13a911b40",
+      "size": 639646
+    },
+    {
+      "rfilename": "160ms/streaming_encoder.mlmodelc/weights/weight.bin",
+      "blobId": "36f875726932df5278655f7d4ef4e024c7ef9370",
+      "size": 212691776,
+      "lfs": {
+        "sha256": "12cd781a4300b52b6687587b7d8e37e0ce5c8ccb1dbea036008275e6abf5070c",
+        "size": 212691776,
+        "pointerSize": 134
+      }
+    },
+    {
+      "rfilename": "160ms/vocab.json",
+      "blobId": "462081190dbb331a0dde13e99d5cfa99b302f0a7",
+      "size": 17437
+    },
+    {
+      "rfilename": "config.json",
+      "blobId": "9e26dfeeb6e641a33dae4961196235bdb965b21b",
+      "size": 2
+    },
+    {
+      "rfilename": "metadata.json",
+      "blobId": "25813362b8502d5f97b8b92d03aec535f93ed0a8",
+      "size": 651
+    },
+    {
+      "rfilename": "tokenizer.model",
+      "blobId": "ac8cf05bb6c18f530e2bf89d965c62dbd4feda33",
+      "size": 258183,
+      "lfs": {
+        "sha256": "d556e51ba5b89db64a8cb2be6798fb29974edcadb58b0c7b80418eb5d8752303",
+        "size": 258183,
+        "pointerSize": 131
+      }
+    },
+    {
+      "rfilename": "vocab.json",
+      "blobId": "462081190dbb331a0dde13e99d5cfa99b302f0a7",
+      "size": 17437
+    }
+  ]
+}

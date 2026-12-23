@@ -1,0 +1,181 @@
+import CoreGraphics
+import Foundation
+
+public struct Control: Codable, Equatable, Sendable {
+  public var id: Int
+  public var role: String
+  public var label: String
+  public init(_ id: Int, _ role: String, _ label: String) {
+    self.id = id
+    self.role = role
+    self.label = label
+  }
+}
+
+public enum SwoopAction: Equatable, Sendable {
+  case open(String)
+  case tile(String)
+  case scroll(Int)
+  case press(Int)
+  case focus(Int)
+  case insert(String)
+  case browse(URL)
+  case menu(MenuOperation)
+  case restore
+  case guide, answer
+  public var summary: String {
+    switch self {
+    case .open(let bundle): return "Open " + (Rules.apps[bundle] ?? "unknown app")
+    case .tile(let direction): return "Move window " + direction
+    case .scroll(let delta): return delta > 0 ? "Scroll up" : "Scroll down"
+    case .press: return "Press control"
+    case .focus: return "Focus field"
+    case .insert: return "Insert text"
+    case .browse: return "Open website"
+    case .menu(let operation): return operation.rawValue
+    case .restore: return "Restore window"
+    case .guide: return "Show target"
+    case .answer: return "Answer locally"
+    }
+  }
+}
+
+public enum Rules {
+  public static let apps = [
+    "com.apple.finder": "Finder", "com.apple.Preview": "Preview",
+    "com.apple.TextEdit": "TextEdit", "com.apple.calculator": "Calculator",
+    "com.apple.Notes": "Notes", "com.apple.Safari": "Safari",
+    "com.google.Chrome": "Chrome", "com.apple.dt.Xcode": "Xcode",
+    "com.autodesk.fusion360": "Fusion", "com.goodnotesapp.x": "Goodnotes",
+  ]
+  // Only these built-in apps have any buttons eligible for unattended navigation.
+  public static let localApps: Set<String> = [
+    "com.apple.finder", "com.apple.Preview", "com.apple.TextEdit", "com.apple.calculator",
+  ]
+  public static let simpleActions: [SwoopAction] = [
+    .tile("left"), .tile("right"), .tile("center"), .tile("maximize"), .scroll(1), .scroll(-1),
+  ]
+  public static func normal(_ raw: String) -> String {
+    raw.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+  }
+  public static func direct(_ text: String) -> SwoopAction? {
+    var phrase = normal(text)
+    if phrase.hasPrefix("please ") { phrase = String(phrase.dropFirst(7)) }
+    for (id, name) in apps {
+      for verb in ["open ", "show ", "launch ", "switch to "] where phrase == verb + normal(name) {
+        return .open(id)
+      }
+    }
+    if ["scroll up", "page up"].contains(phrase) { return .scroll(1) }
+    if ["scroll down", "page down"].contains(phrase) { return .scroll(-1) }
+    for side in ["left", "right", "center"] {
+      if [
+        "move window " + side, "move this window to the " + side, "move the window to the " + side,
+        "tile " + side, "snap " + side, side + " window", "tile it " + side,
+        "move it " + side, "move it to the " + side, "move the window " + side,
+        "move this window " + side, "move window to the " + side, "snap it " + side,
+        "put it on the " + side, "put this window on the " + side,
+      ].contains(phrase) {
+        return .tile(side)
+      }
+    }
+    if [
+      "maximize window", "maximize this window", "maximize the window", "maximize it",
+      "fill screen", "maximize",
+    ].contains(
+      phrase)
+    {
+      return .tile("maximize")
+    }
+    return nil
+  }
+  public static func isStop(_ text: String) -> Bool {
+    ["stop", "cancel", "stop now", "never mind", "nevermind"].contains(normal(text))
+  }
+  public static func exact(_ text: String, _ controls: [Control]) -> Int? {
+    var phrase = normal(text)
+    for prefix in ["click on ", "click ", "press ", "highlight ", "show me ", "find ", "where is "]
+    where phrase.hasPrefix(prefix) {
+      phrase = String(phrase.dropFirst(prefix.count))
+      break
+    }
+    for prefix in ["go to ", "take me to ", "navigate to "] where phrase.hasPrefix(prefix) {
+      phrase = String(phrase.dropFirst(prefix.count))
+      break
+    }
+    if phrase.hasPrefix("the ") { phrase = String(phrase.dropFirst(4)) }
+    if phrase.hasSuffix(" button") { phrase = String(phrase.dropLast(7)) }
+    guard !phrase.isEmpty else { return nil }
+    let aliases = [
+      "following page": "next page", "page after this": "next page",
+      "prior page": "previous page", "preceding page": "previous page",
+      "make this larger": "zoom in", "make this smaller": "zoom out",
+      "original scale": "actual size", "show at original scale": "actual size",
+    ]
+    let label = aliases[phrase] ?? phrase
+    let found = controls.filter { normal($0.label) == label }
+    return found.count == 1 ? found[0].id : nil
+  }
+  // Positive list of native navigation buttons. The planner cannot supply a raw label, URL, script or key event.
+  public static func canPress(_ item: Control, in bundle: String) -> Bool {
+    guard item.role == "AXButton", item.id > 0 else { return false }
+    let allowed: [String: Set<String>] = [
+      "com.apple.finder": [
+        "back", "forward", "go back", "go forward", "icon view", "list view", "column view",
+        "gallery view", "show sidebar", "hide sidebar", "search",
+      ],
+      "com.apple.Preview": [
+        "next page", "previous page", "go to next page", "go to previous page", "zoom in",
+        "zoom out", "actual size", "show sidebar", "hide sidebar", "thumbnails",
+      ],
+      "com.apple.TextEdit": ["zoom in", "zoom out"],
+      "com.apple.calculator": Set(
+        (0...9).map { String($0) } + [
+          "add", "subtract", "multiply", "divide", "equals", "decimal", "clear", "all clear",
+        ]),
+    ]
+    return allowed[bundle]?.contains(normal(item.label)) == true
+  }
+  // Baseline for simple trusted native controls. Expanded actions pass through ActionPolicy.
+  public static func permits(_ action: SwoopAction, bundle: String, controls: [Control]) -> Bool {
+    switch action {
+    case .open(let id): return apps[id] != nil
+    case .tile, .scroll: return localApps.contains(bundle) && simpleActions.contains(action)
+    case .press(let id):
+      let matches = controls.filter { $0.id == id }
+      return matches.count == 1 && canPress(matches[0], in: bundle)
+    case .answer, .guide, .insert, .browse, .menu, .restore, .focus: return false
+    }
+  }
+}
+
+/// Never guess between several documents. Select by the foreground AX frame, or the sole shareable window.
+public struct WindowCandidate: Sendable {
+  public var id: UInt32
+  public var pid: Int32
+  public var frame: CGRect
+  public var layer: Int
+  public init(id: UInt32, pid: Int32, frame: CGRect, layer: Int) {
+    self.id = id
+    self.pid = pid
+    self.frame = frame
+    self.layer = layer
+  }
+  public static func select(_ candidates: [WindowCandidate], pid: Int32, focused: CGRect?)
+    -> UInt32?
+  {
+    let visible = candidates.filter {
+      $0.pid == pid && $0.layer == 0 && $0.frame.size.width > 100 && $0.frame.size.height > 80
+    }
+    if let focused {
+      let aligned = visible.filter { c in
+        abs(c.frame.origin.x - focused.origin.x) < 8 && abs(c.frame.origin.y - focused.origin.y) < 8
+          && abs(c.frame.size.width - focused.size.width) < 12
+          && abs(c.frame.size.height - focused.size.height) < 12
+      }
+      if aligned.count == 1 { return aligned[0].id }
+      return nil
+    }
+    return visible.count == 1 ? visible[0].id : nil
+  }
+}

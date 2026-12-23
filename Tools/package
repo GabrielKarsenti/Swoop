@@ -1,0 +1,26 @@
+#!/bin/zsh
+set -euo pipefail
+cd "${0:A:h:h}"
+if [[ ${1:-} != --skip-build ]]; then
+  swift build -c release --disable-automatic-resolution
+fi
+app="$HOME/Library/Application Support/Swoop/build/Swoop.app"
+mkdir -p "$app/Contents/"{Resources,MacOS}
+for program in Swoop VoiceWorker; do
+  /usr/bin/install -m 755 ".build/release/$program" "$app/Contents/MacOS/$program"
+done
+cp Resources/Info.plist "$app/Contents/"
+cp Resources/{infer.py,worker.sb,Swoop.icns} "$app/Contents/Resources/"
+codesign --force --sign - --identifier local.swoop.assistant.speech "$app/Contents/MacOS/VoiceWorker"
+codesign --force --sign - "$app"
+codesign --verify --strict --deep --verbose=2 "$app"
+plutil -lint "$app/Contents/Info.plist"
+if [[ ${2:-} == --install ]]; then
+  target="$HOME/Applications/Swoop.app"
+  if [[ -e "$target" ]]; then
+    echo 'Target already exists. Move the existing copy aside before reinstalling.' >&2
+    exit 2
+  fi
+  ditto "$app" "$target"
+  codesign --verify --deep --strict --verbose=2 "$target"
+fi

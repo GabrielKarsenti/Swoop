@@ -1,0 +1,189 @@
+import Carbon.HIToolbox
+import CoreGraphics
+import Testing
+
+@testable import Policy
+
+private let chord: CGEventFlags = [.maskCommand, .maskShift]
+private let right = chord.union(ShortcutFilter.rightCommand)
+private let left = chord.union(ShortcutFilter.leftCommand)
+
+@Test func onlyRightCommandOpensTyping() {
+  for visible in [false, true] {
+    for shift: UInt64 in [0, 2, 4] {
+      var filter = ShortcutFilter()
+      let flags = right.union(CGEventFlags(rawValue: shift))
+      #expect(
+        filter.receive(
+          code: kVK_ANSI_S, down: true, flags: flags, repeated: false, visible: visible) == .type)
+      #expect(
+        filter.receive(code: kVK_ANSI_S, down: true, flags: flags, repeated: true, visible: true)
+          == .consume)
+      #expect(
+        filter.receive(code: kVK_ANSI_S, down: false, flags: [], repeated: false, visible: true)
+          == .consume)
+      #expect(
+        filter.receive(code: kVK_ANSI_S, down: false, flags: flags, repeated: false, visible: true)
+          == .pass)
+    }
+  }
+}
+
+@Test func leftCommandAndAmbiguousModifiersAlwaysPass() {
+  for visible in [false, true] {
+    for flags in [
+      chord, left, left.union(right), right.union(.maskControl), right.union(.maskAlternate),
+      right.union(.maskSecondaryFn), right.subtracting(.maskShift), right.subtracting(.maskCommand),
+    ] {
+      var filter = ShortcutFilter()
+      #expect(
+        filter.receive(
+          code: kVK_ANSI_S, down: true, flags: flags, repeated: false, visible: visible) == .pass)
+      #expect(
+        filter.receive(code: kVK_ANSI_S, down: true, flags: flags, repeated: true, visible: visible)
+          == .pass)
+      #expect(
+        filter.receive(
+          code: kVK_ANSI_S, down: false, flags: flags, repeated: false, visible: visible) == .pass)
+    }
+  }
+}
+
+@Test func deviceIndependentFlagsNeedConfirmedRightKey() {
+  for l in [false, true] {
+    for r in [false, true] {
+      var filter = ShortcutFilter()
+      let result = filter.receive(
+        code: kVK_ANSI_S, down: true, flags: chord, repeated: false, visible: false,
+        fallback: { .init(left: l, right: r) })
+      #expect(result == (r && !l ? .type : .pass))
+    }
+  }
+  var filter = ShortcutFilter()
+  #expect(
+    filter.receive(
+      code: kVK_ANSI_S, down: true, flags: left, repeated: false, visible: false,
+      fallback: { .init(left: false, right: true) }) == .pass)
+}
+
+@Test func closeOnlyWhileOpenWithEitherCommandKey() {
+  for (key, flags) in [
+    (kVK_Escape, CGEventFlags()), (kVK_Escape, right),
+    (kVK_ANSI_X, right), (kVK_ANSI_X, left), (kVK_ANSI_X, chord),
+  ] {
+    var filter = ShortcutFilter()
+    #expect(
+      filter.receive(code: key, down: true, flags: flags, repeated: false, visible: false) == .pass)
+    #expect(
+      filter.receive(code: key, down: true, flags: flags, repeated: false, visible: true) == .hide)
+    #expect(
+      filter.receive(code: key, down: true, flags: flags, repeated: true, visible: false)
+        == .consume)
+    #expect(
+      filter.receive(code: key, down: false, flags: [], repeated: false, visible: false) == .consume
+    )
+    #expect(
+      filter.receive(code: key, down: true, flags: flags, repeated: false, visible: false) == .pass)
+  }
+}
+
+@Test func preserveTypingCutForceQuitAndSpotlight() {
+  var filter = ShortcutFilter()
+  let fixtures: [(Int, CGEventFlags)] = [
+    (kVK_ANSI_X, CGEventFlags.maskCommand), (kVK_ANSI_X, right.union(.maskControl)),
+    (kVK_Escape, [.maskCommand, .maskAlternate]), (kVK_Space, .maskCommand), (kVK_Space, []),
+    (kVK_ANSI_S, []), (kVK_ANSI_E, []), (kVK_ANSI_X, []), (kVK_ANSI_S, .maskCommand),
+  ]
+  for (key, flags) in fixtures {
+    for isDown in [true, false] {
+      #expect(
+        filter.receive(code: key, down: isDown, flags: flags, repeated: false, visible: true)
+          == .pass)
+    }
+  }
+}
+
+@Test func repeatedAndLostKeysCannotActivateOrStealNextPress() {
+  var f = ShortcutFilter()
+  #expect(
+    f.receive(code: kVK_ANSI_S, down: true, flags: right, repeated: true, visible: false) == .pass)
+  #expect(
+    f.receive(code: kVK_ANSI_S, down: true, flags: right, repeated: false, visible: false) == .type)
+  #expect(
+    f.receive(code: kVK_ANSI_S, down: true, flags: left, repeated: false, visible: true) == .pass)
+  #expect(
+    f.receive(code: kVK_ANSI_S, down: false, flags: left, repeated: false, visible: true) == .pass)
+  #expect(
+    f.receive(code: kVK_ANSI_X, down: true, flags: right, repeated: false, visible: true) == .hide)
+  f.reset()
+  #expect(
+    f.receive(code: kVK_ANSI_X, down: false, flags: [], repeated: false, visible: false) == .pass)
+}
+
+@Test func pillStaysUnderTheIconOnEachDisplay() {
+  for minX: CGFloat in [-1728, 0, 1728] {
+    let bounds = CGRect(x: minX, y: 37, width: 1728, height: 1000)
+    let icon = CGRect(x: minX + 1248, y: 1037, width: 24, height: 24)
+    let pill = CGRect(origin: PillLayout.origin(below: icon, in: bounds), size: PillLayout.size)
+    #expect(pill.midX == icon.midX)
+    #expect(pill.maxY == icon.minY - 6)
+    #expect(pill.width == 240 && pill.height == 36)
+    for edge in [bounds.minX, bounds.maxX - 24] {
+      let edgeIcon = CGRect(x: edge, y: 1037, width: 24, height: 24)
+      let clamped = CGRect(
+        origin: PillLayout.origin(below: edgeIcon, in: bounds), size: PillLayout.size)
+      #expect(bounds.contains(clamped))
+      #expect(clamped.maxY == pill.maxY)
+    }
+  }
+}
+
+@Test func panelVoiceAndHideRequireHoldingSpace() {
+  var chord = PanelChord()
+  for key: PanelChord.Key in [.s, .s, .e] {
+    #expect(chord.receive(.space, down: true) == .consume)
+    #expect(chord.receive(.space, down: true, repeated: true) == .consume)
+    #expect(chord.receive(key, down: true) == (key == .s ? .voice : .hide))
+    #expect(chord.receive(key, down: true, repeated: true) == .consume)
+    #expect(chord.receive(key, down: false) == .consume)
+    #expect(chord.receive(.space, down: false) == .consume)
+  }
+}
+
+@Test func typingSpacesAndLettersDoesNotTriggerCommands() {
+  var chord = PanelChord()
+  for key: PanelChord.Key in [.s, .e, .other] {
+    #expect(chord.receive(.space, down: true) == .consume)
+    #expect(chord.receive(.space, down: false) == .space)
+    #expect(chord.receive(key, down: true) == .pass)
+    #expect(chord.receive(key, down: false) == .pass)
+  }
+  #expect(chord.receive(.space, down: true) == .consume)
+  #expect(chord.receive(.other, down: true) == .spaceThenPass)
+  #expect(chord.receive(.s, down: true) == .pass)
+  #expect(chord.receive(.space, down: false) == .consume)
+}
+
+@Test func leavingPanelOrUsingModifiersCancelsChord() {
+  var chord = PanelChord()
+  #expect(chord.receive(.space, down: true, modified: true) == .pass)
+  #expect(chord.receive(.s, down: true, modified: true) == .pass)
+  #expect(chord.receive(.space, down: false) == .pass)
+  #expect(chord.receive(.space, down: true) == .consume)
+  chord.reset()
+  #expect(chord.receive(.e, down: true) == .pass)
+  #expect(chord.receive(.space, down: false) == .pass)
+  #expect(chord.receive(.space, down: true) == .consume)
+  #expect(chord.receive(.s, down: true, modified: true) == .spaceThenPass)
+  #expect(chord.receive(.space, down: false) == .consume)
+}
+
+@Test func liftingSpaceFirstDoesNotLeakHeldLetter() {
+  var chord = PanelChord()
+  #expect(chord.receive(.space, down: true) == .consume)
+  #expect(chord.receive(.s, down: true) == .voice)
+  #expect(chord.receive(.space, down: false) == .consume)
+  #expect(chord.receive(.s, down: true, repeated: true) == .consume)
+  #expect(chord.receive(.s, down: false) == .consume)
+  #expect(chord.receive(.s, down: true) == .pass)
+}
