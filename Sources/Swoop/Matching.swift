@@ -5,12 +5,12 @@ import Policy
 extension Session {
   enum MatchKind { case guide, focus, press }
   func guide(_ text: String, current: Target, id: UUID) async throws {
-    guard let image = try await contextImage(current, fresh: true) else {
+    guard let image = try await contextImage(current, fresh: true, look: true) else {
       throw Problem("No window image.")
     }
     try check(id)
     status = "Locating the control…"
-    let answer = try await model.call(
+    let answer = try await think(
       Request(op: "point", text: text, ocr: image.ocr, image: image.png))
     try check(id)
     try image.validate(current)
@@ -47,15 +47,26 @@ extension Session {
         throw Problem("Several controls have that label.")
       }
       status = "Matching visible controls…"
-      let frame = try await contextImage(current)
+      var frame = try await contextImage(current)
       try check(id)
-      selected = try await model.call(
-        Request(
-          op: "select", text: text, controls: Array(options.prefix(120)),
-          ocr: frame?.ocr, image: frame?.png)
-      ).id
-      try check(id)
-      try frame?.validate(current)
+      func select() async throws -> Int? {
+        let reply = try await think(
+          Request(
+            op: "select", text: text, controls: Array(options.prefix(120)),
+            ocr: frame?.ocr, image: frame?.png))
+        try check(id)
+        try frame?.validate(current)
+        return reply.id
+      }
+      selected = try await select()
+      if (selected ?? 0) == 0, frame == nil,
+        let image = try? await contextImage(current, fresh: true, look: true)
+      {
+        // Labels weren’t enough. Try once more with a picture.
+        frame = image
+        try check(id)
+        selected = try await select()
+      }
     }
     guard let item = view.entries.first(where: { $0.info.id == selected }),
       options.contains(item.info)
@@ -69,7 +80,51 @@ extension Session {
     return try control(item, in: view, explicit: exact)
   }
 
-  private func control(_ item: Found, in view: ViewState, explicit: Bool) throws -> Proposal {
+  /// Find something in the front app that shares a word with the request. A page opened
+  /// by an earlier step gets a few seconds to load. Returns nil when nothing matches.
+  func inside(_ text: String, current: Target, id: UUID) async throws -> Proposal? {
+    let limit = ProcessInfo.processInfo.systemUptime + (completed.isEmpty ? 0 : 6)
+    status = "Looking in " + current.name + "…"
+    while true {
+      do {
+        let view = try await snapshot(current, true)
+        try check(id)
+        let options = view.controls.filter {
+          (ActionPolicy.buttons.contains($0.role) || ActionPolicy.fields.contains($0.role))
+            && Rules.related(text, $0.label)
+        }
+        if !options.isEmpty { return try await pick(text, from: options, in: view, id: id) }
+      } catch let error as Problem where ProcessInfo.processInfo.systemUptime < limit {
+        // The page or its title changed while loading. Look again until the limit.
+        _ = error
+      }
+      guard ProcessInfo.processInfo.systemUptime < limit else { return nil }
+      try await Task.sleep(for: .milliseconds(500))
+      try check(id)
+    }
+  }
+  private func pick(_ text: String, from options: [Control], in view: ViewState, id: UUID)
+    async throws -> Proposal?
+  {
+    let wanted = Sites.name(text)
+    let same = options.filter { Rules.normal($0.label) == wanted }
+    guard same.count < 2 else { throw Problem("Several controls have that label.") }
+    var selected = same.first?.id
+    if selected == nil {
+      selected = try await think(
+        Request(op: "select", text: text, controls: Array(options.prefix(120)))
+      ).id
+      try check(id)
+    }
+    guard let selected, selected > 0,
+      let item = view.entries.first(where: { $0.info.id == selected }), options.contains(item.info)
+    else { return nil }
+    try view.validate(item)
+    Desktop.highlight(item.rect)
+    return try control(item, in: view, explicit: !same.isEmpty)
+  }
+
+  func control(_ item: Found, in view: ViewState, explicit: Bool) throws -> Proposal {
     let info = item.info
     let focus = ActionPolicy.fields.contains(info.role)
     if focus {
@@ -124,11 +179,12 @@ extension Session {
       }
     }
     guard !options.isEmpty else { throw Problem("There are no available actions.") }
-    let frame = try await contextImage(current, fresh: !completed.isEmpty)
+    let frame = try await contextImage(
+      current, fresh: !completed.isEmpty, look: current?.eligible == true)
     try check(id)
     let menu = options.enumerated().map { Control($0.offset + 1, "step", $0.element.title) }
     status = "Planning step \(completed.count + 1) of \(Router.limit)…"
-    let reply = try await model.call(
+    let reply = try await think(
       Request(
         op: "plan", text: text, controls: menu,
         context: "Current app: " + (current?.name ?? "none"), ocr: frame?.ocr, completed: completed,

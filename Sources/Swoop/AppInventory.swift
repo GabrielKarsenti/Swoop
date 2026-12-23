@@ -99,7 +99,15 @@ enum AppInventory {
     return app
   }
 
-  static func browser(for url: URL) throws -> AppChoice {
+  /// Keep using the browser already in front, or the one named. Otherwise the default.
+  static func browser(for url: URL, preferring bundle: String? = nil) throws -> AppChoice {
+    if let bundle, Sites.known.contains(bundle), ActionPolicy.safeWebsite(url),
+      let preferred = NSWorkspace.shared.urlsForApplications(toOpen: url)
+        .compactMap({ identify($0) }).first(where: { $0.bundle == bundle })
+    {
+      try validate(preferred)
+      return preferred
+    }
     guard ActionPolicy.safeWebsite(url),
       let appURL = NSWorkspace.shared.urlForApplication(toOpen: url),
       let choice = identify(appURL)

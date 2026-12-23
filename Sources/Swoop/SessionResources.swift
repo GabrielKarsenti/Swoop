@@ -122,8 +122,20 @@ extension Session {
     }
   }
   /// One outstanding frame, pinned to the window selected from the menu.
-  func contextImage(_ current: Target?, fresh: Bool = false) async throws -> ScreenImage? {
-    guard live || share else { return nil }
+  /// With `look`, Swoop may take a single picture itself if the user allows that.
+  func contextImage(_ current: Target?, fresh: Bool = false, look: Bool = false) async throws
+    -> ScreenImage?
+  {
+    guard live || share else {
+      guard look, looks, screen, isOpen, let current, current.pid == target?.pid,
+        current.eligible, current.valid
+      else { return nil }
+      status = "Looking at " + current.name + "…"
+      let image = try await ScreenImage.capture(current)
+      lastSeen = image.ocr.count
+      guard isOpen, target?.pid == current.pid else { throw CancellationError() }
+      return image
+    }
     guard isOpen, let current, current.pid == target?.pid else { throw Problem("No shared app.") }
     let oneShot = share
     let lock = live ? pinned : singleWindow

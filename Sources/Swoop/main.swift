@@ -113,6 +113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [self] in
         Task { @MainActor in exit(await self.checkShortcuts() ? 0 : 1) }
       }
+    } else if CommandLine.arguments.contains("--check-live") {
+      Task { @MainActor in exit(await self.checkLive() ? 0 : 1) }
     } else {
       hotkeys.refreshGlobal()
       updateSetupReport()

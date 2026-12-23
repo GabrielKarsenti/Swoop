@@ -4,6 +4,8 @@ public enum Intent: Equatable, Sendable {
   case app(String)
   case action(SwoopAction)
   case press(String)
+  /// Something in the front app. Answered as a question when nothing there matches.
+  case within(String)
   case focus(String)
   case guide(String)
   case selected(String, replace: Bool)
@@ -27,10 +29,16 @@ public enum Router {
   ]
   private static let openers = ["open ", "switch to ", "launch ", "bring up ", "show "]
   private static let visits = ["visit ", "go to ", "open website ", "navigate to "]
-  private static let chain = try! NSRegularExpression(
+  static let chain = try! NSRegularExpression(
     pattern: #"(?i)(?:,\s*|\s+)(?:and\s+then|then|and)\s+"#)
   private static let spokenChain = try! NSRegularExpression(
     pattern: #"(?i)(?:,\s*|\s+)(?:and\s+then|then|than|and)\s+"#)
+  // Commands that name a control rather than ask something.
+  private static let controls: Set<String> = [
+    "compose", "select", "choose", "toggle", "expand", "collapse", "play", "pause", "mute",
+    "unmute", "archive", "star", "unstar", "mark", "check", "uncheck", "start", "turn", "sort",
+    "filter", "view", "create", "add",
+  ]
   private static func trimmed(_ raw: String) -> String {
     raw.trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -48,8 +56,25 @@ public enum Router {
     }
     return text
   }
-  private static func consumesTail(_ text: String) -> Bool {
+  static func consumesTail(_ text: String) -> Bool {
     after(literals + search + ["rewrite selection ", "rewrite the selection ", "ask "], text) != nil
+  }
+
+  /// A question that needs a picture of the front window. Others skip it to stay fast.
+  public static func aboutScreen(_ raw: String) -> Bool {
+    let text = " " + Rules.normal(raw) + " "
+    if [
+      " my screen ", " the screen ", " on screen ", " looking at ", " do you see ", " can you see ",
+      " in front of me ", " what is this ", " what s this ", " what does this ", " explain this ",
+      " help me with this ", " read this ", " solve this ", " answer this ", " look at ",
+    ].contains(where: text.contains) {
+      return true
+    }
+    return [
+      "page", "window", "email", "error", "message", "picture", "image", "photo", "chart", "graph",
+      "problem", "question", "code", "site", "website", "app", "video", "document", "pdf", "tab",
+      "button", "table", "form",
+    ].contains(where: { text.contains(" this " + $0 + " ") })
   }
 
   private static func layout(_ input: String) throws -> [Intent]? {
@@ -96,7 +121,7 @@ public enum Router {
           "type", "insert", "dictate", "write", "navigate", "visit", "go", "search", "google",
           "zoom", "new", "next", "previous", "reload", "refresh", "hide", "find", "copy",
           "select", "undo", "redo", "summarize", "explain", "rewrite", "ask", "back", "forward",
-        ].contains(next) {
+        ].contains(next), !controls.contains(next) {
           if text[cut].lowercased().contains("then") || !intents.isEmpty {
             throw RoutingError("Unrecognized step. No actions started.")
           }
@@ -152,7 +177,9 @@ public enum Router {
     case "summarize this window", "summarize the window", "summarize this page",
       "summarize this screen",
       "read this window", "explain this window", "what is on my screen", "what s on my screen",
-      "what am i looking at", "what s on this page", "describe this window":
+      "what am i looking at", "what s on this page", "describe this window",
+      "look at my screen", "look at the screen", "look at this", "screenshot my screen",
+      "take a screenshot", "take a screenshot of my screen":
       return .readWindow(text)
     case "summarize selection", "summarize the selection", "summarize selected text",
       "summarize this selection",
@@ -195,11 +222,21 @@ public enum Router {
         else { throw RoutingError("Use a public HTTPS website without credentials or a port.") }
         return .action(.browse(url))
       }
-      if after(visits, text) != nil { return .press(text) }
+      if after(visits, text) != nil {
+        if let site = Sites.find(destination), site.browser == nil {
+          return .action(.browse(site.url))
+        }
+        return .press(text)
+      }
       return .app(destination)
     }
     if ["next page", "previous page", "go to next page", "go to previous page"].contains(phrase) {
       return .press(phrase)
+    }
+    if let verb = phrase.split(separator: " ").first, controls.contains(String(verb)),
+      !text.hasSuffix("?"), text.count <= 120
+    {
+      return .within(text)
     }
     return .question(text)
   }

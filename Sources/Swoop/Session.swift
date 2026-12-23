@@ -16,6 +16,12 @@ final class Session: ObservableObject {
   typealias Executor = @MainActor (Proposal, Bool) async throws -> Outcome
   let runStep: Executor
   private let preferences: UserDefaults
+  let notebook: Notebook
+  var earlier: Earlier?
+  /// Added to the result of a corrected request.
+  var learned = ""
+  /// Characters read from the last picture Swoop took itself. For the live check.
+  var lastSeen = 0
   init(
     preferences: UserDefaults = .standard,
     runStep: @escaping Executor = { request, approved in
@@ -23,6 +29,7 @@ final class Session: ObservableObject {
     }
   ) {
     self.preferences = preferences
+    notebook = Notebook(preferences)
     self.runStep = runStep
   }
   @Published var mode = Mode.auto
@@ -40,6 +47,8 @@ final class Session: ObservableObject {
   @Published var mic = false
   @Published var screen = false
   @Published var access = false
+  @Published var input = false
+  @Published var fullDisk = false
   @Published var lastActions = [String]()
   @Published var failed = false
   let model = Worker(.model), voice = Worker(.voice)
@@ -70,6 +79,11 @@ final class Session: ObservableObject {
     get { preferences.bool(forKey: "autoApproveSupported") }
     set { preferences.set(newValue, forKey: "autoApproveSupported") }
   }
+  /// Take a picture of the front window when a request needs one. Kept in memory only.
+  var looks: Bool {
+    get { !preferences.bool(forKey: "neverLook") }
+    set { preferences.set(!newValue, forKey: "neverLook") }
+  }
   var quick: Bool {
     get { !preferences.bool(forKey: "reviewAll") }
     set { preferences.set(!newValue, forKey: "reviewAll") }
@@ -86,7 +100,22 @@ final class Session: ObservableObject {
   func refreshPermissions() {
     access = AXIsProcessTrusted()
     screen = CGPreflightScreenCaptureAccess()
+    input = CGPreflightListenEventAccess()
+    fullDisk = Self.canReadProtectedFiles()
     mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+  }
+  /// macOS has no Full Disk Access query, but only that access can open these.
+  /// They are closed straight away and nothing is read.
+  private static func canReadProtectedFiles() -> Bool {
+    [
+      "/Library/Application Support/com.apple.TCC/TCC.db", NSHomeDirectory() + "/Library/Safari",
+      NSHomeDirectory() + "/Library/Messages",
+    ].contains { path in
+      let file = open(path, O_RDONLY)
+      guard file >= 0 else { return false }
+      close(file)
+      return true
+    }
   }
   func refresh() {
     refreshPermissions()
@@ -161,6 +190,7 @@ final class Session: ObservableObject {
     stop("Ready on this Mac", preserveCache: true)
     result = ""
     answered = false
+    learned = ""
     prompt = ""
     recentQA = ""
     lastActions = []
@@ -213,6 +243,7 @@ final class Session: ObservableObject {
       stopSharing()
     }
     Desktop.clear()
+    earlier?.outcome = "Failed: " + error.localizedDescription
     end(error.localizedDescription)
   }
 

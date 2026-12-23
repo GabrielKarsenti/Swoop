@@ -37,18 +37,47 @@ struct ScreenImage {
         throw Problem("The shared window changed.")
       }
     }
-    let content = try await SCShareableContent.excludingDesktopWindows(
-      true, onScreenWindowsOnly: true)
-    let windows = content.windows.filter { $0.owningApplication?.processID == target.pid }
-    let candidates = windows.map {
-      WindowCandidate(id: $0.windowID, pid: target.pid, frame: $0.frame, layer: Int($0.windowLayer))
+    // A window that is still opening or sliding between Spaces is briefly in the wrong
+    // place, so look again for up to two seconds before giving up.
+    var found: SCWindow?
+    var joined: (display: SCDisplay, windows: [SCWindow])?
+    var visible = false
+    for attempt in 0..<7 {
+      if attempt > 0 { try await Task.sleep(for: .milliseconds(300)) }
+      guard target.valid else { throw Problem("The active app changed.") }
+      let content = try await SCShareableContent.excludingDesktopWindows(
+        true, onScreenWindowsOnly: true)
+      let windows = content.windows.filter { $0.owningApplication?.processID == target.pid }
+      visible = !windows.isEmpty
+      let candidates = windows.map {
+        WindowCandidate(
+          id: $0.windowID, pid: target.pid, frame: $0.frame, layer: Int($0.windowLayer))
+      }
+      if let chosen = WindowCandidate.select(
+        candidates, pid: target.pid, focused: focused?.bounds),
+        windowID == nil || windowID == chosen
+      {
+        found = windows.first { $0.windowID == chosen }
+      }
+      if found == nil, let frame = focused?.bounds {
+        let parts = WindowCandidate.pieces(candidates, pid: target.pid, focused: frame)
+        let largest = parts.max {
+          $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height
+        }
+        if let largest, windowID == nil || windowID == largest.id,
+          let display = content.displays.first(where: {
+            $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+          })
+        {
+          let ids = Set(parts.map(\.id))
+          found = windows.first { $0.windowID == largest.id }
+          joined = (display, windows.filter { ids.contains($0.windowID) })
+        }
+      }
+      if found != nil { break }
     }
-    guard
-      let chosen = WindowCandidate.select(candidates, pid: target.pid, focused: focused?.bounds),
-      windowID == nil || windowID == chosen,
-      let win = windows.first(where: { $0.windowID == chosen })
-    else {
-      if windows.isEmpty {
+    guard let win = found else {
+      if !visible {
         throw Problem("No shareable window in " + target.name + ". Bring it forward and try again.")
       }
       throw Problem(
@@ -59,11 +88,21 @@ struct ScreenImage {
       guard CFEqual(try target.window(), focused) else { throw Problem("Sharing stopped.") }
     }
     guard target.valid else { throw Problem("The active app changed.") }
-    let filter = SCContentFilter(desktopIndependentWindow: win)
+    let filter: SCContentFilter
     let config = SCStreamConfiguration()
-    let scale = min(2, 1344 / max(win.frame.width, win.frame.height))
-    config.width = Int(win.frame.width * scale)
-    config.height = Int(win.frame.height * scale)
+    var area = win.frame
+    if let joined, let frame = focused?.bounds {
+      // Only this app’s windows are drawn. Anything else on the display stays out.
+      area = frame
+      filter = SCContentFilter(display: joined.display, including: joined.windows)
+      config.sourceRect = frame.offsetBy(
+        dx: -joined.display.frame.minX, dy: -joined.display.frame.minY)
+    } else {
+      filter = SCContentFilter(desktopIndependentWindow: win)
+    }
+    let scale = min(2, 1344 / max(area.width, area.height))
+    config.width = Int(area.width * scale)
+    config.height = Int(area.height * scale)
     config.showsCursor = false
     config.capturesAudio = false
     config.ignoreShadowsSingleWindow = true
@@ -86,7 +125,7 @@ struct ScreenImage {
       ?? ""
     try Task.checkCancellation()
     let frame = ScreenImage(
-      png: png, ocr: String(ocr.prefix(2500)), rect: win.frame, windowID: win.windowID,
+      png: png, ocr: String(ocr.prefix(2500)), rect: area, windowID: win.windowID,
       focusedWindow: focused,
       capturedAt: ProcessInfo.processInfo.systemUptime)
     try frame.validate(target)

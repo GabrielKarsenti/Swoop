@@ -18,6 +18,7 @@ codesign --force --sign "$identity" --identifier local.swoop.assistant.speech "$
 codesign --force --sign "$identity" "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
 plutil -lint "$app/Contents/Info.plist"
+Tools/same-identity "$app"
 if [[ ${2:-} == --install ]]; then
   target="$HOME/Applications/Swoop.app"
   if [[ -e "$target" ]]; then

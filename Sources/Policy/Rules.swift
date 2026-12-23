@@ -116,6 +116,18 @@ public enum Rules {
     let found = controls.filter { normal($0.label) == label }
     return found.count == 1 ? found[0].id : nil
   }
+  private static let filler: Set<String> = [
+    "the", "a", "an", "my", "new", "to", "in", "on", "of", "it", "this", "that", "open", "show",
+    "please", "and", "for", "with", "from", "button", "tab", "page", "window", "app", "go",
+    "switch", "launch", "bring", "up", "select", "choose", "turn", "off", "me", "check", "view",
+    "start", "create", "add", "mark", "as", "by", "at", "is",
+  ]
+  /// A control may stand in for a request only if they share a meaningful word.
+  /// A misheard app name then finds nothing instead of pressing a guess.
+  public static func related(_ text: String, _ label: String) -> Bool {
+    let words = Set(normal(text).split(separator: " ").map(String.init)).subtracting(filler)
+    return !words.isDisjoint(with: normal(label).split(separator: " ").map(String.init))
+  }
   // Positive list of native navigation buttons. The planner cannot supply a raw label, URL, script or key event.
   public static func canPress(_ item: Control, in bundle: String) -> Bool {
     guard item.role == "AXButton", item.id > 0 else { return false }
@@ -177,5 +189,24 @@ public struct WindowCandidate: Sendable {
       return nil
     }
     return visible.count == 1 ? visible[0].id : nil
+  }
+  /// Full-screen browsers draw one window as several. Return the pieces only when they
+  /// belong to this app, stay inside its focused window and nearly fill it.
+  public static func pieces(_ candidates: [WindowCandidate], pid: Int32, focused: CGRect)
+    -> [WindowCandidate]
+  {
+    guard focused.width > 100, focused.height > 80 else { return [] }
+    let edge = focused.insetBy(dx: -2, dy: -2)
+    let parts = candidates.filter { $0.pid == pid && $0.layer == 0 && edge.contains($0.frame) }
+    var covered = 0
+    for x in 0..<20 {
+      for y in 0..<20 {
+        let point = CGPoint(
+          x: focused.minX + focused.width * (CGFloat(x) + 0.5) / 20,
+          y: focused.minY + focused.height * (CGFloat(y) + 0.5) / 20)
+        if parts.contains(where: { $0.frame.contains(point) }) { covered += 1 }
+      }
+    }
+    return covered >= 360 ? parts : []
   }
 }

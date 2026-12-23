@@ -11,6 +11,8 @@ struct Proposal {
   var explicit = true
   var quick = false
   var details = ""
+  /// Found by looking at the picture. Always reviewed.
+  var guess = false
   let created = ProcessInfo.processInfo.systemUptime
   let id = UUID()
   var age: TimeInterval { ProcessInfo.processInfo.systemUptime - created }
@@ -85,7 +87,9 @@ enum Desktop {
       return Outcome("Opened " + app.name + ".", pid: running.processIdentifier)
     }
     if case .browse(let url) = action {
-      guard approved, let app = request.app, try AppInventory.browser(for: url) == app else {
+      guard approved, let app = request.app,
+        try AppInventory.browser(for: url, preferring: app.bundle) == app
+      else {
         throw Problem("Default browser changed. Ask again.")
       }
       let config = NSWorkspace.OpenConfiguration()
@@ -141,7 +145,7 @@ enum Desktop {
       guard let last = previous, last.pid == state.target.pid, CFEqual(last.window, win),
         last.after == win.bounds
       else { throw Problem("No recent move to restore in this window.") }
-      try win.setRect(last.before)
+      try state.target.steady { try win.setRect(last.before) }
       try await Task.sleep(for: .milliseconds(220))
       guard let frame = win.bounds, abs(frame.minX - last.before.minX) < 15,
         abs(frame.minY - last.before.minY) < 15, abs(frame.width - last.before.width) < 20,
@@ -169,7 +173,7 @@ enum Desktop {
           height: frame.height)
       }
       let goal = flip(r.integral)
-      try win.setRect(goal)
+      try state.target.steady { try win.setRect(goal) }
       try await Task.sleep(for: .milliseconds(220))
       if let moved = win.bounds { previous = (state.target.pid, win, current, moved) }
       guard let updated = win.bounds, abs(updated.midX - goal.midX) < 15,

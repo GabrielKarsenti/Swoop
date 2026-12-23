@@ -1,0 +1,17 @@
+#!/bin/zsh
+# Succeeds when macOS would treat the new app as the installed one, so its
+# permissions carry over. Usage: Tools/same-identity new.app [installed.app]
+set -euo pipefail
+new="$1"
+old="${2:-$HOME/Applications/Swoop.app}"
+[[ -e "$old" ]] || exit 0
+rule="$(codesign -d -r- "$old" 2>/dev/null | sed -n 's/^designated => //p')"
+if [[ -z "$rule" || "$rule" == cdhash* ]]; then
+  echo 'The installed app has no lasting identity. Permissions must be granted again once.' >&2
+  exit 3
+fi
+if ! codesign --verify --strict -R="$rule" "$new" 2>/dev/null; then
+  echo 'STOPPED: macOS would treat this build as a different app and drop its permissions.' >&2
+  echo 'Sign it with the certificate in .local/signing-identity, then try again.' >&2
+  exit 3
+fi

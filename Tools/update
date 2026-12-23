@@ -1,0 +1,57 @@
+#!/bin/zsh
+# Replace the installed app with the packaged build without losing permissions.
+# The old app is kept in Backups and restored if any permission goes missing.
+set -euo pipefail
+cd "${0:A:h:h}"
+base="$HOME/Library/Application Support/Swoop"
+new="$base/build/Swoop.app"
+app="$HOME/Applications/Swoop.app"
+bin="$app/Contents/MacOS/Swoop"
+report="$base/setup-check.json"
+granted() {
+  local key
+  for key in accessibility hotkeys microphone screen inputMonitoring fullDisk; do
+    [[ "$(plutil -extract $key raw "$1" 2>/dev/null)" == true ]] && echo $key
+  done
+  return 0
+}
+stop() {
+  local pid=$(pgrep -f "^$bin" || true)
+  [[ -z "$pid" ]] && return 0
+  kill -TERM ${=pid}
+  for i in {1..50}; do pgrep -f "^$bin" >/dev/null || return 0; sleep 0.1; done
+  echo 'Swoop did not quit.' >&2
+  return 1
+}
+start() {
+  local before=$(stat -f %m "$report" 2>/dev/null || echo 0)
+  open -g "$app" --args --setup
+  for i in {1..50}; do
+    [[ "$(stat -f %m "$report" 2>/dev/null || echo 0)" != "$before" ]] && break
+    sleep 0.2
+  done
+  sleep 1
+}
+codesign --verify --deep --strict "$new"
+Tools/same-identity "$new" "$app"
+save="$base/Backups/$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$save"
+cp "$report" "$save/"
+stop
+mv "$app" "$save/original.app-offline"
+mv "$new" "$app" || { mv "$save/original.app-offline" "$app"; start; exit 1; }
+start
+lost=()
+for key in $(granted "$save/setup-check.json"); do
+  [[ " $(granted "$report" | tr '\n' ' ') " == *" $key "* ]] || lost+=$key
+done
+if (( ${#lost} )); then
+  echo "Lost: $lost. Restoring the previous version." >&2
+  stop
+  mv "$app" "$save/rejected.app-offline"
+  mv "$save/original.app-offline" "$app"
+  start
+  exit 4
+fi
+echo "Installed $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"). Permissions on: $(granted "$report" | tr '\n' ' ')"
+echo "Previous version: $save"

@@ -14,6 +14,7 @@ struct Request: Encodable, Sendable {
   var context: String?
   var ocr: String?
   var completed: [String]?
+  var lessons: [String]?
   var image: Data?
   var samples: Data?
   var rate: Double?

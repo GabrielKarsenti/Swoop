@@ -18,6 +18,7 @@ extension AppDelegate {
     session.refreshPermissions()
     let data: [String: Bool] = [
       "microphone": session.mic, "screen": session.screen, "accessibility": session.access,
+      "inputMonitoring": session.input, "fullDisk": session.fullDisk,
       "hotkeys": hotkeys.available, "hidden": !panel.isVisible,
       "autoApprove": session.autoApprove,
       "menu": item.isVisible, "tooltip": item.button?.toolTip != nil,
@@ -218,6 +219,11 @@ extension AppDelegate {
         return false
       }
       print("ChromeRouting=pass autoApproveSetting=\(session.autoApprove) noLaunch=true")
+      guard await checkLearning() else {
+        print("Learning failed")
+        return false
+      }
+      print("learning=pass")
     }
     print("PASS")
     return true
@@ -266,6 +272,52 @@ extension AppDelegate {
     session.failed = false
     hide()
     return shown && !box.panel.isVisible && box.message.isEmpty
+  }
+
+  /// Correct a mistake, then repeat it, using a temporary note and a recording executor.
+  private func checkLearning() async -> Bool {
+    let suite = "local.swoop.assistant.test." + UUID().uuidString
+    let note = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".md")
+    guard let prefs = UserDefaults(suiteName: suite) else { return false }
+    defer {
+      prefs.removePersistentDomain(forName: suite)
+      try? FileManager.default.removeItem(at: note)
+    }
+    prefs.set(note.path, forKey: "learningNote")
+    prefs.set(true, forKey: "neverLook")
+    var hits = 0
+    let sample = Session(preferences: prefs) { proposal, _ in
+      guard proposal.action == .open("com.google.Chrome") else { throw Problem("Wrong action.") }
+      hits += 1
+      return Outcome("Mock launch")
+    }
+    defer { sample.clear() }
+    sample.autoApprove = true
+    func say(_ text: String) async {
+      sample.prompt = text
+      sample.submit()
+      await sample.job?.value
+    }
+    await say("open zzqx")
+    guard sample.failed, hits == 0 else { return false }
+    // Closing the pill must not lose what is being corrected.
+    sample.clear()
+    await say("no I meant open google chrome")
+    guard !sample.failed, hits == 1, sample.result.contains("Learned.") else { return false }
+    await say("open zzqx")
+    guard !sample.failed, hits == 2 else { return false }
+    await say("when I say browser open google chrome")
+    guard !sample.failed, hits == 2, sample.notebook.lessons.shortcuts.count == 2 else {
+      return false
+    }
+    await say("browser")
+    guard hits == 3 else { return false }
+    await say("remember that I use Fusion for CAD")
+    guard sample.notebook.lessons.notes == ["I use Fusion for CAD"] else { return false }
+    await say("remember that my password is fixture")
+    guard sample.failed, sample.notebook.lessons.notes.count == 1 else { return false }
+    await say("forget that")
+    return sample.notebook.lessons.notes.isEmpty && hits == 3
   }
 
   /// Run the real parser, app lookup, proposal gate and queue against a

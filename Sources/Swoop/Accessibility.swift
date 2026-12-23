@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Policy
+import os
 
 extension AXUIElement {
   func attr(_ key: String) -> CFTypeRef? {
@@ -121,6 +122,24 @@ struct Target {
     AXUIElementSetMessagingTimeout(ax, 0.20)
     return ax
   }
+  private static let woken = OSAllocatedUnfairLock(initialState: Set<pid_t>())
+  /// Ask a browser or Electron app to describe its page. Others ignore the request.
+  func wake() {
+    guard Self.woken.withLock({ $0.insert(pid).inserted }) else { return }
+    let key = Sites.chromium.contains(bundle) ? "AXEnhancedUserInterface" : "AXManualAccessibility"
+    if AXUIElementSetAttributeValue(app, key as CFString, kCFBooleanTrue) == .success {
+      Thread.sleep(forTimeInterval: 0.6)
+    }
+  }
+  /// That request makes browsers animate window moves, so pause it while moving one.
+  func steady(_ move: () throws -> Void) rethrows {
+    let key = "AXEnhancedUserInterface" as CFString
+    let app = app
+    let enhanced = app.attr(key as String) as? Bool == true
+    if enhanced { _ = AXUIElementSetAttributeValue(app, key, kCFBooleanFalse) }
+    defer { if enhanced { _ = AXUIElementSetAttributeValue(app, key, kCFBooleanTrue) } }
+    try move()
+  }
   func window() throws -> AXUIElement {
     guard eligible, valid else { throw Problem("Select a supported app window first.") }
     guard AXIsProcessTrusted() else { throw Problem("Enable Accessibility in Permissions.") }
@@ -172,11 +191,12 @@ struct ViewState {
     var labels = [Found]()
     let start = ProcessInfo.processInfo.systemUptime
     if scan {
+      target.wake()
       var queue = [win]
       var seen = Set<AXUIElement>()
       var pos = 0
-      while pos < queue.count, pos < 950, interactive.count < 120,
-        ProcessInfo.processInfo.systemUptime - start < 2.3
+      while pos < queue.count, pos < 2600, interactive.count < 360,
+        ProcessInfo.processInfo.systemUptime - start < 3.2
       {
         try Task.checkCancellation()
         let el = queue[pos]
@@ -208,7 +228,7 @@ struct ViewState {
         if field { continue }
         let kids = el.attr("AXVisibleChildren") as? [AXUIElement] ?? []
         let children = kids.isEmpty ? (el.attr("AXChildren") as? [AXUIElement] ?? []) : kids
-        queue.append(contentsOf: children.prefix(min(150, max(0, 1600 - queue.count))))
+        queue.append(contentsOf: children.prefix(min(150, max(0, 3400 - queue.count))))
       }
     }
     entries = (interactive + labels).enumerated().map { n, item in

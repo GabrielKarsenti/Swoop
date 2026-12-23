@@ -20,11 +20,27 @@ extension Session {
     }
     expectedPID = target?.pid
     goal = text
+    learned = ""
+    let feedback = gate.committed == nil ? Feedback.parse(text) : nil
+    if feedback == nil { earlier = Earlier(text: text) }
     let id = begin("Working locally…")
     job = Task {
       do {
         try check(id)
         guard text.count <= 4000 else { throw Problem("Use at most 4,000 characters.") }
+        var text = text
+        if let feedback {
+          guard let corrected = try await learn(feedback, id: id) else {
+            goal = ""
+            end("Learned")
+            return
+          }
+          answered = false
+          text = corrected
+          goal = corrected
+        } else if gate.committed == nil {
+          text = notebook.lessons.expand(text)
+        }
         switch mode {
         case .ask: sequence = [.question(text)]
         case .guide: sequence = [.guide(text)]
@@ -72,7 +88,7 @@ extension Session {
       try check(id)
       guard let request else { continue }
       if case .plan = next, completed.count + 1 < Router.limit { sequence.append(next) }
-      switch request.decision.disposition(autoApprove: autoApprove) {
+      switch request.decision.disposition(autoApprove: autoApprove && !request.guess) {
       case .blocked: throw Problem("That action requires you to do it manually.")
       case .review:
         proposal = request
@@ -92,6 +108,12 @@ extension Session {
       }
     }
     if result.isEmpty && !completed.isEmpty { result = completed.joined(separator: " · ") }
+    earlier?.outcome = completed.isEmpty ? "Answered" : completed.joined(separator: ", ")
+    if !learned.isEmpty {
+      result += (result.isEmpty ? "" : "\n\n") + "Learned. " + learned
+      answered = true
+      learned = ""
+    }
     if share {
       share = false
       singleWindow = nil
@@ -165,18 +187,54 @@ extension Session {
   private func prepare(_ intent: Intent, current: Target?, id: UUID) async throws -> Proposal? {
     switch intent {
     case .app(let name):
-      let app = try await Task.detached { try AppInventory.resolve(name: name) }.value
-      return launch(app)
+      let found = await Task.detached {
+        let apps = AppInventory.installed()
+        let exact = AppChoice.matching(name, in: apps)
+        return exact.isEmpty ? AppChoice.matching(Sites.name(name), in: apps) : exact
+      }.value
+      try check(id)
+      guard found.count < 2 else { throw Problem("Multiple matching apps. Open one manually.") }
+      if let app = found.first { return launch(app) }
+      if let site = Sites.find(name) {
+        return try visit(site.url, in: site.browser ?? current?.bundle)
+      }
+      if let current, current.valid, current.eligible, access,
+        let item = try await inside(name, current: current, id: id)
+      {
+        return item
+      }
+      if let current, current.valid, current.eligible, access,
+        let item = try await spot(name, current: current, id: id)
+      {
+        return item
+      }
+      throw Problem(
+        "Couldn’t find “" + name + "” as an app, a site I know"
+          + (current.map { " or something in " + $0.name } ?? "") + ".")
+    case .within(let text):
+      if let current, current.valid, current.eligible, access,
+        let item = try await inside(text, current: current, id: id)
+      {
+        return item
+      }
+      if let current, current.valid, current.eligible, access,
+        let item = try await spot(text, current: current, id: id)
+      {
+        return item
+      }
+      guard completed.isEmpty, sequence.isEmpty else {
+        throw Problem(
+          "Couldn’t find “" + text + "” in " + (current?.name ?? "the front app") + ".")
+      }
+      return try await prepare(.question(text), current: current, id: id)
     case .action(.open(let bundle)):
       let app = try await Task.detached { try AppInventory.resolve(bundle: bundle) }.value
       return launch(app)
     case .action(.browse(let url)):
-      let browser = try AppInventory.browser(for: url)
-      return Proposal(
-        action: .browse(url), state: nil, title: "Open in " + browser.name, app: browser,
-        details: url.absoluteString)
+      return try visit(url, in: current?.bundle)
     case .question(let text):
-      let image = try await contextImage(current)
+      let image = try await contextImage(
+        current, look: Router.aboutScreen(text) && current?.eligible == true)
       let useHistory = image == nil && completed.isEmpty
       try await answer(
         text, id: id, context: useHistory ? recentQA : nil, image: image, current: current)
@@ -206,11 +264,16 @@ extension Session {
         try await guide(text, current: current, id: id)
         return nil
       }
-      return try await match(text, current: current, kind: .guide, id: id)
+      do { return try await match(text, current: current, kind: .guide, id: id) } catch is Problem
+      where looks && screen {
+        try check(id)
+        try await guide(text, current: current, id: id)
+        return nil
+      }
     case .focus(let text): return try await match(text, current: current, kind: .focus, id: id)
     case .press(let text): return try await match(text, current: current, kind: .press, id: id)
     case .readWindow(let text):
-      let image = try await contextImage(current)
+      let image = try await contextImage(current, look: true)
       var content = ""
       var state: ViewState?
       if image == nil {
@@ -253,6 +316,12 @@ extension Session {
     default: throw Problem("Unsupported command.")
     }
   }
+  func visit(_ url: URL, in bundle: String?) throws -> Proposal {
+    let browser = try AppInventory.browser(for: url, preferring: bundle)
+    return Proposal(
+      action: .browse(url), state: nil, title: "Open in " + browser.name, app: browser,
+      details: url.absoluteString)
+  }
   func launch(_ app: AppChoice, explicit: Bool = true) -> Proposal {
     Proposal(
       action: .open(app.bundle), state: nil, title: "Open " + app.name, app: app,
@@ -283,10 +352,12 @@ extension Session {
   {
     try check(id)
     status = "Answering on this Mac…"
-    let answer = try await model.call(
+    let shared = live || share
+    let answer = try await think(
       Request(op: "ask", text: text, context: context, ocr: image?.ocr, image: image?.png))
     try check(id)
-    if let current, let image { try image.validate(current) }
+    // An answer about one picture stays true after the window moves.
+    if shared, let current, let image { try image.validate(current) }
     answered = shown
     result = answer.text ?? ""
   }

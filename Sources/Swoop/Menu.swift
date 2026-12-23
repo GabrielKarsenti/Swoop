@@ -116,6 +116,12 @@ extension AppDelegate {
     { [weak self] in
       self?.session.quick.toggle()
     }
+    behavior.command("Look at my screen when needed", checked: session.looks, enabled: idle) {
+      [weak self] in
+      guard let self else { return }
+      self.session.looks.toggle()
+      if self.session.looks, !self.session.screen { self.session.requestScreen() }
+    }
     behavior.command("Stream voice commands", checked: session.streaming, enabled: idle) {
       [weak self] in
       self?.session.streaming.toggle()
@@ -149,7 +155,7 @@ extension AppDelegate {
         self?.session.requestScreen()
       }
     }
-    permissions.command("Full Disk Access…") { [weak self] in
+    permissions.command("Full Disk Access…", checked: session.fullDisk) { [weak self] in
       self?.session.privacy("AllFiles")
     }
     permissions.addItem(.separator())
@@ -159,6 +165,7 @@ extension AppDelegate {
     more.command("Space + S     Voice in an empty pill", enabled: false) {}
     more.command("Esc or ⌘ ⇧ X     Clear and hide", enabled: false) {}
     more.addItem(.separator())
+    more.command("What Swoop has learned…") { [weak self] in self?.session.notebook.open() }
     more.command("Check local models", enabled: idle) { [weak self] in
       self?.show()
       self?.session.diagnose()
