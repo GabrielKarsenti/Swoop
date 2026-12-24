@@ -11,7 +11,7 @@ This folder is Swoop’s memory. Swoop reads it before it acts, and rereads a no
 ## What Swoop is
 
 - **Swoop** · A voice assistant for this Mac. It lives in the menu bar as a small pill at the top of the screen · also: you, yourself, this app
-- **What Swoop can do** · Open apps, sites and projects, click, type while you talk, press keys, scroll, use menus, search, look things up, answer questions about the screen, and carry out longer tasks one step at a time · also: what can you do, help, abilities
+- **What Swoop can do** · Open apps, sites and projects, click, type while you talk, press keys, scroll, use menus, search, look things up, answer questions about the screen or a pasted picture, draw on the screen, teach an app step by step, watch a window, set reminders, and carry out longer tasks one step at a time · also: what can you do, help, abilities
 - **Swoop’s app** · Installed in the Applications folder inside your home folder
 - **Swoop’s memory** · This folder of plain notes · also: your memory, your notes
 
@@ -40,6 +40,14 @@ This folder is Swoop’s memory. Swoop reads it before it acts, and rereads a no
 - **Stop** · Say stop, or press Escape
 - **Fix a mistake** · Say scratch that, or no, I meant and the right words
 - **Change what is being written** · Say make this shorter, or reorganize this email. Swoop rewrites the text in the box and sends nothing
+- **Ask about a picture** · Copy it, open the pill, press Command V and ask. Up to four at once · also: paste, screenshot, image
+- **Learn an app** · Say show me how, or teach me. Swoop rings each thing and waits until you did it · also: lesson, walk me through, draw
+- **Get told when something happens** · Say tell me when, and what to look for. Swoop watches the window in front, and can do something afterwards · also: watch, wait, notify
+- **Reminders and later** · Say remind me in 20 minutes, or at 5 open an app. Cancel with stop watching or cancel my timer · also: timer, alarm, schedule
+- **Send a dictation** · End with send this prompt, or press enter
+- **Earlier requests** · Press the up arrow in an empty pill, or see Recent requests in the menu · also: history
+- **Change the shortcut** · Open Swoop with, in the menu
+- **Follow along** · Turn on Show me each step before doing it, under Controls in the menu
 - **Teach Swoop** · Say when I say this, do that. Or say what was wrong: Swoop fixes it and remembers
 - **Open this memory** · Say open your memory
 - **Learn a screen** · Say learn this screen. Swoop keeps a blurred picture with its buttons numbered
