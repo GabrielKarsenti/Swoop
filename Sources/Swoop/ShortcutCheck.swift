@@ -304,7 +304,7 @@ extension AppDelegate {
     }
     // Lines that can finish on one row do, and short ones stay in a small box.
     hide()
-    let sample = "- Full computer control for testing the app (9 min ago)\n- Short one"
+    let sample = "- Plan the picnic by the lake for everyone (9 min ago)\n- Short one"
     await open(sample, answered: true)
     guard box.panel.frame.width > PillLayout.answerWidth, box.height < 70, box.message == sample else {
       print("The box is \(box.panel.frame.size) with text \(box.height)")
@@ -730,8 +730,8 @@ extension AppDelegate {
     }
     await say("browser")
     guard hits == 3 else { return lost(4) }
-    await say("remember that I use Fusion for CAD")
-    guard sample.notebook.lessons.notes == ["I use Fusion for CAD"] else { return lost(5) }
+    await say("remember that I use Blender for 3D")
+    guard sample.notebook.lessons.notes == ["I use Blender for 3D"] else { return lost(5) }
     await say("remember that my password is fixture")
     guard sample.failed, sample.notebook.lessons.notes.count == 1 else { return lost(6) }
     await say("forget that")

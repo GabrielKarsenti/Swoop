@@ -118,8 +118,8 @@ func page(_ url: URL) -> String {
     return style + """
       <title>Inbox</title><nav><button onclick="document.getElementById('compose').hidden=false">Compose</button><br><a href='#inbox' onclick="document.title='Inbox';document.getElementById('list').hidden=false;document.getElementById('mail').innerHTML=''">Inbox 2 unread</a><br><a href='#starred' onclick="document.title='Starred'">Starred</a><br><a href='#sent'>Sent</a></nav>
       <main><input aria-label="Search mail" type=search size=50><div id=list>
-      <div role=row tabindex=0 onclick="go('Maya Chen','The lab report draft is attached. Can you check figure 3 before Friday?')">Maya Chen, Lab report draft, 9:14 PM</div>
-      <div role=row tabindex=0 onclick="go('Housing Office','Room selection opens January 8 at 9 AM.')">Housing Office, Room selection dates, 6:02 PM</div>
+      <div role=row tabindex=0 onclick="go('Maya Chen','The trip report draft is attached. Can you check figure 3 before Friday?')">Maya Chen, Lab report draft, 9:14 PM</div>
+      <div role=row tabindex=0 onclick="go('Travel Office','Room choice opens March 3 at 10 AM.')">Travel Office, Room choice dates, 6:02 PM</div>
       <div role=row tabindex=0 onclick="go('GitHub','Build passed.')">GitHub, Build passed, 4:40 PM</div></div><div id=mail></div>
       <div id=compose hidden><h3>New message</h3><input aria-label="To recipients"><input aria-label="Subject"><div contenteditable=true role=textbox aria-multiline=true aria-label="Message Body" style="border:1px solid #999;min-height:80px"></div><button onclick="sent('compose')">Send</button><button>Discard draft</button></div></main>
       <script>function sent(id){const t=document.querySelector('#'+id+' [role=textbox]').innerText;document.getElementById(id).innerHTML='Message sent';document.title='Sent: '+t.slice(0,90)}
@@ -148,7 +148,7 @@ func page(_ url: URL) -> String {
       """
   }
   if place.contains("canvas") {
-    return style + "<title>Dashboard</title><nav><a href='#'>Account</a><br><a href='#'>Dashboard</a><br><a href='#'>Calendar</a></nav><main><h1>Dashboard</h1><a href='#chem'>Chemistry 101</a><h2>To do</h2><p>Problem set 9, Chemistry 101, due December 26 at 11:59 PM</p></main>"
+    return style + "<title>Dashboard</title><nav><a href='#'>Account</a><br><a href='#'>Dashboard</a><br><a href='#'>Calendar</a></nav><main><h1>Dashboard</h1><a href='#clay'>Pottery 101</a><h2>To do</h2><p>Worksheet 9, Pottery 101, due March 12 at 5 PM</p></main>"
   }
   if place.contains("figma") {
     // Nothing here has a label, so it can only be used by looking.

@@ -5,7 +5,7 @@ set -euo pipefail
 cd "${0:A:h:h}"
 base="$HOME/Library/Application Support/Swoop"
 version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
-out="$base/share"
+out="${1:-$base/share}"
 folder="$out/Swoop $version"
 rm -rf "$folder"
 mkdir -p "$folder/Tools" "$folder/Swoop.app/Contents/"{Resources,MacOS}

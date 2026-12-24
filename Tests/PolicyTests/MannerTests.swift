@@ -182,16 +182,16 @@ private let note = """
 }
 
 @Test func sendThisPromptSends() {
-  let body = "Try to keep it as compact as possible."
+  let body = "Try to keep it as simple as you can."
   for end in [
-    "Send us prompt. Now send a prompt.", "Send this prompt.", "Send the prompt now.", "Okay, send this prompt.", "Now send it.", "Send it.",
+    "Send us prompt. And now send a prompt.", "Send this prompt.", "Send the prompt now.", "Okay, send this prompt.", "Now send it.", "Send it.",
     "Send prompt", "Sent this prompt.", "And now send this prompt.", "Hit send.", "Press enter.",
   ] {
     #expect(Polish.enter(body + " " + end) == (body, true), "\(end)")
     #expect(Ear.confirms("send this prompt") == .send)
   }
-  #expect(Polish.enter("Try to keep it as compact as possible, send this prompt.") == (body, true))
-  #expect(Polish.enter("Try to keep it as compact as possible and send this prompt.") == (body, true))
+  #expect(Polish.enter("Try to keep it as simple as you can, send this prompt.") == (body, true))
+  #expect(Polish.enter("Try to keep it as simple as you can and send this prompt.") == (body, true))
   #expect(Polish.enter("Send this prompt.") == ("", true))
   // Here the words are part of the message.
   for text in [

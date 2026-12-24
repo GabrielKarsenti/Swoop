@@ -126,7 +126,7 @@ private let vault = Vault(files: [
 @Test func swoopOnlyChangesItsOwnLines() throws {
   let date = try #require(ISO8601DateFormatter().date(from: "2026-12-24T18:00:00Z"))
   let section = Vault.places
-  // The person wrote where the prompt box is, so it stays.
+  // The user wrote where the prompt box is, so it stays.
   #expect(Vault.keep("Prompt box", detail: "top left", section: section, in: claude, at: date) == nil)
   #expect(Vault.keep("chat box", detail: "top left", section: section, in: claude, at: date) == nil)
   let moved = try #require(
@@ -182,7 +182,7 @@ private let whole = Vault(files: [
   for said in [
     "open Claude", "open Off Willow", "what is the capital of France", "where is Paris",
     "write a prompt that says where is my project", "what is this", "open Chrome",
-    "where is the library on campus",
+    "where is the library in town",
   ] {
     #expect(parse(said, front: bundle) == nil, "\(said)")
   }

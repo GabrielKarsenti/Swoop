@@ -16,7 +16,7 @@ private let day = Date(timeIntervalSince1970: 1_798_000_000)
   #expect(Look.name("Address and search bar", in: "com.google.Chrome") != nil)
   // People, chats, files, amounts and secrets never are.
   for label in [
-    "Maya Chen", "Lab report draft", "Call mom about dinner", "$1,204.18", "Conversation with Sam", "budget.xlsx",
+    "Maya Chen", "Trip report draft", "Call mom about dinner", "$1,204.18", "Conversation with Sam", "budget.xlsx",
     "Password", "Terminal", "maya@example.com", "", "12:41",
   ] { #expect(Look.name(label, in: messages) == nil, "\(label)") }
 }

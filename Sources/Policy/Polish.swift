@@ -316,7 +316,7 @@ public enum Polish {
     return a == b || (short.count > 2 && long.hasPrefix(short) && ["s", "es", "ed", "ing", "d", "t"].contains(String(long.dropFirst(short.count))))
   }
   /// People begin a phrase, stop and begin it again. The second try is the one they meant:
-  /// “if you hear, if you see right here” and “it cut off s cut off cuts off these lines”.
+  /// “if you bake, if you cook right there” and “it fold up s fold up folds up these maps”.
   static func restarted(_ said: [String]) -> [String] {
     var out = said
     var i = 0

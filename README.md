@@ -82,9 +82,9 @@ Start in **Auto**. These are command examples. App support depends on the curren
 | “Tell me when the export is done, then open the folder” | Watch that window while you do something else. See **Later**. |
 | “Remind me in 20 minutes to check the oven”, “At 5 open Zoom” | Say it or do it later. See **Later**. |
 | “What’s on my other display?” | Look at every display and the open windows, not only the front one. |
-| “Remember that my lab is on Thursdays” | Add a line to Swoop’s memory. |
+| “Remember that my swim class is on Thursdays” | Add a line to Swoop’s memory. |
 | “Open Messages” | Bring the app forward if it is already open. Otherwise open it through Spotlight. Return is pressed only when Spotlight’s selected result is that app. Otherwise Swoop closes Spotlight and opens the app directly. |
-| “Open my Canvas bookmark” | Find a bookmark by name in the browser’s Bookmarks menu. |
+| “Open my Recipes bookmark” | Find a bookmark by name in the browser’s Bookmarks menu. |
 | “How much usage do I have left in Claude?” | Work out which page has the answer, open it in the browser, read it and tell you. Battery, storage, time and macOS version are answered on the spot. |
 | “When I ask that, go to example.org” | Teach Swoop where an answer lives. It also remembers pages that worked. |
 | “Learn that” | After a request fails and you find wording that works, link the two. If both name the same thing, Swoop does this by itself. |
@@ -105,7 +105,7 @@ Start in **Auto**. These are command examples. App support depends on the curren
 | “What does this error mean?” or “What’s on my screen?” | Take one picture of the front window and answer from it. |
 | “No, I meant open Gmail” | Run the correction now and use it whenever you repeat the original request. |
 | “When I say inbox, open my Gmail inbox” | Save a shortcut. It also works as one step of a longer command. |
-| “Next time use Safari”, “Remember that I use Fusion for CAD” | Save a lesson for later requests. With Claude on, a correction is also acted on right away. |
+| “Next time use Safari”, “Remember that I use Blender for 3D” | Save a lesson for later requests. With Claude on, a correction is also acted on right away. |
 | “What have you learned?”, “Forget that” | Show what is saved, or remove the last thing saved. |
 | “Press Pause in Spotify in the background” | Press one button in an app that stays behind the others. The pointer, the keyboard and the front window don’t move. Swoop says what it saw change. |
 | “Type … in the password box and press sign in” | Fill in a password box, once **Type in password boxes** is on under **Access**. It shows only dots and never uses an ordinary text box. |
@@ -132,7 +132,7 @@ Hold Fn, talk and let go. Or tap Fn once, talk as long as you like and tap again
 **Dictate with Fn**, **Clean up what I dictate**, **Spell names like the screen and learn my fixes**, **Edit my phrases and styles…** and **Use the Mac’s mic with Bluetooth headphones** are under **Controls**.
 
 - **Sending by voice.** End with “press enter”, “send it”, “send this prompt” or “now send the prompt”, and Swoop sends what you wrote. Those words are never typed. Saying it twice is fine.
-- **Changing your mind.** “If you hear, if you see right here” becomes “if you see right here”. Swoop keeps the version you ended on.
+- **Changing your mind.** “If you bake, if you cook right there” becomes “if you cook right there”. Swoop keeps the version you ended on.
 
 ## Pictures you paste
 

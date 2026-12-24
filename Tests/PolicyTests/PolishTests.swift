@@ -196,13 +196,13 @@ import Testing
 
 @Test func falseStartsKeepTheSecondTry() {
   for (said, meant) in [
-    ("Also if you hear, if you see right here.", "Also if you see right here."),
-    ("Also if you hear. If you see right here.", "Also if you see right here."),
+    ("Also if you bake, if you cook right there.", "Also if you cook right there."),
+    ("Also if you bake. If you cook right there.", "Also if you cook right there."),
     ("When I open, when I close the window it stops", "When I close the window it stops"),
-    ("I don't like how like it cut off s cut off cuts off these lines.", "I don't like how it cuts off these lines."),
-    ("so that it it'll like go based off of that image", "So that it'll go based off of that image"),
-    ("I it want to do another chat", "I want to do another chat"),
-    ("So like I if I copy an image it works", "If I copy an image it works"),
+    ("I don't like how like it fold up s fold up folds up these maps.", "I don't like how it folds up these maps."),
+    ("so that it it'll like move based off of that map", "So that it'll move based off of that map"),
+    ("I it want to buy another lamp", "I want to buy another lamp"),
+    ("So like I if I water a plant it grows", "If I water a plant it grows"),
     ("we should we should leave now", "We should leave now"),
   ] { #expect(Polish.basic(said) == meant, "\(said)") }
 }
@@ -221,12 +221,12 @@ import Testing
 
 @Test func emptyLikesGoAndRealOnesStay() {
   for (said, meant) in [
-    ("just to like be able to help it", "Just to be able to help it"),
-    ("I wanted to like kind of finish its thought", "I wanted to kind of finish its thought"),
-    ("I wanted to do like like some auto organization work", "I wanted to do some auto organization work"),
-    ("So once it's done, like it still has that box open.", "So once it's done, it still has that box open."),
-    ("Also do it so like once it's done we stop", "Also do it so once it's done we stop"),
-    ("Like if you see where it says like full control, tell me", "If you see where it says full control, tell me"),
+    ("just to like be able to reach it", "Just to be able to reach it"),
+    ("I wanted to like kind of finish the fence", "I wanted to kind of finish the fence"),
+    ("I wanted to do like like some garden work", "I wanted to do some garden work"),
+    ("So once it's dry, like it still has that old smell.", "So once it's dry, it still has that old smell."),
+    ("Also set it so like once it's full we stop", "Also set it so once it's full we stop"),
+    ("Like if you see where it says like wet paint, tell me", "If you see where it says wet paint, tell me"),
   ] { #expect(Polish.basic(said) == meant, "\(said)") }
   for text in [
     "I like it.", "I would like to go.", "It looks like if we wait it works.", "Do it like I showed you.", "Make it like in the screenshot.",

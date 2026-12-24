@@ -160,7 +160,7 @@ import Testing
   func teaches(_ said: String, _ command: String) -> Bool {
     Lessons.teaches(said, command) { names.contains(Rules.normal($0)) }
   }
-  // What happened on December 23: “Claude” was heard as “cloud”.
+  // “Claude” can be heard as “cloud”.
   #expect(!teaches("open chatgpt", "go to cloud instead"))
   #expect(!teaches("open chatgpt", "open Claude"))
   #expect(!teaches("scroll down", "open Claude"))
@@ -184,7 +184,7 @@ import Testing
 
 @Test func bigSitesAreFineAndLookalikesAreNot() {
   func may(_ text: String) -> Bool { Move.mayVisit(URL(string: text)!, said: "find me a flight", known: []) }
-  #expect(may("https://www.kayak.com/flights/RDU-BOS/2027-01-01?sort=price_a"))
+  #expect(may("https://www.kayak.com/flights/DEN-SEA/2027-01-01?sort=price_a"))
   #expect(may("https://en.wikipedia.org/wiki/Boston") && may("https://weather.com/today"))
   for text in [
     "https://kayak.com.example.net/x", "https://notkayak.com/", "https://evil.example/?q=secret",
@@ -194,12 +194,12 @@ import Testing
 
 @Test func findsTheRowThatWasMeant() {
   let list = [
-    Control(1, "AXButton", "Compose"), Control(2, "AXRow", "Maya Chen, Lab report draft, 9:14 PM"),
-    Control(3, "AXStaticText", "Maya Chen"), Control(4, "AXRow", "Housing Office, Room selection dates"),
-    Control(5, "AXRow", "Study group, Room change"),
+    Control(1, "AXButton", "Compose"), Control(2, "AXRow", "Maya Chen, Trip report draft, 9:14 PM"),
+    Control(3, "AXStaticText", "Maya Chen"), Control(4, "AXRow", "Travel Office, Room choice dates"),
+    Control(5, "AXRow", "Chess club, Room change"),
   ]
   #expect(Rules.row("the one from maya", in: list) == 2)
-  #expect(Rules.row("the email about room selection", in: list) == 4)
+  #expect(Rules.row("the email about room choice", in: list) == 4)
   // Two rows mention a room, and nothing mentions a dentist.
   #expect(Rules.row("the one about the room", in: list) == nil)
   #expect(Rules.row("the one from the dentist", in: list) == nil && Rules.row("the one", in: list) == nil)
@@ -225,7 +225,7 @@ import Testing
 @Test func offlineRowsMatchTheNameAndNotTheVerb() {
   let inbox = [
     Control(1, "AXLink", "Sent"),
-    Control(2, "AXRow", "Maya Chen, Lab report draft, 9:14 PM"),
+    Control(2, "AXRow", "Maya Chen, Trip report draft, 9:14 PM"),
     Control(3, "AXRow", "GitHub, Build passed, 4:40 PM"),
   ]
   #expect(Rules.row("whatever maya sent me", in: inbox) == 2)

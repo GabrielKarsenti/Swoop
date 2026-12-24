@@ -25,7 +25,7 @@ import Testing
     "write a prompt that says make it blue, but let me check it first", "reply to Maya and wait for me",
     "write the email, I’ll send it myself", "write her back but show me before you send it",
     "write the reply and send it when I say so", "write it up without sending it",
-    "can you draft an email to my professor asking for an extension", "if she says yes send it",
+    "can you draft an email to my manager asking for a day off", "if she says yes send it",
   ] {
     #expect(Consent.read(said).verdict == .hold, "\(said)")
   }
@@ -63,12 +63,12 @@ import Testing
     ("text my mom I'll be home at six", .send),
     ("shoot ben a text saying lunch at noon", .send),
     ("tell maya on messages that I'm outside", .ask),
-    ("go ahead and send an email to the housing office asking when room selection opens", .send),
-    ("write an email to the housing office asking when room selection opens", .ask),
-    ("email the housing office asking when room selection opens then send it", .send),
+    ("go ahead and send an email to the travel office asking when room choice opens", .send),
+    ("write an email to the travel office asking when room choice opens", .ask),
+    ("email the travel office asking when room choice opens then send it", .send),
     ("write it out and send it off", .send),
     ("write up a reply and just send it", .send),
-    ("draft an email to the housing office", .hold),
+    ("draft an email to the travel office", .hold),
     ("draft up a text to maya", .hold),
     ("make a draft of a reply to maya", .hold),
     ("write a rough draft reply to maya", .hold),

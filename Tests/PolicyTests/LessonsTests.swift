@@ -25,7 +25,7 @@ import Testing
   ] {
     #expect(Feedback.parse(text) == .note(text, last: true), "\(text)")
   }
-  #expect(Feedback.parse("remember that I use Fusion for CAD") == .note("I use Fusion for CAD", last: false))
+  #expect(Feedback.parse("remember that I use Blender for 3D") == .note("I use Blender for 3D", last: false))
   #expect(Feedback.parse("always keep answers short") == .note("always keep answers short", last: false))
   #expect(Feedback.parse("what have you learned?") == .recall)
   #expect(Feedback.parse("forget that") == .forget)
@@ -104,7 +104,7 @@ import Testing
   for text in ["my pin is 1234", "card 4111 1111 1111 1111", "ssn 123-45-6789"] {
     #expect(!Lessons.savable(text), "\(text)")
   }
-  #expect(Lessons.savable("My class is BIO 101 at 10:15 on 2026-12-22"))
+  #expect(Lessons.savable("My swim class is at 10:15 on 2027-01-15"))
 }
 
 @Test func editingKeepsEveryOtherLine() {

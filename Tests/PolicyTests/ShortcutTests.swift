@@ -264,7 +264,7 @@ private let left = chord.union(ShortcutFilter.leftCommand)
 }
 
 @Test func theClipboardKnowsWordsFromPictures() {
-  for text in [nil, "", " \n", "https://example.com/cat.png?w=200", "Screenshot 2026-12-23 at 10.02.11.png", "file:///Users/me/cat.jpg"] {
+  for text in [nil, "", " \n", "https://example.com/cat.png?w=200", "Screenshot 2027-01-15 at 09.41.00.png", "file:///Users/me/cat.jpg"] {
     #expect(Clip.prefersImage(over: text), "\(text ?? "nothing")")
   }
   for text in ["Buy milk", "See https://example.com/cat.png", "Name\tPrice\nMilk\t2", "notes.txt"] {

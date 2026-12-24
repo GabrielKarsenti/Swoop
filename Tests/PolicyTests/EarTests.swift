@@ -42,13 +42,13 @@ private func ear() -> Ear {
   #expect(ear.typing)
 }
 
-@Test func theRequestAsItWasSaid() {
+@Test func aRequestSaidInOneGo() {
   var ear = ear()
   let events = say(
-    &ear, "open claude and write into the prompt write a prompt that says that swoop should be faster")
+    &ear, "open claude and write into the prompt write a prompt that says that the page should be faster")
   #expect(events.contains(.early([.app("claude")])))
   #expect(events.contains(.write([], field: "prompt")))
-  #expect(typed(events) == "Swoop should be faster")
+  #expect(typed(events) == "The page should be faster")
 }
 
 @Test func typingContinuesAcrossPausesUntilTold() {
@@ -106,7 +106,7 @@ private func ear() -> Ear {
   #expect(say(&sender, "send it") == [.doneTyping, .yes(.send)])
   #expect(say(&ear, "open chrome") == [.doneTyping, .command("open chrome", done: [])])
   _ = say(&ear, "type hello again")
-  #expect(typed(say(&ear, "swoop should be faster")) == " Swoop should be faster")
+  #expect(typed(say(&ear, "the page should be faster")) == " the page should be faster")
   #expect(say(&ear, "swoop scroll down") == [.doneTyping, .command("scroll down", done: [])])
   _ = say(&ear, "type hello again")
   #expect(
@@ -239,7 +239,7 @@ private func ear() -> Ear {
     #expect(Places.find(text) == nil, "\(text)")
   }
   #expect(Places.find("when is my next class")?.url.host == "calendar.google.com")
-  #expect(Places.find("what did my professor email me")?.url.host == "mail.google.com")
+  #expect(Places.find("what did my manager email me")?.url.host == "mail.google.com")
   #expect(Places.find("when does my package arrive")?.url.host == "mail.google.com")
   // Searching the web can't answer a question about the user's own account.
   let bank = "how much money is in my checking account"
@@ -274,15 +274,15 @@ private func ear() -> Ear {
 @Test func routesAndMissesLiveInTheNote() throws {
   let now = Date(timeIntervalSince1970: 1_798_000_000)
   let page = try #require(URL(string: "https://claude.ai/settings/usage"))
-  var note = Lessons.add(miss: "open my school page", reason: "Couldn’t find it", to: Lessons.template, at: now)
+  var note = Lessons.add(miss: "open my recipe page", reason: "Couldn’t find it", to: Lessons.template, at: now)
   note = Lessons.add(miss: "how much usage do I have left in Claude", reason: "No answer", to: note, at: now)
   #expect(Lessons(markdown: note).misses.count == 2)
   note = Lessons.add(route: .init(question: "how much usage do I have left in Claude", url: page), to: note, at: now)
   let lessons = Lessons(markdown: note)
-  #expect(lessons.misses == ["open my school page"])
+  #expect(lessons.misses == ["open my recipe page"])
   #expect(lessons.route(for: "how much Claude usage is left") == page)
   #expect(lessons.route(for: "how much milk is left") == nil)
-  #expect(Lessons(markdown: Lessons.solve("Open my school page", in: note)).misses.isEmpty)
+  #expect(Lessons(markdown: Lessons.solve("Open my recipe page", in: note)).misses.isEmpty)
   // Searches and long identifiers are never kept.
   #expect(Lessons.page(URL(string: "https://www.google.com/search?q=private")!) == nil)
   #expect(Lessons.page(URL(string: "https://claude.ai/settings/usage?session=abc")!) == page)
