@@ -23,6 +23,7 @@ struct Request: Encodable, Sendable {
   var image: Data?
   var samples: Data?
   var rate: Double?
+  var quick: Bool?
 }
 struct Reply: Decodable, Sendable {
   var id: Int?

@@ -101,7 +101,7 @@ public struct Vault: Sendable {
     }
     return Note(name: name, folder: parts.joined(separator: "/"), header: header, facts: facts)
   }
-  private static func fact(_ line: String, note: String, section: String) -> Fact? {
+  static func fact(_ line: String, note: String, section: String) -> Fact? {
     var body = line
     if let mark = body.range(of: #"^(?:[-*+]|\d+[.)])\s+(?:\[[ x]\]\s+)?"#, options: .regularExpression)
     {
@@ -265,7 +265,9 @@ public struct Vault: Sendable {
     var used = Set<String>()
     func add(_ fact: Fact) {
       let title = fact.note + (fact.section.isEmpty ? "" : " › " + fact.section)
-      let line = "- [" + title + "] " + fact.text
+      // The exact spot only means something to Swoop, and only in a window of that size.
+      let seen = fact.section == Self.looks && fact.parts.count > 1
+      let line = "- [" + title + "] " + (seen ? fact.name + " · " + fact.parts[1] : fact.text)
       guard size + line.count < limit, used.insert(line).inserted else { return }
       lines.append(line)
       size += line.count + 1
@@ -383,7 +385,7 @@ public struct Vault: Sendable {
     let wanted = Set(Self.tokens(thing))
     guard !wanted.isEmpty, let note = note(bundle: bundle) else { return nil }
     let near = note.facts.filter { fact in
-      fact.section == Self.places
+      [Self.places, Self.looks].contains(fact.section)
         && fact.names.contains { name in
           let own = Set(Self.tokens(name))
           return !own.isEmpty && (own == wanted || (own.count > 1 && own.isSubset(of: wanted)))

@@ -16,7 +16,7 @@ Short recipes. Each line is a request and the steps for it.
 - **Check how much Claude is left** · Go to https://claude.ai/settings/usage in Chrome and read the numbers · also: Claude usage
 - **Go to Gmail** · Open Chrome, then go to https://mail.google.com · also: check my email
 - **Open a bookmark** · In Chrome, use the bookmarks bar at the top · also: bookmarks bar
-- **Write a text message** · Open Messages, pick the person, type in the box at the bottom. Wait for “send it” · also: text someone, iMessage
+- **Write a text message** · Open Messages, pick the person, type in the box at the bottom. Send it when the request said to, otherwise show it first · also: text someone, iMessage
 - **Search in an app** · Press Command F, then type · also: find on this page
 - **New tab** · In Chrome, press Command T
 - **Reopen a closed tab** · In Chrome, press Command Shift T

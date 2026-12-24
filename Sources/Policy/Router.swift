@@ -7,6 +7,8 @@ public enum Intent: Equatable, Sendable {
   /// Something in the front app. Answered as a question when nothing there matches.
   case within(String)
   case focus(String)
+  /// A keyboard shortcut the user named, such as “press Command N”.
+  case key(Key)
   case guide(String)
   case selected(String, replace: Bool)
   case readWindow(String)
@@ -242,7 +244,9 @@ public enum Router {
       start.start < words.count
     else { return nil }
     // Typed requests keep their own capitals and punctuation.
-    let body = words[start.start...].joined(separator: " ")
+    var text = Array(words[start.start...])
+    if let last = Dictation.signoff(text) { text = Dictation.trimmed(text, by: last.words) }
+    let body = text.joined(separator: " ")
     let plain = body.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”"))
     guard !plain.isEmpty, plain.count <= 1200, ActionPolicy.clean(plain) else {
       throw RoutingError("Insert a single line of up to 1,200 characters.")
@@ -356,6 +360,7 @@ public enum Router {
     if let name = after(["focus on ", "focus ", "select field ", "click into "], text) {
       return .focus(name)
     }
+    if let name = after(["press ", "hit "], text), let key = Key(spoken: name) { return .key(key) }
     if let name = after(
       ["click on ", "click ", "press ", "tap ", "switch to the tab ", "switch to tab "], text)
     {
@@ -397,6 +402,8 @@ public enum Router {
     {
       return .within(text)
     }
+    // “Outlook in my Google Chrome”: naming the place is enough.
+    if phrase.split(separator: " ").count <= 8, Sites.find(text)?.browser != nil { return .app(text) }
     return .question(text)
   }
 }

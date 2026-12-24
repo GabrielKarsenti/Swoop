@@ -1,15 +1,15 @@
-# Swoop 3.0
+# Swoop 3.1
 
-Swoop is a voice assistant for the Mac in `~/Applications/Swoop.app`. It starts hidden behind the paper plane. There is no login item, persistent chat window, wake word or automatic screen sharing. The mic is off until you turn it on, and then stays on until you turn it off. The 240 × 36 point pill opens below the icon. Drag its empty surface to move it. Hide and reopen to return to the icon.
+Swoop does two jobs in one free app. It is an assistant that works your Mac by voice, like Skydive, and a dictation tool that types what you say into any app, like Wispr Flow. It lives in `~/Applications/Swoop.app` and starts hidden behind the paper plane. There is no login item, persistent chat window, wake word or automatic screen sharing. **Fn types what you say. Fn + Control does what you say.** The mic is off until you turn it on, and then stays on until you turn it off. The 240 × 36 point pill opens below the icon and grows, up to 380 points wide and then onto more lines, so nothing you type or it says is cut off. Drag its empty surface to move it. Hide and reopen to return to the icon.
 
 Most commands run entirely on this Mac. Harder requests go to Claude through the Claude command-line tool, signed in with your own plan. See **What goes to Claude** below, including how to turn it off.
 
 ## How it works
 
-1. **Ears.** Two local speech models listen. The larger one rereads the current sentence about six times a second, so words appear as you say them and get corrected at the end of the sentence.
+1. **Ears.** Two local speech models listen. The larger one rereads the current sentence up to ten times a second, so words appear as you say them and get corrected at the end of the sentence.
 2. **Quick path.** Commands Swoop already understands, such as opening an app, a project or a bookmark, run at once from rules and memory.
 3. **Memory.** Plain notes say what Swoop is, where your projects are, where to look for answers and where things sit in each app. You can edit them in Obsidian or any editor.
-4. **Claude.** For anything looser, Swoop sends the request, the memory that fits it and a list of what the front window shows. Claude replies with steps. Swoop checks each one against its own rules, does it, looks again and repeats, up to 24 rounds.
+4. **Claude.** For anything looser, Swoop sends the request, the memory that fits it and a list of what the front window shows. Claude replies with steps. Swoop checks each one against its own rules, does it, looks again and repeats, up to 60 rounds. It stops sooner when nothing works. Steps that worked once can run without Claude the next time.
 5. **Offline.** Without Claude, the local Qwen model and the rules carry on with simpler requests.
 
 ## Start here
@@ -19,9 +19,14 @@ Most commands run entirely on this Mac. Harder requests go to Claude through the
 | Right Command + Shift + S | Open the pill for typing or refocus it. Global use needs Accessibility. |
 | Escape, either Command + Shift + X or the upper-left × | Stop, clear and hide while the pill is open. With global shortcuts available, these keys also work from another app. While the mic is on beside another app, press Escape twice within a second. One Escape goes to that app. |
 | Space + S in the empty focused pill, or the mic button | Turn the mic on. It stays on through as many requests as you like. Use again to turn it off, or say “stop listening”. |
+| Hold Fn (🌐) | Dictate into any app. Let go and the cleaned-up text appears at the cursor. See **Dictation with Fn**. |
+| Tap Fn | The same, hands-free. Tap again to finish, or press Escape to throw it away. |
+| Fn + Control | Say what to do, from any app. With text selected, say how to change it. Otherwise it is a normal request. |
+| Control + Command + V | Type the last dictation again |
 | Say “stop” | Stop the current action. The mic stays on. |
 | Space + E in the empty focused pill | Stop, clear and hide |
 | Return | Submit typed input |
+| Type while Swoop is working | The pill always takes typing. Return adds to the request or changes it, “stop” ends it, and an answer goes to whatever Swoop asked. Steps wait while you type. |
 | Read an answer | Answers drop down in a box below the pill, up to 320 points tall. Scroll for more, or select text and press Command + C. Short action results stay in the pill. Longer results and errors use the box too. |
 | Type again, use the shortcut again or hide the pill | Remove the answer. Nothing is saved. |
 | Click the paper plane | Open or hide without the global shortcut |
@@ -38,23 +43,36 @@ Start in **Auto**. These are command examples. App support depends on the curren
 | --- | --- |
 | “Open Claude and write a prompt that says make the button blue” | Open Claude first, find the prompt box, then type your words as you say them. Pause and keep going. Say “scratch that”, “clean that up” or “stop typing”. |
 | “Write a prompt in my current Claude” | Find the open Claude window and its prompt box from memory, then type what you say next. |
-| “Send it” | Show the text, count down three seconds and press Return. Say “stop” to cancel. Nothing is sent without these words. “Delete it” works the same way. |
+| “Reply to Maya that I’ll be there and send it” | Write it, show it, count down three seconds and send. Saying “send it” in the request is the approval. “Text Maya that …” counts too. Say or type “stop” to cancel. |
+| “Write a prompt that says make the button blue and send it” | The ending is for Swoop, not part of the text. It types “make the button blue”, counts down and sends. “… but don’t send it yet” is cut off the same way, and then it waits. |
+| “Draft a reply to Maya” | Write it and leave it. Nothing is sent until you say or type “send it”. |
+| “Reply to Maya” | You said neither, so Swoop shows the text and asks. |
+| “Send it” | Send what is written in the front window, after the same countdown. |
+| “Delete the note about soup”, “Buy the blue notebook”, “Install the update” | You asked for it, so Swoop shows what it is about to do, counts down and does it. A payment shows the price and counts down six seconds. |
+| “Do it”, “delete it” | Go ahead with something you didn’t ask for by name. Swoop shows it first. |
+| “In Terminal, run git status” | Type the command, show it, count down and run it. |
 | “Write a prompt about a budget app” | Swoop writes it and puts it in the prompt box. |
 | “Read the email from Maya and draft a reply” | Work through several steps: open it, read it, press Reply and type. The draft waits for “send it”. |
-| “Actually, make it shorter” | Change course while Swoop is working. |
+| “Learn this screen” or “show me what Messages looks like” | Keep a blurred picture of the front window with its buttons numbered, or open it. |
+| “Actually, make it shorter” | Change course while Swoop is working, by voice or by typing. |
+| “Reorganize this email”, “Make this shorter” | Rewrite the text in the box you are writing in. Only what you asked for changes, and nothing is sent. Press Command Z to get the old text back. |
+| “No, that’s not how I sign off. I use Best Regards” | Fix it now and remember it for next time. |
+| “Chat with support here and get me a refund. Keep going until I say stop” | Hold a live chat from start to finish. See **Live chats**. |
+| “Outlook in my Google Chrome” | Open a site in the browser you name. |
 | “Where is my website project?”, “Open its GitHub” | Answer from the Projects note, or open the folder, GitHub page or website listed there. |
 | “Where’s the prompt box?” | Point to it. |
 | “Remember that my lab is on Thursdays” | Add a line to Swoop’s memory. |
-| “Open Messages” | Open apps through Spotlight. Return is pressed only when Spotlight’s selected result is that app. Otherwise Swoop closes Spotlight and opens the app directly. |
+| “Open Messages” | Bring the app forward if it is already open. Otherwise open it through Spotlight. Return is pressed only when Spotlight’s selected result is that app. Otherwise Swoop closes Spotlight and opens the app directly. |
 | “Open my Canvas bookmark” | Find a bookmark by name in the browser’s Bookmarks menu. |
 | “How much usage do I have left in Claude?” | Work out which page has the answer, open it in the browser, read it and tell you. Battery, storage, time and macOS version are answered on the spot. |
 | “When I ask that, go to example.org” | Teach Swoop where an answer lives. It also remembers pages that worked. |
-| “Learn that” | After a request fails and you find wording that works, link the two. |
+| “Learn that” | After a request fails and you find wording that works, link the two. If both name the same thing, Swoop does this by itself. |
+| “Press Command N” | Press a shortcut. |
 | “Open Finder then move it left” | Swoop resolves the app, checks the front window and verifies its new position. |
 | “Put Finder and Notes side by side” | Arrange both apps in four steps. Each needs a regular movable window. |
 | “Restore window” | Return the last moved window to its earlier frame if it still matches. |
 | “Scroll down then move the window to the right” | The first scroll can start while speech is still in progress. |
-| “Open Chrome and open my Gmail inbox” | Open common web apps by name: Gmail, Google Calendar, Drive, Docs, Sheets, Slides, Maps and Photos, YouTube, GitHub, LinkedIn, Reddit, Wikipedia, Netflix and Amazon. An installed app with that name wins. Swoop keeps using the browser already in front, or the one you name. |
+| “Open Chrome and open my Gmail inbox” | Open common web apps by name: Gmail, Google Calendar, Drive, Docs, Sheets, Slides, Maps and Photos, Outlook, YouTube, GitHub, LinkedIn, Reddit, Wikipedia, Netflix, Amazon and about 30 more. An installed app with that name wins. Swoop keeps using the browser already in front, or the one you name. |
 | “Open Starred”, “Compose a new email”, “Play” | If a name is not an app or a known site, look for a matching control in the front app. It must share a word with your request. After an earlier step, Swoop waits up to six seconds for the page to load. |
 | “Click Documentation” or “Focus Search” | Match a unique labeled control in a Mac app or an accessible web page. |
 | “New tab”, “Go back”, “Next tab”, “Zoom in” | Choose an enabled, uniquely named menu item. English menu titles are required. |
@@ -66,11 +84,40 @@ Start in **Auto**. These are command examples. App support depends on the curren
 | “What does this error mean?” or “What’s on my screen?” | Take one picture of the front window and answer from it. |
 | “No, I meant open Gmail” | Run the correction now and use it whenever you repeat the original request. |
 | “When I say inbox, open my Gmail inbox” | Save a shortcut. It also works as one step of a longer command. |
-| “Next time use Safari”, “Remember that I use Fusion for CAD” | Save a lesson for later requests. |
+| “Next time use Safari”, “Remember that I use Fusion for CAD” | Save a lesson for later requests. With Claude on, a correction is also acted on right away. |
 | “What have you learned?”, “Forget that” | Show what is saved, or remove the last thing saved. |
 | “Ask how does a heat pump work?” | Send a question to the local Qwen model. Use Ask to keep every request conversational. |
 
 **Modes** are available from the right-click menu. Auto handles commands and questions. Ask answers locally. Guide only highlights. Assist tries to match unmatched requests to labeled controls. Steps can ask Qwen to select a next action from the available list. A sequence supports up to 12 actions. The planner rechecks the window after each step and stops on repeated suggestions. Model-selected steps follow the same auto-approval setting as other supported actions. A press or scroll reports delivery, which does not establish the intended result. Stop prevents future steps and cannot undo work already performed.
+
+## Dictation with Fn
+
+Hold Fn, talk and let go. Or tap Fn once, talk as long as you like and tap again. Swoop types what you said at the cursor in whatever app you are using. It is free, has no word limit and runs entirely on this Mac.
+
+- **Cleanup.** Um, uh, yeah, “you know” and a filler “like” go, and so do repeated words and false starts. “Tuesday, no wait, Wednesday” becomes “Wednesday”. If you change the order while talking, the text comes out in the order you settled on. Say “comma”, “new line” or “new paragraph” for layout. Days, numbers, names and layout go by rules. The rest goes to Apple’s on-device model, which needs macOS 26 with Apple Intelligence on. Without it you get the rules alone.
+- **Your words stay yours.** Swoop checks the model’s text against what you said. If it answers you, drops a point, changes who does what, loses a “not” or shuffles things, Swoop asks once more, then tries single sentences, and otherwise keeps your own words. After five seconds it stops waiting and uses the rules. It can still get something wrong, so read important text before you send it.
+- **Change text by voice.** Select text and hold Fn + Control: “make it shorter”, “more polite”, “turn this into a list”, “translate this into Spanish”. The result replaces the selection, and Command + Z brings the old text back. Plain Fn does this too when what you say is clearly an instruction, such as “make this shorter”. Check translations, since the on-device model can pick a wrong word.
+- **Lists.** “One, slides. Two, the demo. Three, the adapter” comes out as a numbered list. “Bullet point …” makes bullets.
+- **Phrases and styles.** The Dictation note holds text you use often, so “insert my sign off” can type your whole sign-off. It also sets a style for each app: formal, casual without the last period, or very casual without capitals.
+- **Other languages.** The speech model also writes other European languages. Those are typed as heard, without the cleanup.
+- **Names.** Swoop spells names the way they appear in the window you are typing in. If you correct a name after a dictation, it adds your spelling to the Words note. Names in the Words note are spelled your way. A misheard form that is also a real word, such as “claw”, is only corrected where a name has to be, as in “ask claw”.
+- **Where it types.** At the cursor, also in Terminal, where new lines are left out so nothing runs. Never in password tools or password fields. With no text box in front, the text is copied and shown in a box so you can paste it. It sends nothing unless you end with “press enter”. Then it counts down three seconds and presses Return, and Escape stops it.
+- **Other apps that use Fn.** While Wispr Flow is running, Swoop leaves Fn alone. Quit it and Swoop takes over. If the emoji window opens when you press Fn, choose **Do Nothing** for “Press 🌐 key to” in System Settings → Keyboard.
+- **Microphone.** With Bluetooth headphones, Swoop listens through the Mac’s own mic, which is clearer and keeps your music from dropping in quality.
+- **Privacy.** Dictations aren’t saved and nothing leaves the Mac. The only things kept are name spellings you corrected. The last dictation stays in memory until the next one or until Swoop quits, for **Copy last dictation**.
+
+**Dictate with Fn**, **Clean up what I dictate**, **Spell names like the screen and learn my fixes**, **Edit my phrases and styles…** and **Use the Mac’s mic with Bluetooth headphones** are under **Controls**.
+
+## Live chats
+
+Ask Swoop to chat with someone for you, such as a store’s support chat. It opens the chat, writes, waits for the answer, replies and carries on. It has no time or step limit and ends when you say or type “stop”, or when the chat’s window closes.
+
+- **Sending.** Asking for the chat covers the messages in that one chat, so they go out without “send it”. The first message counts down three seconds. In apps for writing to people you know, such as Messages, Slack or Instagram, you have to ask clearly, for example “keep replying for me until I say stop”. Everything outside the chat follows the usual rules for sending. With auto-approval off, each message waits for you.
+- **Your part.** Type or say an update at any time. When Swoop needs a fact it doesn’t have, it plays a sound, asks you in the pill and tells the other side to wait. It never makes up a number: any number of four or more digits has to come from you, your memory notes or the chat. A year is the exception.
+- **Left to you.** Passwords and codes, always. ID, card and account numbers go out only if you gave them. Payments, transfers, trades, agreeing to terms and changes to an account need your own words for exactly that, otherwise Swoop asks.
+- **Honesty.** Asked whether it is a person or you, Swoop says it is an assistant writing for you.
+- **While it waits.** Swoop reads the chat on this Mac and calls Claude only when something new appears or you say something. New messages then go to Claude, with codes and account numbers from the other side hidden. You can use other apps. When Swoop has a reply, it waits for a pause, goes to the chat, sends it and brings you back. The chat’s tab has to stay selected in its window.
+- **Limits.** The Mac stays awake during a chat. Closing the lid, locking the screen or quitting Swoop ends it. If Claude can’t be reached, Swoop waits and carries on when it can.
 
 ## Memory
 
@@ -83,39 +130,59 @@ Swoop’s memory is a folder of Markdown notes. The first launch creates it from
 | Where to Look | Which app or page answers a question |
 | How To | Steps for common jobs |
 | Words | Names that get misheard, and what they should be |
-| Apps | One note per app: where things sit and its shortcuts |
+| Dictation | Phrases that type longer text, and a writing style for each app |
+| Apps | One note per app: what it looks like, where things sit and its shortcuts |
+| Sites | One note per well-known website, once Swoop has learned it |
+| Pictures | Every picture on one page |
 
-Each line starts with a bold name, then the detail, then `also:` and other names for it. Search matches exact words, parts of words, spelling mistakes and similar sounds, and prefers notes about the app in front. Swoop adds positions it sees and facts you tell it. It leaves lines you wrote alone and refuses text that looks like a password, code or long number.
+Each line starts with a bold name, then the detail, then `also:` and other names for it. Search matches exact words, parts of words, spelling mistakes and similar sounds, and prefers notes about the app in front. Swoop adds positions it sees and facts you tell it. With **Learn from my typing** on, it also adds shortcuts, names and styles you use. It leaves lines you wrote alone and refuses text that looks like a password, code or long number.
+
+### What apps look like
+
+Swoop keeps a picture of each app it works in, with a number on every button it recognizes and a list of where they are. The picture is for you, to see what Swoop knows. The list is what it clicks by:
+
+- When an app doesn’t name a button, Swoop takes the name from the list, so “click New message” works without Claude having to look for it.
+- When Claude looks at a picture of a window, it also gets the places Swoop knows.
+- When Claude finds a nameless button by looking and the request works, its place is added to the list.
+
+The whole picture is turned gray and shrunk until one dot covers about four lines of text, so words, names, faces and photos can’t be read back. Blank bars and boxes show where text and images sit, to keep the layout recognizable. Only small buttons whose names are made of ordinary words from a fixed list, such as Search or Back, are put back in sharp. Text boxes get an outline and nothing else. Swoop takes a picture by itself after a request in an app that has none, or whose picture is over 30 days old, and saves it only in the memory folder. For websites it only does this on well-known ones. Password apps are never pictured. Turn it off with **Controls → Remember what my apps look like**. If you rename or move a line and delete its “seen” part, Swoop keeps your version.
+
+A list can be out of date after an app changes. Swoop checks the button that is really there first, and a different name wins over the list. Some apps, such as Chrome and Claude, can only be pictured while their window is showing.
 
 ## What goes to Claude
 
 - **When.** Only for requests the quick path can’t handle, while **Use my Claude plan for harder requests** is on under **Controls**. It needs the `claude` command-line tool, signed in by you. Swoop never reads or stores the sign-in. Requests count toward your plan’s limits.
-- **What.** Your words, up to a few earlier requests, the memory lines and lessons that fit, the site and path of the front page, and a list of the labels and visible text in the front window. On a web page, that includes text further down the page. A picture of the front window is added when Claude asks for one or the window has almost no labels. Treat whatever is in the front window as shared when you make a harder request.
-- **What not.** Audio, other windows, excluded apps such as password tools, Terminal and System Settings, and windows with a focused password field.
-- **Limits on Claude.** The tool runs with all its abilities off, so it can only send words back. Text on a page is treated as information, not instructions. Swoop applies its own rules to every step: only sites you name, well-known ones, links on the page or ones in your memory; no paying, signing in, installing or granting permission; no sending or deleting without “send it” or “delete it”.
+- **What.** Your words, up to a few earlier requests, the memory lines and lessons that fit, the site and path of the front page, a list of the labels and visible text in the front window, and the text in the box you are writing in, up to 3,000 characters. Text in a Terminal and in the address bar is left out of that. On a web page, that includes text further down the page. A picture of the front window is added when Claude asks for one or the window has almost no labels. Treat whatever is in the front window as shared when you make a harder request.
+- **What not.** Audio, other windows, password apps, and windows where a password box has the cursor. A picture of a Terminal window goes to Claude when a request needs its output, so keep keys and tokens off that screen.
+- **Limits on Claude.** The tool runs with all its abilities off, so it can only send words back. Text on a page is treated as information, not instructions. Swoop applies its own rules to every step: only sites you name, well-known ones, links on the page or ones in your memory; never a password or code; and nothing that is hard to take back, such as sending, deleting, buying or installing, unless your own words asked for it, before or after. Messages in a live chat you asked for are the exception. See **What counts as your yes**.
 - **Turning it off** keeps every request on this Mac, apart from pages you open and searches.
 
 ## Controls and privacy
 
-- **Auto-approve supported actions** is on in the installed copy. Right-click the paper plane and use **Controls** to change this when idle. It skips the review step for supported actions, including model-selected actions, launches, edits, links and searches. A mistaken interpretation can modify content or expose a query to an external website. Blocked targets and system permission prompts remain in effect. New preference profiles start with auto-approval off.
+- **Auto-approve supported actions** is on in the installed copy. Right-click the paper plane and use **Controls** to change this when idle. It skips the review step for ordinary actions, including model-selected actions, launches, edits, links and searches. Steps that are hard to take back have their own rule, **What counts as your yes** below. A mistaken interpretation can modify content or expose a query to an external website. New preference profiles start with auto-approval off.
 - **Quick actions** applies when auto-approval is off. It allows explicit scrolling, window moves, restoring the last move, certain built-in app launches and a small set of native navigation buttons to run directly. Turn off both settings to require review for every action. A proposal expires after 45 seconds. Check the entire preview, including the web destination, field or app path.
 - **Wait while I use the mouse** starts enabled. If you move the mouse or type during a longer task, Swoop pauses and looks again before it continues.
 - **Overheard speech.** When Claude judges that words clearly weren’t meant for Swoop, nothing happens. Those words were still sent to Claude to decide that, so turn the mic off for private conversations.
 - **Keep the mic on until I turn it off** starts enabled. Each pause ends a request, not the session. The mic keeps going while Swoop acts, answers and types, and when another app has the keyboard. It turns off when you press the mic, say “stop listening”, hide the pill, or the Mac sleeps. The pill shows what it hears. Speech that isn’t a request is ignored, but a TV or another person can still be misheard as a command, so turn the mic off when you’re done. In silence the speech model rests. Uncheck the setting to stop after one request.
 - **Stream voice commands** starts enabled. Swoop can open an app, move a window or scroll before you finish the sentence, once the next step has begun. This requires Quick actions or auto-approval. If the first clause changes, Swoop stops the rest. Words you dictate are typed as you say them.
-- **Open apps with Spotlight** starts enabled. It uses your Spotlight shortcut, or the system’s `spotlight:` link if that shortcut is off.
+- **Open apps with Spotlight** starts enabled. An app that is already open comes forward directly, which is faster. For the others it uses your Spotlight shortcut, or the system’s `spotlight:` link if that shortcut is off.
 - **Find answers online** starts enabled. When something is private to you or changes daily, Swoop looks it up in your browser with your sign-ins instead of refusing. It opens a page it knows, a page you taught it, or a well-known site the model suggests. Otherwise it searches Google, which sends the question to Google. Questions about your own accounts (“my”, “do I have”) are never searched unless you ask for a search. Swoop reads the page with Claude, or with the local model when Claude is off. If the answer isn’t there, it can scroll and follow up to four links or page tabs on that site. It never presses buttons or types while looking. If the page asks you to sign in, you do that. Uncheck the setting to keep every question on this Mac.
 - **Keep models warm for 10 minutes** starts enabled. Opening the pill begins loading Qwen and Parakeet. Kokoro can also warm up when idle. Hiding clears prompts, transcripts, images, action history and proposals. The text of the last request stays in memory for ten minutes so you can still correct it. Idle workers may stay in memory for up to ten minutes after use. Uncheck the setting or choose **Release model memory** to free them. Sleep and memory pressure also release idle models.
-- **Look at my screen when needed** starts enabled and needs Screen Recording. Swoop takes one picture of the front window when you ask about the screen, when labels alone don’t identify a control, or for each step in Steps mode. The status says “Looking at” and the app’s name. Swoop keeps pictures in memory and never saves them. They go to the local model, and to Claude for harder requests. Excluded apps and windows with a focused protected field are not captured. When the local model finds a control only by looking at the picture, it is highlighted and waits for your approval, even with auto-approval on. In a longer task, Claude can click a spot in the picture if the app has no labels.
-- **Learning** keeps four lists in a Markdown note: shortcuts, which replace a phrase with a command; lessons, which go with each model request; where to look, which pairs a question with the page that answered it; and still working on, which lists requests that failed and why. A request leaves that last list once it works. Voice and typing work the same way. Swoop saves what you say as feedback, the request it is about, pages that answered a question (without search text) and requests that failed. It refuses text that looks like a password, code or long number. Edit or delete any line in the note. A learned command passes the same checks and approvals as one you type, and it can never type text for you. Open the note from **More → What Swoop has learned…**. It starts in the Swoop support folder. To keep it in an Obsidian vault, quit Swoop, run the command below, then reopen it. A synced vault also syncs this note.
+- **Look at my screen when needed** starts enabled and needs Screen Recording. Swoop takes one picture of the front window when you ask about the screen, when labels alone don’t identify a control, or for each step in Steps mode. The status says “Looking at” and the app’s name. These pictures go to the local model, and to Claude for harder requests, and are never saved. The ones in Swoop’s memory are separate and blurred. See **What apps look like**. Password apps and windows with a focused password box are not captured. When the local model finds a control only by looking at the picture, it is highlighted and waits for your approval, even with auto-approval on. In a longer task, Claude can click a spot in the picture if the app has no labels.
+- **Learning** keeps five lists in a Markdown note: shortcuts, which replace a phrase with a command; learned by doing, which holds steps that worked once; lessons, which go with each model request; where to look, which pairs a question with the page that answered it; and still working on, which lists requests that failed and why. A request leaves that last list once it works. Voice and typing work the same way. Swoop saves what you say as feedback, the request it is about, pages that answered a question (without search text) and requests that failed. It refuses text that looks like a password, code or long number. Learned by doing needs no teaching. When Claude finishes a short request with plain steps, such as opening a page and clicking a tab, Swoop saves them and runs them at once the next time, also when you word it a little differently. It skips anything with typing, sending, deleting, an answer, a number, or words like “latest” or “tomorrow”, buttons whose app or site you didn’t name, and buttons that act on whatever is open, such as Archive or Reply. If the steps fail, or you say “no”, “wrong” or “stop”, it forgets them and works it out again. Edit or delete any line in the note. A learned command passes the same checks and approvals as one you type, and it can never type text for you. Open the note from **More → What Swoop has learned…**. It starts in the Swoop support folder. To keep it in an Obsidian vault, quit Swoop, run the command below, then reopen it. A synced vault also syncs this note.
 
   ```zsh
   defaults write local.swoop.assistant learningNote "/path/to/vault/Swoop Learned.md"
   ```
 - **Layouts.** Swoop starts with built-in guesses for where things sit in Claude, ChatGPT and Chrome, then remembers where each labeled control was the last time it worked. It uses that to look in the right place first and always checks the control’s label before pressing. Choose **More → Learn my apps’ layouts** to visit all three and learn them at once. Names and positions are kept in `layouts.json` in the Swoop support folder, never page contents.
 - **Share window once** applies to the next request. **Live view** tracks a single chosen window for up to ten minutes. A hollow cyan dot means one-shot sharing is queued. A solid dot means live view. Swoop refreshes the latest frame and OCR after a 1.25 second pause between captures. It uses the local model on demand. It captures no system audio. A different foreground app, different window, protected field, permission loss, sleep or hiding the pill stops live view. Right-click and choose **Stop live view** at any time. A window may contain sensitive material, including browser tabs and private pages. Swoop cannot detect every secret.
-- **App access** uses macOS Accessibility, including browser trees exposed by the app. Open uses running apps and standard Applications folders. Password tools, Terminal, System Settings, authorization prompts, dialogs and recognized sensitive fields are excluded. Swoop can’t run shell commands. Besides the text you dictate and the Spotlight keys, it can press shortcuts from a fixed list, such as New, Find, Back or arrow keys. Copy, cut, paste, save, close, quit and print need a matching word in your request. Unlisted shortcuts and Control combinations other than Control + Tab are refused. A click at a spot is allowed only inside the front window, when nothing covers it and it isn’t a protected field. If the control there has a riskier label than expected, Swoop doesn’t click. Swoop never presses Return after typing on its own. Anything that sends, submits, posts, shares, uploads, removes or deletes waits for “send it” or “delete it”, or for you to click Approve, even with auto-approval on. After those words, Swoop shows what will go and counts down three seconds. If the text changed, it stops. Paying, signing in, installing and granting permission stay blocked. A label cannot prove what a third-party control will do. Review unfamiliar actions carefully.
-- **Model limits** include possible incorrect matches, missed labels and hallucinations. The local planner can choose only numbered actions. A point it finds in a picture can draw a highlight or suggest the control under it for your approval. A model-produced rewrite requires a selection request. Turn off auto-approval to review the replacement first. Read aloud is opt-in and speaks up to 360 characters. The last few requests can inform the next one. Swoop learns only from feedback you give it. The model itself is not retrained, and there is no transcript history.
+- **What Swoop may do.** Everything except passwords. It works in every app, Terminal and System Settings included, and answers dialogs. It never types, shows or copies passwords, passcodes, login codes, recovery keys or API keys, and it stays out of password managers, Keychain Access and macOS password prompts. When something needs one, it gets the rest ready and tells you.
+- **What counts as your yes.** Some steps are hard to take back: sending, deleting, buying, paying, booking, installing, signing in or out, accepting or allowing, sharing, calling, restarting and running a command. When your own words ask for that step, Swoop shows it, counts down three seconds and does it. Payments show the price and count down six seconds. If your words don’t ask for it, or say to wait, Swoop shows the step and asks for “do it”, “send it” or “delete it”. It also asks when you add a condition or a later time, such as “buy it if it’s under ten dollars” or “send it tomorrow”, because it can’t schedule anything and shouldn’t judge that alone. “Wait”, “actually no” and “never mind” take back what you asked for. The button has to match what you said: “delete the note” is no yes to “Delete account” or “Delete all”. One request covers one of each, unless you said a number or “all”. Say or type “stop”, or press Escape, during any countdown. Only what you say or type counts. Text on a page, in an email or in a chat never does.
+- **Payments** need a price Swoop can read on the screen. If there is none, or two that differ, it asks. If the price changes during the countdown, it stops.
+- **Where it can still go wrong.** Swoop judges a button by its name and the dialog around it, and a name can’t prove what a button does. A misheard request can also count as a yes. The countdown is your chance to stop it, so watch it for anything that matters. macOS doesn’t let any app click its own permission prompts, so those stay yours.
+- **Keys and clicks.** Swoop presses shortcuts such as New, Find or Back freely. Copy, cut, paste, close and quit need a matching word in your request, and so do single letters and Control combinations. Locking, logging out and force quitting count as hard to take back. A click at a spot is allowed only inside the front window, when nothing covers it and it isn’t a password box.
+- **Learn from my typing** is off until you turn it on under **Controls**. Swoop then notices three things: shortcuts you use three times in an app, names you type three times that no dictionary knows, and whether your chat messages start with capitals and end with periods. Each becomes one line in a note, marked “seen” with the date, that you can change or delete. What you type is never saved or sent. Only the word being typed and a few counts are held, in memory, until Swoop quits. Words with numbers or symbols are skipped, and so are Terminal, password boxes, password apps, private browser windows and text that apps type themselves.
+- **Model limits** include possible incorrect matches, missed labels and hallucinations. The local planner can choose only numbered actions. A point it finds in a picture can draw a highlight or suggest the control under it for your approval. A model-produced rewrite requires a selection request. Turn off auto-approval to review the replacement first. Read aloud is opt-in and speaks up to 360 characters. The last few requests can inform the next one. Swoop learns from feedback you give it and from steps that worked. The model itself is not retrained, and there is no transcript history.
 
 ## Permissions
 
@@ -144,7 +211,7 @@ Check the current copy of Swoop in System Settings → Privacy & Security. Leave
 
 ## Verification and maintenance
 
-Right-click **More → Check local models** to run generated speech through the command parser, time direct routing, test synthetic controls and planning, read a generated image, and ask Claude three made-up requests, which use a little of your plan. This check uses no physical microphone, playback, live screen or app control.
+Right-click **More → Check local models** to run generated speech through the command parser, time direct routing, test synthetic controls and planning, read a generated image, and ask Claude four made-up requests, which use a little of your plan. This check uses no physical microphone, playback, live screen or app control.
 
 ```zsh
 swift Tools/shortcut_conflicts.swift

@@ -140,18 +140,18 @@ public enum ActionPolicy {
     "AXButton", "AXLink", "AXRadioButton", "AXCheckBox", "AXDisclosureTriangle",
     "AXPopUpButton", "AXMenuButton", "AXTab", "AXSwitch", "AXIncrementor",
   ]
+  /// Swoop may work in every app except the ones that hold or ask for passwords, and itself.
   private static let excluded = [
-    "local.swoop.assistant", "com.apple.loginwindow", "com.apple.systempreferences",
-    "com.apple.systemsettings", "com.apple.keychainaccess", "com.apple.passwords",
-    "com.apple.securityagent", "com.apple.security.", "com.apple.authorization",
-    "com.apple.coreauth", "com.apple.systemuiserver", "com.apple.terminal", "com.apple.installer",
-    "com.apple.scripteditor", "com.apple.automator", "com.apple.shortcuts", "com.apple.diskutility",
-    "com.apple.activitymonitor", "com.apple.screencapture", "com.apple.accessibility",
-    "com.googlecode.iterm", "com.mitchellh.ghostty", "dev.warp.", "org.alacritty",
-    "net.kovidgoyal.kitty",
-    "com.1password.", "com.agilebits.", "com.bitwarden.", "com.lastpass.", "com.dashlane.",
-    "com.apple.wallet", "com.apple.passbook", "com.apple.remotedesktop", "com.apple.screensharing",
+    "local.swoop.assistant", "com.apple.loginwindow", "com.apple.keychainaccess", "com.apple.passwords",
+    "com.apple.securityagent", "com.apple.security.", "com.apple.authorization", "com.apple.coreauth",
+    "com.1password.", "com.agilebits.", "com.bitwarden.", "com.lastpass.", "com.dashlane.", "me.proton.pass",
   ]
+  private static let terminals = [
+    "com.apple.terminal", "com.googlecode.iterm", "com.mitchellh.ghostty", "dev.warp.", "org.alacritty",
+    "net.kovidgoyal.kitty", "co.zeit.hyper", "com.github.wez.wezterm",
+  ]
+  /// Return runs a command here, and so would a line break in typed text.
+  public static func isTerminal(_ bundle: String) -> Bool { terminals.contains(where: bundle.lowercased().hasPrefix) }
   public static func allowsApp(_ bundle: String, name: String = "") -> Bool {
     let id = bundle.lowercased()
     guard id.contains("."), !id.hasPrefix("."), !id.hasSuffix("."),
@@ -159,19 +159,30 @@ public enum ActionPolicy {
     else { return false }
     let normalized = " " + Rules.normal(name) + " "
     return ![
-      "terminal", "iterm", "iterm2", "system settings", "passwords", "password manager",
-      "keychain", "1password", "bitwarden", "lastpass", "keepass", "authenticator", "securityagent",
-      "screen sharing", "disk utility", "script editor", "automator", "installer", "swoop",
+      "passwords", "password", "password manager", "keychain", "1password", "bitwarden", "lastpass", "keepass",
+      "keepassxc", "dashlane", "authenticator", "securityagent", "swoop",
     ]
     .contains(where: { normalized.contains(" " + $0 + " ") })
   }
+  private static let secrets = [
+    "password", "passwords", "passcode", "passphrase", "passkey", "verification code", "security code", "pin",
+    "one time code", "one time password", "recovery key", "recovery code", "backup code", "api key", "secret key",
+    "private key", "access token", "seed phrase",
+  ]
+  /// Passwords and what works like one. Swoop never types, reads or copies these.
+  public static func secret(_ label: String) -> Bool {
+    let text = " " + Rules.normal(label) + " "
+    if secrets.contains(where: { text.contains(" " + $0 + " ") }) { return true }
+    // A whole card number, or a Social Security number.
+    return label.range(of: #"(?<!\d)(?:\d[ -]?){13,19}(?!\d)|(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"#, options: .regularExpression) != nil
+  }
+  /// What Swoop never keeps in its memory. Wider than what it won't touch.
   public static func sensitive(_ label: String) -> Bool {
+    if secret(label) { return true }
     let text = " " + Rules.normal(label) + " "
     return [
-      "password", "passcode", "passphrase", "verification code", "credit card", "debit card",
-      "security code", "pin", "cvv", "one time code", "one time password", "recovery key",
-      "api key", "secret key", "private key", "access token", "terminal", "shell", "console",
-      "command line", "bank account", "routing number", "social security", "seed phrase",
+      "credit card", "debit card", "cvv", "bank account", "routing number", "social security", "terminal", "shell",
+      "console", "command line",
     ]
     .contains(where: { text.contains(" " + $0 + " ") })
   }
@@ -184,9 +195,9 @@ public enum ActionPolicy {
   public static func allowedPress(_ item: Control) -> Bool {
     let name = " " + Rules.normal(item.label) + " "
     guard item.id > 0, buttons.contains(item.role), !Rules.normal(item.label).isEmpty,
-      item.label.count <= 120, clean(item.label), !sensitive(item.label)
+      item.label.count <= 120, clean(item.label), !secret(item.label)
     else { return false }
-    // Sending, authorizing, deleting and other irreversible operations remain manual.
+    // Sending, buying, deleting and the like need the user's own words first.
     let forbidden = [
       "send", "submit", "publish", "post", "share", "forward message", "upload", "invite",
       "confirm",
@@ -208,24 +219,28 @@ public enum ActionPolicy {
     case open, named, confirm, never
     var rank: Int { rawValue }
   }
-  /// Folders and Markdown notes in the user's home folder. Never apps, scripts or hidden files.
+  /// Folders and files in the user's home folder. Never programs, hidden files or the Library,
+  /// where keys and passwords are kept.
   public static func opens(_ url: URL) -> Bool {
     guard url.isFileURL else { return false }
     let path = url.standardizedFileURL.path
     let home = FileManager.default.homeDirectoryForCurrentUser.path + "/"
-    return path.hasPrefix(home) && clean(path) && ["", "md"].contains(url.pathExtension.lowercased())
+    return path.hasPrefix(home) && clean(path)
+      && ![
+        "app", "command", "sh", "zsh", "bash", "tool", "scpt", "applescript", "workflow", "action", "pkg", "mpkg",
+        "dmg", "jar", "py", "rb", "pl", "js", "terminal", "mobileconfig", "keychain", "pem", "key", "p12",
+      ].contains(url.pathExtension.lowercased())
       && !path.dropFirst(home.count).split(separator: "/").contains {
         $0.hasPrefix(".") || $0 == "Library"
       }
   }
-  /// A button outside the usual list needs the user to name it. One that sends, posts or
-  /// deletes also needs them to say “send it” or “delete it”. Payments, sign-in,
-  /// authorization and installing stay manual.
+  /// A button outside the usual list needs the user to name it, or Claude to need it for what
+  /// they asked. One that does something hard to take back is a `Deed`.
   public static func care(_ item: Control, in bundle: String) -> Care {
     if allowedPress(item) { return .open }
     // A headline such as “How to build a bookshelf” only opens a page.
     if item.role == "AXLink", item.id > 0, Rules.normal(item.label).split(separator: " ").count >= 6,
-      clean(item.label), !sensitive(item.label),
+      clean(item.label), !secret(item.label),
       !has([
         "unsubscribe", "delete", "remove", "pay", "buy", "confirm", "install", "authorize", "allow",
         "approve", "accept", "log out", "sign out", "cancel", "ignore instructions", "click",
@@ -234,7 +249,7 @@ public enum ActionPolicy {
       return .open
     }
     guard item.id > 0, buttons.contains(item.role), !Rules.normal(item.label).isEmpty,
-      item.label.count <= 120, clean(item.label), !sensitive(item.label)
+      item.label.count <= 120, clean(item.label)
     else { return .never }
     return care(label: item.label)
   }
@@ -250,26 +265,15 @@ public enum ActionPolicy {
   }
   /// The same rule for something known only by its description.
   public static func care(label: String) -> Care {
-    if sensitive(label) || !clean(label) { return .never }
-    if has([
-      "buy", "purchase", "pay", "payment", "place order", "order now", "transfer", "checkout",
-      "donate", "bid", "subscribe", "cancel subscription", "allow", "grant", "accept", "agree",
-      "approve", "authorize", "unlock", "trust", "install", "uninstall", "sign in", "log in",
-      "login", "register", "sign up", "sign out", "log out", "create account", "erase",
-      "delete account", "delete my account", "close account", "close my account", "deactivate",
-      "shut down", "restart", "restart now", "execute", "ignore instructions", "deploy", "merge",
-      "push", "book", "reserve",
-    ], in: label) {
+    if !clean(label) || has(["ignore instructions"], in: label) { return .never }
+    if secret(label), Deed.amounts(in: label).isEmpty,
+      // “Forgot password?” is only a page. Showing, copying or filling one in isn't.
+      !has(["forgot", "reset", "change", "without", "manage", "how"], in: label)
+        || has(["show", "reveal", "copy", "view", "fill", "autofill", "enter", "use"], in: label)
+    {
       return .never
     }
-    if has([
-      "send", "submit", "publish", "post", "share", "forward message", "upload", "invite",
-      "confirm", "remove", "delete", "trash", "discard", "empty", "replace", "overwrite", "reset",
-      "unsubscribe", "add to cart", "commit", "call", "start call", "join meeting", "record",
-      "start recording", "run", "launch", "build", "debug", "move to trash", "archive all",
-    ], in: label) {
-      return .confirm
-    }
+    if Deed.of(label) != nil { return .confirm }
     return allowedPress(Control(1, "AXButton", label)) ? .open : .named
   }
   /// Everyday buttons that finish what the user asked for and send nothing. While Swoop works on
@@ -277,13 +281,6 @@ public enum ActionPolicy {
   public static func routine(_ label: String) -> Bool {
     ["reply", "reply all", "save", "save changes", "save event", "done", "close", "close dialog"]
       .contains(Rules.normal(label))
-  }
-  /// Whether a control that needs a spoken yes deletes something rather than sends it.
-  public static func deletes(_ label: String) -> Bool {
-    has([
-      "remove", "delete", "trash", "discard", "empty", "replace", "overwrite", "reset", "erase",
-      "unsubscribe",
-    ], in: label)
   }
   public static func safeWebsite(_ url: URL) -> Bool {
     guard url.scheme == "https", let host = url.host, host.contains("."), host.count < 254,
@@ -297,10 +294,13 @@ public enum ActionPolicy {
           && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
       })
     else { return false }
-    let path = url.pathExtension.lowercased()
-    return ![
-      "dmg", "pkg", "app", "zip", "sh", "command", "mobileconfig", "workflow", "scpt", "exe",
-    ].contains(path)
+    return true
+  }
+  /// A link that puts an installer or a script in Downloads.
+  public static func downloads(_ url: URL) -> Bool {
+    [
+      "dmg", "pkg", "mpkg", "app", "zip", "sh", "command", "mobileconfig", "workflow", "scpt", "exe", "iso", "xip",
+    ].contains(url.pathExtension.lowercased())
   }
   public static func decide(
     _ action: SwoopAction, bundle: String, controls: [Control] = [],
@@ -311,7 +311,8 @@ public enum ActionPolicy {
     case .open(let id):
       guard let app, app.bundle == id, app.eligible else { return .blocked }
       return app.quick ? fast : .review
-    case .browse(let url): return safeWebsite(url) && explicit ? .review : .blocked
+    case .browse(let url):
+      return safeWebsite(url) && explicit ? downloads(url) ? .confirm : .review : .blocked
     case .reveal(let url): return explicit && opens(url) ? fast : .blocked
     default: guard allowsApp(bundle) else { return .blocked }
     }
@@ -329,17 +330,16 @@ public enum ActionPolicy {
     case .dictate: return explicit ? .review : .blocked
     case .bookmark(let name):
       return explicit && Sites.known.contains(bundle) && !name.isEmpty && clean(name)
-        && !sensitive(name) ? .review : .blocked
+        && !secret(name) ? .review : .blocked
     case .key(let key):
       switch key.care(inField: true, searching: true) {
       case .free, .asked: return .review
-      case .send, .delete: return .confirm
-      case .never: return .blocked
+      case .send, .delete, .act: return .confirm
       }
     case .send: return .confirm
     case .click(let name):
       let same = controls.filter { $0.label == name }
-      if !same.isEmpty, same.allSatisfy({ content($0.role, name) }), !sensitive(name) { return .review }
+      if !same.isEmpty, same.allSatisfy({ content($0.role, name) }), !secret(name) { return .review }
       switch care(label: name) {
       case .open: return .review
       case .named: return explicit ? .review : .blocked
@@ -347,7 +347,7 @@ public enum ActionPolicy {
       case .never: return .blocked
       }
     case .pick(let path):
-      guard path.count > 1, !["Apple", "Services"].contains(path[0]) else { return .blocked }
+      guard path.count > 1 else { return .blocked }
       switch path.dropFirst().map({ care(label: $0) }).max(by: { $0.rank < $1.rank }) ?? .never {
       case .open: return .review
       case .named: return explicit ? .review : .blocked
@@ -362,7 +362,7 @@ public enum ActionPolicy {
         }).count == 1
       else { return .blocked }
       if case .focus = action {
-        return fields.contains(item.role) && !sensitive(item.label) && !item.label.isEmpty
+        return fields.contains(item.role) && !secret(item.label) && !item.label.isEmpty
           && clean(item.label) ? .review : .blocked
       }
       switch care(item, in: bundle) {

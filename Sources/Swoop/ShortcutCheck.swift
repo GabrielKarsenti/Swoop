@@ -212,6 +212,21 @@ extension AppDelegate {
       return false
     }
     print("answerBox=pass")
+    guard await checkFn() else {
+      print("Fn dictation failed")
+      return false
+    }
+    print("fnHold=pass fnTap=pass fnShortcuts=pass bottomBar=pass")
+    guard await checkKeys() else {
+      print("Keystroke learning failed")
+      return false
+    }
+    print("fnControl=pass typedKeys=pass passwordPrompts=pass")
+    guard await checkTyping() else {
+      print("Typing while working failed")
+      return false
+    }
+    print("growingBar=pass typingWhileWorking=pass")
     guard await checkListening(), await checkQueue() else {
       print("Always-on listening failed")
       return false
@@ -274,12 +289,172 @@ extension AppDelegate {
     show()
     pill.endEditing()
     session.failed = true
-    session.status = "Review a long error that would otherwise be cut off in the bar."
+    // A short problem fits in the bar, which grows for it. A long one goes in the box.
+    session.status = "Review an error that takes two lines in the bar but no more than that."
     await settle()
-    let shown = box.panel.isVisible && box.message == session.status
+    let fits = !box.panel.isVisible && panel.frame.width == PillLayout.wide && panel.frame.height > 36
+    session.status = String(repeating: "Review a long error that would otherwise be cut off. ", count: 9)
+    await settle()
+    let shown = fits && box.panel.isVisible && box.message == session.status
     session.failed = false
     hide()
     return shown && !box.panel.isVisible && box.message.isEmpty
+  }
+
+  /// Fn with Control, and which keys reach the part that learns from typing.
+  private func checkKeys() async -> Bool {
+    func settle() async { try? await Task.sleep(for: .milliseconds(60)) }
+    let saved = (hotkeys.onFlow, hotkeys.usesFn, hotkeys.onKey, hotkeys.learnsKeys)
+    defer { (hotkeys.onFlow, hotkeys.usesFn, hotkeys.onKey, hotkeys.learnsKeys) = saved }
+    var actions = [FnKey.Action]()
+    var heard = [String]()
+    var learns = false
+    hotkeys.onFlow = { actions.append($0) }
+    hotkeys.usesFn = { true }
+    hotkeys.onKey = { heard.append($0.characters ?? "") }
+    hotkeys.learnsKeys = { learns }
+    func send(_ type: CGEventType, _ code: Int, _ flags: CGEventFlags = [], from app: Int64 = 0, again: Int64 = 0) {
+      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: type != .keyUp) else { return }
+      event.type = type
+      event.flags = flags
+      event.setIntegerValueField(.eventSourceUnixProcessID, value: app)
+      event.setIntegerValueField(.keyboardEventAutorepeat, value: again)
+      _ = hotkeys.handleGlobal(type, event)
+    }
+    send(.flagsChanged, kVK_Function, [.maskSecondaryFn, .maskControl])
+    try? await Task.sleep(for: .milliseconds(450))
+    send(.flagsChanged, kVK_Function)
+    await settle()
+    guard actions.contains(.command), actions.last == .finish else {
+      print("Fn with Control gave \(actions)")
+      return false
+    }
+    // Off means off. On, only real presses count: no releases, repeats or text from another app.
+    send(.keyDown, kVK_ANSI_K)
+    await settle()
+    guard heard.isEmpty else { return false }
+    learns = true
+    send(.keyDown, kVK_ANSI_K)
+    send(.keyUp, kVK_ANSI_K)
+    send(.keyDown, kVK_ANSI_K, again: 1)
+    send(.keyDown, kVK_ANSI_K, from: 4321)
+    await settle()
+    guard heard.count == 1 else {
+      print("Typed keys gave \(heard.count)")
+      return false
+    }
+    // A terminal that asks for a password has no protected box around it.
+    let asks = ["Password:", "[sudo] password for reader: ", "Enter passphrase for key '/x/id':", "Verification code:", "Token: "]
+    let fine = ["reader@mac ~ % git status", "Password changed.", "code/project %", "Continue? [y/n]:", ""]
+    return asks.allSatisfy(Desktop.asksPassword) && !fine.contains(where: Desktop.asksPassword)
+  }
+
+  /// Fn through the real key handler, without the mic.
+  private func checkFn() async -> Bool {
+    func settle(_ ms: Int = 60) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    let act = hotkeys.onFlow
+    let allowed = hotkeys.usesFn
+    defer {
+      hotkeys.onFlow = act
+      hotkeys.usesFn = allowed
+      hide()
+    }
+    var actions = [FnKey.Action]()
+    hotkeys.onFlow = { actions.append($0) }
+    func fn(_ down: Bool, _ more: CGEventFlags = []) -> Bool {
+      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Function), keyDown: down) else { return false }
+      event.type = .flagsChanged
+      event.flags = down ? more.union(.maskSecondaryFn) : more
+      return hotkeys.handleGlobal(.flagsChanged, event)
+    }
+    func key(_ code: Int, _ down: Bool = true) -> Bool {
+      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down) else { return false }
+      event.flags = []
+      return hotkeys.handleGlobal(down ? .keyDown : .keyUp, event)
+    }
+    // While another app owns the key, Swoop leaves it alone.
+    hotkeys.usesFn = { false }
+    guard !fn(true), !fn(false), !key(179) else { return false }
+    await settle()
+    guard actions.isEmpty else { return false }
+    hotkeys.usesFn = { true }
+    // Hold.
+    guard fn(true) else { return false }
+    await settle(450)
+    guard fn(false) else { return false }
+    await settle()
+    guard actions == [.start, .finish] else {
+      print("Hold gave \(actions)")
+      return false
+    }
+    // Tap, other keys in between, then tap again.
+    actions = []
+    guard fn(true), fn(false), !key(kVK_ANSI_A), key(179), fn(true), fn(false) else { return false }
+    await settle()
+    guard actions == [.start, .lock, .finish] else {
+      print("Tap gave \(actions)")
+      return false
+    }
+    // Fn with another key or modifier is a shortcut. Escape throws the dictation away.
+    actions = []
+    guard fn(true), !key(kVK_ForwardDelete), fn(false), !fn(true, .maskCommand), !fn(false) else { return false }
+    guard fn(true), fn(false), key(kVK_Escape), key(kVK_Escape, false), !key(kVK_Escape) else { return false }
+    _ = key(kVK_Escape, false)
+    await settle()
+    guard actions == [.start, .cancel, .start, .lock, .cancel] else {
+      print("Shortcuts gave \(actions)")
+      return false
+    }
+    // The bar comes up at the bottom without taking the keyboard, and leaves again.
+    hide()
+    panel.alphaValue = 0
+    session.flow = FlowState()
+    showFlow(true)
+    await settle()
+    let area = panel.screen?.visibleFrame ?? .zero
+    guard panel.isVisible, !panel.isKeyWindow, abs(panel.frame.midX - area.midX) < 2, panel.frame.minY < area.minY + 40,
+      pill.accessibilityLabel()?.contains("let go to finish") == true, pill.microphone.activity == .recording
+    else {
+      print("Bar at \(panel.frame) in \(area) says \(pill.accessibilityLabel() ?? "nothing")")
+      return false
+    }
+    session.flow?.words = "I sent the report and I will bring the red folder tomorrow because the blue one is empty."
+    await settle()
+    let grew = panel.frame.width == PillLayout.wide && panel.frame.height > 36 && area.contains(panel.frame)
+    session.flow = nil
+    showFlow(false)
+    await settle()
+    return grew && !panel.isVisible
+  }
+
+  /// The bar takes typing in the middle of an action, grows with it and stays put.
+  private func checkTyping() async -> Bool {
+    func settle() async { try? await Task.sleep(for: .milliseconds(60)) }
+    defer { hide() }
+    show()
+    await settle()
+    let start = panel.frame
+    session.busy = true
+    pill.sync()
+    guard pill.hasTypingFocus, pill.composing else {
+      print("No typing while busy")
+      return false
+    }
+    pill.write("Also ask them how long the delivery will take, and tell them that mornings are the best for me")
+    await settle()
+    guard panel.frame.width == PillLayout.wide, panel.frame.height > 50,
+      abs(panel.frame.minX - start.minX) < 1 || panel.frame.maxX >= (panel.screen?.visibleFrame.maxX ?? 0) - 8,
+      abs(panel.frame.maxY - start.maxY) < 1, pill.composing, session.busy
+    else {
+      print("The bar didn’t grow · \(panel.frame) from \(start)")
+      return false
+    }
+    pill.write("")
+    await settle()
+    // “Stop” in the bar ends whatever is running and leaves the bar open.
+    session.enter("Stop.")
+    await settle()
+    return !session.busy && panel.isVisible && session.steering.isEmpty
   }
 
   /// The pill while the mic is on, without starting the mic.
@@ -509,7 +684,7 @@ extension AppDelegate {
     }
     sample.stop()
     sample.autoApprove = true
-    sample.prompt = "Open Terminal"
+    sample.prompt = "Open Passwords"
     sample.submit()
     await sample.job?.value
     guard hits == 1, sample.proposal == nil, sample.failed, sample.status.contains("off limits") else {

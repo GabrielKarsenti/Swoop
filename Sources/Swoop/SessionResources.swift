@@ -30,7 +30,7 @@ extension Session {
     model.cancel()
     if pursuit == nil { brain.cancel() }
     // The speech model is in use while the mic is on.
-    if !recording { voice.cancel() }
+    if !recording, flow == nil { voice.cancel() }
   }
   func expireCache() {
     cacheExpiry?.cancel()

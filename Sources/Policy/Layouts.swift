@@ -10,7 +10,8 @@ public enum Layouts {
     let names: [String: [String]]
   }
   private static let chats: [String: [String]] = [
-    "new chat": ["new chat", "new conversation", "start new chat", "new thread", "new task"],
+    "new chat": ["new chat", "new conversation", "start new chat", "new thread", "new task", "new session"],
+    "new session": ["new session", "new chat", "new task", "new conversation"],
     "sidebar": [
       "toggle sidebar", "open sidebar", "close sidebar", "show sidebar", "hide sidebar",
       "expand sidebar", "collapse sidebar",
@@ -58,6 +59,14 @@ public enum Layouts {
   ]
   private static func layout(_ bundle: String) -> Layout? {
     all.first { $0.bundles.contains(bundle) }
+  }
+  /// “Start a new session” without the words around the button's own name.
+  public static func bare(_ raw: String) -> String {
+    var words = Rules.normal(raw).split(separator: " ").map(String.init)
+    let filler: Set<String> = ["open", "click", "press", "go", "to", "on", "the", "a", "an", "my", "start", "begin", "create", "make"]
+    while words.count > 1, filler.contains(words[0]) { words.removeFirst() }
+    while words.count > 1, words.last == "button" { words.removeLast() }
+    return words.joined(separator: " ")
   }
   /// Labels that mean what the user said in this app.
   public static func labels(for raw: String, in bundle: String) -> [String] {

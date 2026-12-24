@@ -33,11 +33,12 @@ public struct Reading: Sendable {
     "or", "but", "so", "um", "uh", "because", "if", "when", "like", "saying", "on", "at", "from",
   ]
   /// Nothing new for a moment. A finished sentence ends sooner than one that trails off.
-  public func ended(at seconds: Double) -> Bool {
+  /// `quick` means the words so far are a whole command, such as “open Messages”.
+  public func ended(at seconds: Double, quick: Bool = false) -> Bool {
     guard let word = last.last ?? kept.last else { return false }
     let wait =
       Self.open.contains(Dictation.plain(word))
-      ? 1.5 : ".?!".contains(word.last ?? " ") ? 0.55 : 0.85
+      ? 1.5 : quick ? 0.4 : ".?!".contains(word.last ?? " ") ? 0.65 : 0.8
     return seconds - changed >= wait
   }
   /// The first words left the audio being read, so keep them as they are.

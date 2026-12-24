@@ -10,6 +10,10 @@ public enum Move: Equatable, Sendable {
   /// A place in the picture, from 0 to 1000, and what is there.
   case point(Double, Double, String)
   case type(String, into: Int?)
+  /// Replace everything in a box, such as a draft the user wants changed.
+  case rewrite(String, into: Int?)
+  /// Save how the user likes things done.
+  case learn(String)
   /// Put the cursor in a box and type what the user says next.
   case listen(Int?)
   case key(Key)
@@ -22,6 +26,14 @@ public enum Move: Equatable, Sendable {
   case delete(Int?)
   /// Add a line to Swoop's memory.
   case keep(String, String)
+  /// Send a message in the live chat the user asked for, then wait for the answer.
+  case chat(String, into: Int?)
+  /// Wait until the other side of the chat writes.
+  case await
+  /// Ask the user something and wait for their answer.
+  case ask(String)
+  /// Give up on the chat because the user wants something else.
+  case leave
 
   public static func parse(_ raw: String) -> Move? {
     let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -52,13 +64,20 @@ public enum Move: Equatable, Sendable {
         (0...1000).contains(x), (0...1000).contains(y), parts[2].count <= 120
       else { return nil }
       return .point(x, y, parts[2])
-    case "type", "type:":
+    case "chat:": return rest.isEmpty ? nil : .chat(rest, into: nil)
+    case "await": return .await
+    case "leave": return .leave
+    case "ask", "ask:": return rest.isEmpty ? nil : .ask(rest)
+    case "learn", "learn:": return rest.isEmpty || rest.count > 200 ? nil : .learn(rest)
+    case "type", "type:", "chat", "rewrite", "rewrite:":
       if verb == "type:" { return rest.isEmpty ? nil : .type(rest, into: nil) }
+      if verb == "rewrite:" { return rest.isEmpty ? nil : .rewrite(rest, into: nil) }
       guard let colon = rest.firstIndex(of: ":") else { return nil }
       let place = rest[..<colon].trimmingCharacters(in: .whitespaces)
       let text = rest[rest.index(after: colon)...].trimmingCharacters(in: .whitespaces)
       guard !text.isEmpty, place == "here" || place.isEmpty || Int(place) != nil else { return nil }
-      return .type(text, into: Int(place))
+      if verb == "rewrite" { return .rewrite(text, into: Int(place)) }
+      return verb == "chat" ? .chat(text, into: Int(place)) : .type(text, into: Int(place))
     case "listen": return .listen(Int(rest))
     case "key": return Key(rest).map { .key($0) }
     case "menu":
@@ -134,6 +153,19 @@ public struct Key: Equatable, Sendable {
     option = flags.contains("opt")
     control = flags.contains("ctrl")
   }
+  /// “Command Shift N” or “⌘⇧N”. Needs at least one held key, so “press N” stays a button.
+  public init?(spoken raw: String) {
+    var text = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!"))
+    for (symbol, name) in [("⌘", "cmd "), ("⇧", "shift "), ("⌥", "opt "), ("⌃", "ctrl ")] {
+      text = text.replacingOccurrences(of: symbol, with: name)
+    }
+    let parts = text.replacingOccurrences(of: "+", with: " ").split(separator: " ").map(String.init)
+      .filter { $0 != "and" && $0 != "key" }
+    guard (2...5).contains(parts.count), let key = Key(parts.joined(separator: "+")),
+      key.command || key.option || key.control
+    else { return nil }
+    self = key
+  }
   public var title: String {
     (control ? "⌃" : "") + (option ? "⌥" : "") + (shift ? "⇧" : "") + (command ? "⌘" : "")
       + (name.count == 1 ? name.uppercased() : name.capitalized)
@@ -143,49 +175,40 @@ public struct Key: Equatable, Sendable {
     case free
     /// Fine when the user's own words ask for it.
     case asked([String])
-    case send, delete, never
+    case send, delete
+    /// Locks, logs out or force quits, so the user has to have asked for that.
+    case act(Deed)
   }
+  private static let erasing = ["delete", "erase", "clear", "remove", "scratch", "backspace", "fix", "replace", "rewrite"]
+  private static let byName = ["press", "hit", "key", "shortcut", "control", "ctrl", "command", "option"]
   /// `field` is the box with the cursor: nil when there is none.
   public func care(inField field: Bool, searching: Bool) -> Care {
     if name == "return" {
       // In a search or address box Return only looks something up. Elsewhere it may send.
       return !command && !option && !control && searching ? .free : .send
     }
-    if name == "delete" {
-      if command || control { return .never }
-      return field ? .asked(["delete", "erase", "clear", "remove", "scratch", "backspace", "fix"]) : .delete
+    if name == "delete" { return field ? .asked(Self.erasing) : .delete }
+    if name == "escape", command, option { return .act(.power) }
+    if name == "q", command {
+      return control ? .act(.power) : shift ? .act(.sign) : .asked(["quit", "close"])
     }
-    if control && command { return .never }
-    if control { return name == "tab" ? .free : .never }
+    if control {
+      if command { return name == "f" || name == "space" ? .free : .asked(Self.byName) }
+      if ["tab", "up", "down", "left", "right"].contains(name) { return .free }
+      return .asked(Self.byName + ["stop", "cancel", "interrupt", "end"])
+    }
     guard command else {
-      if name == "space" { return .asked(["space", "play", "pause", "resume", "stop", "preview"]) }
+      if name == "space" { return .asked(["space", "play", "pause", "resume", "stop", "start", "preview"]) }
       // A bare letter is typing, or a shortcut that could archive or delete.
-      return name.count == 1 ? .never : .free
+      return name.count == 1 ? .asked(Self.byName) : .free
     }
-    if option { return ["left", "right", "up", "down", "f", "l"].contains(name) ? .free : .never }
-    if Int(name) != nil { return .free }
     switch name {
-    case "n", "t", "f", "l", "r", "k", "g", "o", "[", "]", "=", "-", ",", "/", "up", "down", "left",
-      "right", "j", "b":
-      return .free
-    case "s": return .asked(["save", "sidebar"])
     case "c": return .asked(["copy"])
-    case "x": return .asked(["cut"])
+    case "x": return .asked(["cut", "move"])
+    // What was copied last could be a password.
     case "v": return .asked(["paste", "copy", "put", "insert", "move", "bring", "drop"])
-    case "z": return .asked(["undo", "redo", "back"])
-    case "a": return .asked([
-        "all", "everything", "whole", "entire", "replace", "rewrite", "clear", "select", "bold", "italic",
-        "underline", "font", "copy", "instead", "change", "erase", "document", "text",
-      ])
     case "w": return .asked(["close"])
-    case "q": return .asked(["quit", "close"])
-    case "p": return .asked(["print", "palette", "pdf"])
-    case "h": return .asked(["hide"])
-    case "m": return .asked(["minimize", "minimise", "mute"])
-    case "i", "u": return .asked(["italic", "italics", "italicize", "underline", "info"])
-    case "d": return .asked(["bookmark", "duplicate", "desktop"])
-    case "e": return .asked(["eject", "search", "find"])
-    default: return .never
+    default: return .free
     }
   }
 }

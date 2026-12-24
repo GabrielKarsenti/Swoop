@@ -17,14 +17,6 @@ public struct Dictation: Equatable, Sendable {
   /// The app the box is in, when the user named one: “write a prompt in Claude”.
   public var app: String? = nil
 
-  /// “… but don't send it”: leave it as a draft.
-  public static func holds(_ said: String) -> Bool {
-    let text = " " + Rules.normal(said) + " "
-    return ["don t", "do not", "without", "never", "before you", "not to", "dont"].contains { no in
-      ["send", "sending", "post", "posting", "submit", "submitting"].contains { text.contains(" " + no + " " + $0 + " ") }
-    } || text.contains(" as a draft ")
-  }
-
   /// “Write a prompt that makes the button blue”: the user is writing, so what they say
   /// next most likely belongs in the same box.
   public static func writes(_ said: String) -> Bool {
@@ -35,6 +27,32 @@ public struct Dictation: Equatable, Sendable {
     return words[verb...].prefix(6).contains {
       ["prompt", "message", "note", "email", "in", "that", "this", "down", "text"].contains($0)
     }
+  }
+
+  /// “… and send it” or “… but don't send it yet” at the end of the words to type is for Swoop, not
+  /// part of the text. Gives how many words that is and whether to send. It has to be joined with
+  /// “and” or “but”, or follow a comma or a full stop.
+  public static func signoff(_ raw: [String]) -> (words: Int, send: Bool)? {
+    let said = raw.map { plain($0).replacingOccurrences(of: "'", with: " ") }
+    for count in stride(from: min(12, raw.count - 1), through: 2, by: -1) {
+      let start = raw.count - count
+      let joined = ["and", "but", "then"].contains(said[start])
+      guard joined || raw[start - 1].last.map({ ".,!?;".contains($0) }) == true else { continue }
+      let tail = said[start...].joined(separator: " ")
+      if tail.range(of: sending, options: .regularExpression) != nil { return (count, true) }
+      if tail.range(of: holding, options: .regularExpression) != nil { return (count, false) }
+    }
+    return nil
+  }
+  private static let sending =
+    #"^(?:(?:and|then|now|please|just|go ahead and) )*(?:(?:send|post|submit) (?:it|this|that)|(?:hit|press) (?:send|enter|return))(?: now| right away| right now| for me| please| off| to (?:claude|chatgpt|chat gpt))*$"#
+  private static let holding =
+    #"^(?:(?:and|but|then|please|just) )*(?:(?:don t|do not|never) (?:send|post|submit) (?:it|this|that)(?: yet| though| now)*|(?:send|post|submit) (?:it|this|that) (?:only )?(?:when|once|after|if) i (?:say so|say go|say it|say ok|say okay|say send it|tell you(?: to)?)|let me (?:see|read|check|review|look at|look over|approve) (?:it|this|that)(?: first| before(?: \w+){1,4})?|show (?:me|it to me) first|wait for me(?: to \w+)?)$"#
+  /// The text without that ending. A comma before it goes too.
+  static func trimmed(_ raw: [String], by count: Int) -> [String] {
+    var body = Array(raw.dropLast(count))
+    if let last = body.last, let mark = last.last, ",;".contains(mark) { body[body.count - 1] = String(last.dropLast()) }
+    return body
   }
 
   static func plain(_ word: String) -> String {
@@ -266,6 +284,80 @@ public struct WordStream: Equatable, Sendable {
     let fresh = Array(ready[start...])
     sent = ready
     return fresh
+  }
+}
+
+/// Takes hesitations out of dictated text: every “um” and “uh”, and “like” where it is clearly
+/// filler. A “like” that could mean something stays.
+public enum Filler {
+  static let hesitations: Set<String> = ["um", "umm", "uh", "uhh", "uhm", "er", "erm"]
+  private static let being: Set<String> = [
+    "was", "were", "is", "am", "are", "i'm", "he's", "she's", "it's", "that's", "they're",
+    "we're", "you're",
+  ]
+  private static let stress: Set<String> = [
+    "really", "so", "super", "totally", "literally", "very", "basically",
+  ]
+  private static let joins: Set<String> = ["and", "but", "so"]
+  private static let subjects: Set<String> = ["i", "we", "he", "she", "they", "the", "it's", "my"]
+  /// “So, like I said” is a phrase of its own.
+  private static let telling: Set<String> = [
+    "said", "say", "told", "mentioned", "wrote", "do", "did", "always", "asked", "promised",
+  ]
+  /// “I was like going home” is filler. “It was like going home” compares.
+  private static let people: Set<String> = [
+    "i", "you", "we", "he", "she", "they", "i'm", "he's", "she's", "they're", "we're", "you're",
+  ]
+  /// “You should like it” needs its verb.
+  private static let liked: Set<String> = [
+    "it", "this", "that", "these", "those", "the", "a", "an", "my", "your", "his", "her", "our", "their", "him",
+    "them", "me", "us", "you", "what", "how",
+  ]
+  /// “I, um, like it” keeps its verb.
+  private static let likers: Set<String> = [
+    "i", "you", "we", "they", "would", "i'd", "look", "looks", "feel", "feels", "sound",
+    "sounds", "just", "something", "really",
+  ]
+
+  public static func strip(_ words: [String], ended: Bool) -> [String] {
+    let plain = words.map(Dictation.plain)
+    var kept = [String]()
+    var said = ""
+    var earlier = ""
+    for (i, word) in words.enumerated() {
+      let next = i + 1 < words.count ? plain[i + 1] : ""
+      let later = i + 2 < words.count ? plain[i + 2] : ""
+      var drop = hesitations.contains(plain[i])
+      var commas = false
+      if plain[i] == "like" {
+        let before = kept.last ?? ""
+        commas = word.hasSuffix(",") && (kept.isEmpty || ",.?!".contains(before.last ?? " "))
+        let hesitated =
+          hesitations.contains(next) || (i > 0 && hesitations.contains(plain[i - 1]))
+        drop =
+          commas || (hesitated && !likers.contains(said))
+          // “Like 3 hours” means about 3 hours, so it stays before a number.
+          || (being.contains(said)
+            && (stress.contains(next)
+              || (next.hasSuffix("ing") && (people.contains(said) || people.contains(earlier)))))
+          || ["should", "gonna"].contains(said) && !next.isEmpty && !liked.contains(next)
+          || joins.contains(said) && subjects.contains(next) && !later.isEmpty && !telling.contains(later)
+        // The next words decide, so wait for them.
+        if !drop, !ended, next.isEmpty || (joins.contains(said) && subjects.contains(next) && later.isEmpty) { break }
+      }
+      guard drop else {
+        kept.append(word)
+        (earlier, said) = (said, plain[i])
+        continue
+      }
+      guard let last = kept.indices.last else { continue }
+      if commas, kept[last].hasSuffix(",") { kept[last].removeLast() }
+      if let end = word.last, ".?!".contains(end) {
+        while kept[last].hasSuffix(",") { kept[last].removeLast() }
+        if !".?!".contains(kept[last].last ?? " ") { kept[last].append(end) }
+      }
+    }
+    return kept
   }
 }
 

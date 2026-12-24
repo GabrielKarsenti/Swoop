@@ -20,12 +20,21 @@ final class Session: ObservableObject {
   let layouts: LayoutStore
   /// Swoop's own memory: Markdown notes the user can edit.
   let mind: Mind
+  let coach: TypingCoach
   let brain = Brain()
   let driver = Driver()
   /// The request the brain is working on now.
   var pursuit: Pursuit?
   /// Things the user said while that was going on.
   var steering = [String]()
+  /// “Sending in 3…” is on screen.
+  var counting = false
+  /// Goes up each time the user stops something, so requests from before it don't run.
+  var stops = 0
+  /// Whether the user is typing in the bar right now.
+  var composing: (() -> Bool)?
+  /// Swoop is holding a live chat.
+  var chatting: Bool { pursuit?.chat != nil }
   var scene: Scene?
   /// The last few requests and what came of them, so “open it” makes sense.
   var recent = [String]()
@@ -43,6 +52,26 @@ final class Session: ObservableObject {
   /// The last answer came from the brain, so it may be mentioned to it again.
   var shareable = false
   var lastDone = -100.0
+  // Dictation with Fn.
+  @Published var flow: FlowState?
+  var flowJob: Task<Void, Never>?
+  /// Dictations the user threw away while they were running.
+  var flowDropped = Set<UUID>()
+  /// The mic was on for commands when Fn was pressed.
+  var flowResumes = false
+  /// The last dictated text, until Swoop quits. It is never written to disk.
+  var lastFlow = ""
+  let polisher = Polisher()
+  /// Dictation began or ended.
+  var onFlow: ((Bool) -> Void)?
+  /// Something about dictation needs saying, so the bar has to be on screen.
+  var onExplain: (() -> Void)?
+  /// Puts dictated text in Swoop's own bar when the user is typing there.
+  var onDictated: ((String) -> Bool)?
+  /// Something said with Fn and Control that is a request, not an edit.
+  var onRequest: ((String) -> Void)?
+  var flowScene: Task<FlowScene, Never>?
+  var flowWatch: Task<Void, Never>?
   var earlier: Earlier?
   /// The last request that failed, and the rewording that then worked.
   var missed: Earlier?
@@ -55,13 +84,23 @@ final class Session: ObservableObject {
   var work = [Heard]()
   var earlyFailed = false
   @Published var heard = ""
+  /// Messages this request already sent on the user's own “… and send it”.
+  var sentOnRequest = 0
+  /// The other steps their words covered: deletes, purchases, installs and so on.
+  var didOnRequest = [Asked.Done]()
   @Published var typist: Typist?
   /// Typing ended by itself, so later words are requests again.
   var lostBox = false
+  /// A step before the text failed while the user was still talking, and the brain may know better.
+  var rescue = false
+  /// The last whole utterance.
+  var lastSaid = ""
   /// Give the keyboard back to the app in front.
   var onYield: (() -> Void)?
   /// Added to the result of a corrected request.
   var learned = ""
+  /// Feedback for later that nothing has saved yet.
+  var untold: String?
   /// Characters read from the last picture Swoop took itself. For the live check.
   var lastSeen = 0
   init(
@@ -73,6 +112,7 @@ final class Session: ObservableObject {
     self.preferences = preferences
     notebook = Notebook(preferences)
     mind = Mind(preferences, learned: notebook.url)
+    coach = TypingCoach(mind: mind, preferences: preferences)
     layouts = LayoutStore(
       preferences === UserDefaults.standard
         ? Worker.root.appendingPathComponent("layouts.json") : nil)
@@ -115,6 +155,15 @@ final class Session: ObservableObject {
   var watchID: UUID?
   var watchTask: Task<Void, Never>?
   var latest: ScreenImage?
+  /// The screen as it was while the user finished asking.
+  var peeked: (words: String, view: ViewState?, time: Double)?
+  var peeking: Task<Void, Never>?
+  /// Apps whose picture was taken since Swoop started, and the one being taken.
+  var pictured = Set<String>()
+  var picturing: Task<Void, Never>?
+  /// The request whose own learned steps are running, and steps that just worked.
+  var practiced: String?
+  var worked: (said: String, did: [Lessons.Did], front: String?, page: URL?)?
   var pinned: AXUIElement?
   var singleWindow: AXUIElement?
   var usingImage = false
@@ -204,6 +253,12 @@ final class Session: ObservableObject {
     refresh()
   }
   func stop(_ message: String = "Stopped", preserveCache: Bool = false) {
+    flowResumes = false
+    cancelFlow()
+    let chat = pursuit?.chat?.log.tail(1500, apart: "\n\n", tidy: true) ?? ""
+    if busy { unlearn() }
+    stops += 1
+    counting = false
     run = UUID()
     utterance = UUID()
     job?.cancel()
@@ -215,6 +270,7 @@ final class Session: ObservableObject {
     work = []
     typist = nil
     lostBox = false
+    rescue = false
     openBox = false
     earlyFailed = false
     finding = nil
@@ -237,6 +293,12 @@ final class Session: ObservableObject {
     failed = false
     usingImage = false
     Desktop.clear()
+    if !chat.isEmpty {
+      // Leave what was said on screen.
+      status = "Stopped the chat"
+      result = chat
+      answered = true
+    }
   }
   func clear() {
     isOpen = false
@@ -268,14 +330,19 @@ final class Session: ObservableObject {
     speaking = false
     watchdog?.cancel()
     cacheExpiry?.cancel()
+    allow(timeout, id)
+    return id
+  }
+  /// Stop by itself when nothing moves for this long. A long task asks for more time at each step.
+  func allow(_ seconds: Double = 150, _ id: UUID) {
+    watchdog?.cancel()
     watchdog = Task {
-      try? await Task.sleep(for: .seconds(timeout))
+      try? await Task.sleep(for: .seconds(seconds))
       if !Task.isCancelled, self.busy, self.run == id {
-        self.stop("Timed out. Try a shorter request.")
+        self.stop("That got stuck, so I stopped. Try it another way.")
         self.failed = true
       }
     }
-    return id
   }
   func end(_ message: String) {
     status = message
@@ -294,6 +361,7 @@ final class Session: ObservableObject {
       Lab.sent.append("failed: " + error.localizedDescription)
     #endif
     finding = nil
+    unlearn()
     endPursuit()
     openBox = false
     proposal = nil

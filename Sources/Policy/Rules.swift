@@ -129,7 +129,16 @@ public enum Rules {
     return nil
   }
   public static func isStop(_ text: String) -> Bool {
-    ["stop", "cancel", "stop now", "never mind", "nevermind"].contains(normal(text))
+    var words = normal(text).split(separator: " ").map(String.init)
+    for polite in ["please", "swoop", "ok", "okay"] {
+      while words.count > 1, words.first == polite { words.removeFirst() }
+      while words.count > 1, words.last == polite { words.removeLast() }
+    }
+    return [
+      "stop", "cancel", "stop now", "never mind", "nevermind", "stop stop", "stop it", "stop that",
+      "cancel that", "cancel it", "stop the chat", "stop chatting", "end the chat", "stop this chat",
+      "stop this", "stop everything", "stop working", "abort",
+    ].contains(words.joined(separator: " "))
   }
   public static func exact(_ text: String, _ controls: [Control]) -> Int? {
     var phrase = normal(text)

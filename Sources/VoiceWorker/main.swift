@@ -11,6 +11,8 @@ struct Request: Decodable {
   let names: [String]?
   let samples: Data?
   let rate: Double?
+  /// The words so far are a whole command, so a short pause ends it.
+  let quick: Bool?
 }
 struct Reply: Encodable {
   var text: String?
@@ -83,7 +85,8 @@ while let line = readLine() {
       try emit(Reply(text: "ready", large: !(ears is Small)))
     case "chunk":
       guard active else { throw Failure.badRequest }
-      let heard = try await ears.hear(pcm(request.samples, rate: request.rate))
+      let heard = try await ears.hear(
+        pcm(request.samples, rate: request.rate), quick: request.quick == true)
       try emit(Reply(text: heard.text, ended: heard.ended))
     case "next":
       // Hand over this utterance and keep listening.

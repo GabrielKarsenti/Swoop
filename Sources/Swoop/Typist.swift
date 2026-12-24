@@ -26,11 +26,26 @@ final class Typist {
       + " Nothing was sent."
   }
 
-  init(_ target: Target, field: AXUIElement, label: String) {
+  /// The user put the cursor there and pressed Fn, so a terminal is fine too. Passwords never are.
+  private let dictated: Bool
+
+  init(_ target: Target, field: AXUIElement, label: String, dictated: Bool = false) {
     self.target = target
+    self.dictated = dictated
     self.field = field
     self.label = label
     direct = !target.web && field.settable("AXSelectedText")
+  }
+
+  private static func secret(_ field: AXUIElement) -> Bool {
+    let kind = (field.text("AXRole") + field.text("AXSubrole")).lowercased()
+    guard !kind.contains("secure"), !kind.contains("password"), field.attr("AXProtectedContent") as? Bool != true
+    else { return true }
+    return ActionPolicy.secret(field.label + " " + field.text("AXIdentifier") + " " + field.text("AXPlaceholderValue"))
+  }
+  /// A box the user can type in that isn't for a password.
+  static func takesText(_ field: AXUIElement) -> Bool {
+    (ActionPolicy.fields.contains(field.text("AXRole")) || field.settable("AXSelectedText")) && !secret(field)
   }
 
   /// True when typing would land in the user's box. False means another app or window is in front.
@@ -41,7 +56,9 @@ final class Typist {
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
       let focus = target.app.element("AXFocusedUIElement"), focus.process == target.pid
     else { return false }
-    guard !focus.protectedField else { throw Problem("I don’t type into protected fields.") }
+    guard !(dictated ? Self.secret(focus) : focus.protectedField) else {
+      throw Problem("I don’t type into protected fields.")
+    }
     if CFEqual(focus, field) { return true }
     // Like the Mac's own dictation, follow the cursor to another box in this app.
     guard ActionPolicy.fields.contains(focus.text("AXRole")) else { return false }
@@ -126,6 +143,25 @@ final class Typist {
     pieces = [space + text]
   }
 
+  /// Put new text in place of everything in the box. ⌘Z brings the old text back.
+  func overwrite(_ text: String) async throws {
+    guard ActionPolicy.clean(text.replacingOccurrences(of: "\n", with: " ")) else { throw Problem("I only type plain words.") }
+    guard try ready() else { throw Problem("Click back into " + target.name + " first.") }
+    if let size = field.length, size > 0 {
+      var range = CFRange(location: 0, length: size)
+      if let all = AXValueCreate(.cfRange, &range) {
+        AXUIElementSetAttributeValue(field, "AXSelectedTextRange" as CFString, all)
+      }
+      func selected() -> Bool { field.text("AXSelectedText").utf16.count >= size - 2 }
+      if !selected() { post(key: CGKeyCode(kVK_ANSI_A), flags: .maskCommand) }
+      for _ in 0..<15 where !selected() { try await Task.sleep(for: .milliseconds(30)) }
+      guard selected(), try ready() else { throw Problem("I couldn’t select the old text, so I left it as it was.") }
+    }
+    try await insert(field.text("AXRole") == "AXTextField" ? text.replacingOccurrences(of: "\n", with: " ") : text)
+    pieces = []
+    current = text
+  }
+
   /// One space between existing text and new text, none in an empty box.
   private func spaced(_ words: String) -> String {
     let bare = words.hasPrefix(" ") ? String(words.dropFirst()) : words
@@ -199,21 +235,34 @@ final class Typist {
       try await line.isEmpty ? () : strokes(line)
     }
   }
+  /// How many bursts in a row never showed up in the box's length.
+  private var silent = 0
   private func strokes(_ text: String) async throws {
     var chunk = [UniChar]()
-    func flush() {
-      if !chunk.isEmpty { post(characters: chunk) }
-      chunk = []
-    }
     for character in text {
       let units = Array(String(character).utf16)
       if chunk.count + units.count > 20 {
-        flush()
-        try await Task.sleep(for: .milliseconds(4))
+        try await burst(chunk)
+        chunk = []
       }
       chunk += units
     }
-    flush()
+    if !chunk.isEmpty { try await burst(chunk) }
+  }
+  /// On a busy Mac an app can take two quick bursts in the wrong order, so each one has to show up
+  /// before the next goes out. An app that doesn't say how much text it holds gets a short pause.
+  private func burst(_ units: [UniChar]) async throws {
+    let size = silent < 2 ? field.length : nil
+    post(characters: units)
+    guard let size else { return try await Task.sleep(for: .milliseconds(12)) }
+    for _ in 0..<20 {
+      if let now = field.length, now >= size + units.count {
+        silent = 0
+        return
+      }
+      try await Task.sleep(for: .milliseconds(4))
+    }
+    silent += 1
   }
   /// Events go to this app's process only, never to whatever is in front.
   private func post(key: CGKeyCode = 0, characters: [UniChar]? = nil, flags: CGEventFlags = []) {

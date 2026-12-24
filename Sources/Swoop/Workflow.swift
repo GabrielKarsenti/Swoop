@@ -28,6 +28,11 @@ extension Session {
     expectedPID = target?.pid
     goal = text
     learned = ""
+    untold = nil
+    sentOnRequest = 0
+    didOnRequest = []
+    practiced = nil
+    worked = nil
     let feedback = done.isEmpty ? Feedback.parse(text) : nil
     if feedback == nil { earlier = Earlier(text: text) }
     let id = begin("Working locally…")
@@ -36,6 +41,11 @@ extension Session {
         try check(id)
         guard text.count <= 4000 else { throw Problem("Use at most 4,000 characters.") }
         var text = text
+        if let feedback, actsOn(feedback, text) {
+          sequence = [.pursue(text)]
+          try await advance(id)
+          return
+        }
         if let feedback {
           guard let corrected = try await learn(feedback, id: id) else {
             goal = ""
@@ -46,9 +56,20 @@ extension Session {
           text = corrected
           goal = corrected
         } else if done.isEmpty {
-          text = notebook.lessons.expand(text)
+          let lessons = notebook.lessons
+          let taught = lessons.expand(text)
+          let expanded = taught != text
+          text = taught
           mind.refresh()
           if spoken { text = mind.vault.fix(text) }
+          if !expanded, let known = lessons.similar(text) {
+            let core = Lessons.core(text)
+            let names = await names()
+            if !names(core) {
+              text = known.shortcut.command
+              if known.practiced { practiced = known.shortcut.said }
+            }
+          }
         }
         let open = ["open it", "open the folder", "open that", "open the project", "open that project"]
         if mode == .auto, done.isEmpty, let lastProject, open.contains(Rules.normal(text)),
@@ -75,6 +96,11 @@ extension Session {
             do {
               sequence = try Ahead.remaining(in: Router.route(text, spoken: spoken), after: done)
             } catch where canThink && error is RoutingError { sequence = [.pursue(text)] }
+          }
+          if !spoken, sequence == [.question(text)], text.split(separator: " ").count <= 3 {
+            // Typing just “Messages” or “GitHub” means opening it.
+            let names = await names()
+            if names(text) { sequence = [.app(text)] }
           }
           if canThink, !live, !share { sequence = thoughtful(sequence, text) }
           if sequence.count == 1, case .question = sequence.first,
@@ -112,6 +138,7 @@ extension Session {
     if let expectedPID, expectedPID != target.pid {
       throw Problem("The active app changed. Ask again.")
     }
+    for _ in 0..<30 where target.starting { try await Task.sleep(for: .milliseconds(100)) }
     let read = Task.detached(priority: .userInitiated) {
       try ViewState(target, scan: scan, budget: budget)
     }
@@ -130,7 +157,7 @@ extension Session {
   func advance(_ id: UUID) async throws {
     while !sequence.isEmpty {
       try check(id)
-      guard completed.count < (pursuit == nil ? Router.limit : 60) else {
+      guard completed.count < (pursuit == nil ? Router.limit : 200) || chatting else {
         throw Problem("Stopped after \(completed.count) steps.")
       }
       refresh()
@@ -151,6 +178,7 @@ extension Session {
         }
       } catch let error where escalates(error, next) {
         try check(id)
+        unlearn()
         sequence = [.pursue(goal)]
         continue
       } catch let error as Problem where chasing != nil && !brain.available && completed.isEmpty {
@@ -162,19 +190,38 @@ extension Session {
         continue
       }
       try check(id)
+      if chasing == nil, !steering.isEmpty, case .pursue = sequence.first { continue }
       guard let request else { continue }
       if pursuit != nil { sequence = [next] }
       if case .plan = next, completed.count + 1 < Router.limit { sequence.append(next) }
       var disposition = request.decision.disposition(autoApprove: autoApprove && !request.guess)
-      if request.yes != nil, disposition != .blocked { disposition = .review }
+      if request.yes != nil, disposition != .blocked {
+        // The user asked Swoop to hold this chat, which covers the messages in it.
+        disposition = request.agreed && autoApprove ? .run(approved: true) : .review
+        if disposition == .review, autoApprove, preapproved(request) {
+          let again = didOnRequest.last.map { $0.deed == request.deed } ?? false
+          let before = (sentOnRequest, didOnRequest)
+          tally(request)
+          Desktop.acted = true
+          defer { if !Desktop.acted { (sentOnRequest, didOnRequest) = before } }
+          do {
+            // The box is read again, so what is shown is what goes.
+            try await deliver(
+              request.action == .send ? try await letter(id, expecting: nil) : request, brief: again, id: id)
+          } catch let error as Problem where pursuit != nil {
+            try check(id)
+            pursuit?.failed(request.title, error.message)
+          }
+          continue
+        }
+      }
       switch disposition {
-      case .blocked: throw Problem("That action requires you to do it manually.")
+      case .blocked: throw Problem("I can’t do that one. You have to do it yourself.")
       case .review:
         proposal = request
         end(
-          request.yes == .send
-            ? "Say “send it” to send this." : request.yes == .delete
-              ? "Say “delete it” to go ahead." : "Review this step within 45 seconds.")
+          request.yes.map { "Say “" + $0.words + "” to " + ($0 == .send ? "send this." : "go ahead.") }
+            ?? "Review this step within 45 seconds.")
         expiry?.cancel()
         expiry = Task { [weak self] in
           try? await Task.sleep(for: .seconds(45))
@@ -199,9 +246,26 @@ extension Session {
       end("Ready on this Mac")
       return
     }
+    // “Write a prompt that says … and send it”, typed in the bar.
+    if pursuit == nil, autoApprove, sentOnRequest == 0, completed.last?.hasPrefix("Type in") == true,
+      Consent.read(goal).covers(nil)
+    {
+      try await arrived()
+      let step = try await letter(id, expecting: nil)
+      sentOnRequest = 1
+      try await deliver(step, id: id)
+      try await advance(id)
+      return
+    }
     if result.isEmpty && !completed.isEmpty { result = completed.joined(separator: " · ") }
     earlier?.outcome = completed.isEmpty ? "Answered" : completed.joined(separator: ", ")
     await improve()
+    if !steering.isEmpty, pursuit == nil, canThink, !goal.isEmpty {
+      // Something was typed at the very end.
+      sequence = [.pursue(goal)]
+      try await advance(id)
+      return
+    }
     if !learned.isEmpty {
       result += (result.isEmpty ? "" : "\n\n") + "Learned. " + learned
       answered = true
@@ -223,13 +287,55 @@ extension Session {
       singleWindow = nil
     }
     if !completed.isEmpty { recentQA = "" }
+    if held, completed.contains(where: { $0.hasPrefix("Type in") }), !result.contains("send it") {
+      result += (result.isEmpty ? "" : "\n\n") + "It’s written and waiting for you. Say or type “send it” when it should go."
+      answered = true
+    }
     expectedWindow = nil
     goal = ""
     end(completed.isEmpty ? "Ready on this Mac" : "Finished · \(completed.count) steps")
+    if !completed.isEmpty { portrayLater() }
   }
+  /// “… and send it” is already a yes, once for each time they said it, and so are “delete the
+  /// note” and “buy it”. Only their own words count, and only for a button that does what they said.
+  private func preapproved(_ request: Proposal) -> Bool {
+    guard request.yes != nil, !request.guess else { return false }
+    let words = pursuit?.words ?? goal
+    let consent = Consent.read(words)
+    let sends = sentOnRequest < consent.verbs.count
+    guard let deed = request.deed else {
+      // Return, or a Send button without a name.
+      return request.action == .send && consent.covers(nil) && sends
+    }
+    if [.send, .post, .submit].contains(deed) { return consent.covers(request.label) && sends }
+    // “Press enter” in a terminal runs the command.
+    if deed == .run, request.action == .send, consent.covers(nil), sends { return true }
+    guard Asked.read(words).covers(deed, request.label ?? request.title, done: didOnRequest, dialog: request.dialog, message: request.message) else {
+      return false
+    }
+    // Nobody can say yes to a price they can't see. A table for two has none, a hotel room does.
+    if deed == .book, request.price == nil { return !(request.state?.lines ?? []).contains { !Deed.amounts(in: $0).isEmpty } }
+    return deed != .pay || request.price != nil
+  }
+  func tally(_ request: Proposal) {
+    if let deed = request.deed, ![.send, .post, .submit].contains(deed) {
+      didOnRequest.append(Asked.Done(deed, request.label ?? request.title, dialog: request.dialog))
+    } else {
+      sentOnRequest += 1
+    }
+  }
+  /// They asked for a draft, or to see it first.
+  private var held: Bool { Consent.read(goal).verdict == .hold }
   /// Notice when a rewording works after a miss, and offer to keep it.
   private func improve() async {
     notebook.solved(goal)
+    if let (said, did, front, page) = worked, !recording || Router.addressed(said) {
+      worked = nil
+      let names = await names()
+      if let new = Lessons.practice(said, did, front: front, page: page, known: names) {
+        notebook.practice(new)
+      }
+    }
     guard let missed, missed.fresh, !goal.isEmpty, learned.isEmpty else { return }
     let old = Set(Rules.normal(missed.text).split(separator: " "))
     let new = Set(Rules.normal(goal).split(separator: " "))
@@ -239,8 +345,19 @@ extension Session {
     else { return }
     let names = await names()
     guard Lessons.teaches(missed.text, goal, known: names) else { return }
-    offer = Earlier(text: missed.text, outcome: goal)
     self.missed = nil
+    // “Open” in both says nothing. A name in both means it was the same request.
+    let shared = Set(Lessons.core(missed.text).split(separator: " "))
+      .intersection(Lessons.core(goal).split(separator: " "))
+    if soon, !shared.isEmpty,
+      (try? notebook.save(shortcut: .init(said: missed.text, command: goal), note: nil)) != nil
+    {
+      // Said again in other words right after it failed, and now it worked.
+      notebook.solved(missed.text)
+      learned = "“" + missed.text + "” now does this too. Say “forget that” if it shouldn’t."
+      return
+    }
+    offer = Earlier(text: missed.text, outcome: goal)
     result +=
       (result.isEmpty ? "" : "\n\n") + "Say “learn that” and I’ll do this whenever you say “"
       + missed.text + "”."
@@ -260,7 +377,10 @@ extension Session {
   }
   /// While the brain is working, a step that fails is something to work around.
   func attempt(_ request: Proposal, approved: Bool, id: UUID) async throws {
-    do { try await execute(request, approved: approved, id: id) } catch let error as Problem {
+    do { try await execute(request, approved: approved, id: id) } catch is Detour {
+      try check(id)
+      pursuit?.failed(request.title, "The user said something new first, so it did not run")
+    } catch let error as Problem {
       try check(id)
       guard let pursuit else { throw error }
       pursuit.failed(request.title, error.message)
@@ -274,6 +394,7 @@ extension Session {
         throw Problem("App changed. Ask again.")
       }
     }
+    try await letThemType(id)
     status = request.title + "…"
     switch request.action {
     // Spotlight and typing need the keyboard to be with the app, not the pill.
@@ -302,7 +423,7 @@ extension Session {
         if recording || !openBox { self.typist = typist }
       } else {
         openBox = false
-        try await typist.type(request.words)
+        if request.replaces { try await typist.overwrite(request.words) } else { try await typist.type(request.words) }
         guard !typist.waiting else { throw Problem("The text box lost focus. Ask again.") }
         outcome = Outcome(typist.summary)
         lastTyped = (state.target.pid, typist.total)
@@ -311,6 +432,7 @@ extension Session {
     }
     if case .dictate = request.action {} else { pursuit?.pen = nil }
     remember(request, outcome)
+    trace(request)
     #if LAB
       Lab.sent.append(String(format: "  done %.2f s ", ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 1000)) + request.title)
     #endif
@@ -334,11 +456,12 @@ extension Session {
     }
     latest = nil
     if pursuit != nil {
-      try await Task.sleep(for: .milliseconds(outcome.nextPID == nil ? 120 : 250))
+      // The next look waits for the screen to settle by itself.
+      try await Task.sleep(for: .milliseconds(outcome.nextPID == nil ? 50 : 120))
       try check(id)
       refresh()
     } else if !sequence.isEmpty {
-      try await Task.sleep(for: .milliseconds(outcome.nextPID == nil ? 240 : 450))
+      try await Task.sleep(for: .milliseconds(outcome.nextPID == nil ? 160 : 300))
       try check(id)
       refresh()
       guard target?.pid == expectedPID else {
@@ -346,10 +469,37 @@ extension Session {
       }
     }
   }
+  /// Keep what was done, so it can be done again without thinking.
+  private func trace(_ request: Proposal) {
+    guard let pursuit, pursuit.trail != nil else { return }
+    let did: Lessons.Did
+    switch request.action {
+    case .open: did = request.app.map { .open($0.name) } ?? .other
+    case .browse(let url): did = .go(url)
+    case .press(let n):
+      let item = request.state?.entries.first { $0.info.id == n }?.info
+      did = item.map { ActionPolicy.content($0.role, $0.label) ? .other : .press($0.label) } ?? .other
+    case .bookmark(let title): did = .bookmark(title)
+    case .key(let key): did = key.care(inField: false, searching: false) == .free ? .key(key) : .other
+    default: did = .other
+    }
+    if did == .other || request.yes != nil { pursuit.trail = nil } else { pursuit.trail?.append(did) }
+  }
   func remember(_ request: Proposal, _ outcome: Outcome) {
+    // The box keeps showing the chat.
+    let shown = chatting ? result : nil
+    defer {
+      if let shown {
+        answered = true
+        result = shown
+      }
+    }
     lastActions.insert(outcome.message, at: 0)
     lastActions = Array(lastActions.prefix(Router.limit))
     completed.append(request.title)
+    if let name = request.named, let spot = request.spot, let state = request.state {
+      pursuit?.named.append((name, spot, state.frame, state.target.name, state.target.bundle))
+    }
     if Rules.simpleActions.contains(request.action) || request.action == .menu(.nextTab)
       || request.action == .menu(.previousTab) || request.action == .menu(.back)
     {
@@ -444,6 +594,12 @@ extension Session {
       let app = try await Task.detached { try AppInventory.resolve(bundle: bundle) }.value
       return launch(app)
     case .action(.browse(let url)):
+      // Learned steps begin at their site. When it is already in front, there is nothing to open.
+      if practiced != nil, !sequence.isEmpty, let current, Sites.known.contains(current.bundle),
+        let window = try? current.window(), ChatReader.host(of: ChatReader.page(in: window)) == url.host
+      {
+        return nil
+      }
       return try visit(url, in: current?.bundle)
     case .bookmark(let name): return try await bookmark(name, current: current, id: id)
     case .find(let text): return try await find(text, current: current, id: id)
@@ -482,6 +638,13 @@ extension Session {
         ? String(("Previous user: " + text + "\nPrevious answer: " + result).suffix(2600)) : ""
       return nil
     case .plan(let text): return try await planned(text, current: current, id: id)
+    case .insight(.study(let app)):
+      if let app {
+        // Go there first, then look.
+        sequence = [.app(app), .insight(.study(app: nil))] + sequence
+        return nil
+      }
+      return try await study(current, id: id)
     case .insight(let insight): return try recall(insight, current: current)
     default: break
     }
@@ -518,8 +681,18 @@ extension Session {
         try await guide(text, current: current, id: id)
         return nil
       }
+    case .key(let key): return try await pressing(key, said: goal, named: true, in: current)
     case .focus(let text): return try await match(text, current: current, kind: .focus, id: id)
-    case .press(let text): return try await match(text, current: current, kind: .press, id: id)
+    case .press(let text):
+      // A page that was just opened may take a moment to show its buttons.
+      let limit = ProcessInfo.processInfo.systemUptime + (practiced == nil || completed.isEmpty ? 0 : 5)
+      while true {
+        do { return try await match(text, current: current, kind: .press, id: id) } catch let error as Problem
+        where error.gap && ProcessInfo.processInfo.systemUptime < limit {
+          try await Task.sleep(for: .milliseconds(200))
+          try check(id)
+        }
+      }
     case .readWindow(let text):
       let image = try await contextImage(current, look: true)
       var content = ""
@@ -566,9 +739,11 @@ extension Session {
   }
   func visit(_ url: URL, in bundle: String?) throws -> Proposal {
     let browser = try AppInventory.browser(for: url, preferring: bundle)
-    return Proposal(
+    var step = Proposal(
       action: .browse(url), state: nil, title: "Open in " + browser.name, app: browser,
       details: url.absoluteString)
+    if ActionPolicy.downloads(url) { (step.yes, step.deed) = (.act, .install) }
+    return step
   }
   func launch(_ app: AppChoice, explicit: Bool = true) -> Proposal {
     Proposal(

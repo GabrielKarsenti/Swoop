@@ -83,6 +83,18 @@ private func ear() -> Ear {
   #expect(ear.typing)
 }
 
+@Test func aStuckSentenceGoesOnAsOne() {
+  var ear = ear()
+  _ = ear.hear("start a new session and write a prompt that says clean", at: 1, ended: false)
+  ear.handOver()
+  #expect(ear.hear("start a new session and write a prompt that says clean the", at: 2, ended: false) == [])
+  let all = "start a new session and write a prompt that says clean the sidebar"
+  #expect(ear.hear(all, at: 3, ended: true) == [.command(all, done: [])])
+  #expect(say(&ear, "open chrome") != [])
+  ear.handOver()
+  #expect(ear.hear("stop", at: 1, ended: true) == [.stop])
+}
+
 @Test func commandsWhileTyping() {
   var ear = ear()
   _ = say(&ear, "type hello there")
@@ -91,11 +103,14 @@ private func ear() -> Ear {
   #expect(ear.typing)
   // Sending ends the text, then waits for the countdown.
   var sender = ear
-  #expect(say(&sender, "send it") == [.doneTyping, .yes(delete: false)])
+  #expect(say(&sender, "send it") == [.doneTyping, .yes(.send)])
   #expect(say(&ear, "open chrome") == [.doneTyping, .command("open chrome", done: [])])
   _ = say(&ear, "type hello again")
   #expect(typed(say(&ear, "swoop should be faster")) == " Swoop should be faster")
   #expect(say(&ear, "swoop scroll down") == [.doneTyping, .command("scroll down", done: [])])
+  _ = say(&ear, "type hello again")
+  #expect(
+    say(&ear, "Swoop, that's not how I sign off emails") == [.doneTyping, .command("that's not how I sign off emails", done: [])])
 }
 
 @Test func aPauseInsideTheRequest() {
@@ -288,6 +303,8 @@ private func ear() -> Ear {
   #expect(score("AXTextArea", "Message Body", 700, "message", chrome) > score("AXTextField", "Address and search bar", 60, "message", chrome, focused: true))
   #expect(Layouts.labels(for: "open the sidebar", in: claude).contains("toggle sidebar"))
   #expect(Layouts.labels(for: "start a new chat", in: claude).first == "new chat")
+  #expect(Layouts.labels(for: "start a new session", in: claude).first == "new session")
+  #expect(Layouts.bare("Start a new session") == "new session" && Layouts.bare("press the Buy now button") == "buy now")
 }
 
 @Test func rememberedPlacesFollowTheWindow() throws {
@@ -323,12 +340,14 @@ private func ear() -> Ear {
     #expect(decide(label).disposition(autoApprove: true) == .review)
     #expect(decide(label, explicit: false) == .blocked)
   }
-  for label in ["Buy now", "Pay", "Allow", "Sign in", "Install", "Enter password"] {
-    #expect(decide(label) == .blocked)
+  for label in ["Buy now", "Pay", "Allow", "Sign in", "Install"] {
+    #expect(decide(label) == .confirm && decide(label, explicit: false) == .blocked)
   }
+  #expect(decide("Enter password") == .blocked)
   #expect(ActionPolicy.decide(.bookmark("Canvas"), bundle: chrome, explicit: true, quick: true) == .review)
   #expect(ActionPolicy.decide(.bookmark("Canvas"), bundle: chrome, explicit: false, quick: true) == .blocked)
-  #expect(ActionPolicy.decide(.dictate, bundle: "com.apple.Terminal", explicit: true, quick: true) == .blocked)
+  #expect(ActionPolicy.decide(.dictate, bundle: "com.apple.Passwords", explicit: true, quick: true) == .blocked)
+  #expect(ActionPolicy.decide(.dictate, bundle: "com.apple.Terminal", explicit: true, quick: true) == .review)
 }
 
 @Test func escapeTwiceWhileListening() {
@@ -499,12 +518,17 @@ private func ear() -> Ear {
   ear.startTyping()
   _ = ear.hear("Add a footer, send", at: 1, ended: false)
   let events = ear.hear("Add a footer, send it.", at: 2, ended: true)
-  #expect(Array(events.suffix(2)) == [.doneTyping, .yes(delete: false)])
+  #expect(Array(events.suffix(2)) == [.doneTyping, .yes(.send)])
   #expect(!ear.typing)
-  // Part of the sentence stays text.
+  // “… and send it” at the very end is a yes too. In the middle it stays text.
   var other = Ear()
   other.startTyping()
-  #expect(other.hear("Finish the letter and send it.", at: 1, ended: true) == [.text("Finish the letter and send it."), .pause])
+  #expect(other.hear("Finish the letter and send it.", at: 1, ended: true) == [.text("Finish the letter"), .doneTyping, .yes(.send)])
+  other.startTyping()
+  #expect(other.hear("Finish the letter and send it to Leo.", at: 1, ended: true) == [.text("Finish the letter and send it to Leo."), .pause])
+  other.endTyping()
+  other.startTyping()
+  #expect(other.hear("Finish the letter, but don't send it yet.", at: 1, ended: true) == [.text("Finish the letter"), .pause])
   other.endTyping()
   other.startTyping()
   #expect(other.hear("It's ready, don't send it.", at: 2, ended: true).last == .pause)
@@ -564,4 +588,94 @@ private func ear() -> Ear {
   } else {
     Issue.record("asking it to … gives the words")
   }
+}
+
+@Test func aMoveEndsDictation() {
+  for phrase in [
+    "go to claude", "Okay, go to Claude.", "um now open gmail",
+    "go to claude and start a new chat",
+  ] {
+    var ear = ear()
+    _ = say(&ear, "type hello there")
+    let events = say(&ear, phrase)
+    #expect(typed(events) == "", "\(phrase)")
+    #expect(events.contains(.doneTyping), "\(phrase)")
+    #expect(!ear.typing, "\(phrase)")
+  }
+}
+
+@Test func aMoveAfterASentenceInTheSameBreath() {
+  var ear = ear()
+  _ = say(&ear, "type hello there")
+  let events = say(&ear, "I sent the report. Go to Claude.")
+  #expect(typed(events) == " I sent the report.")
+  #expect(events.suffix(2) == [.doneTyping, .command("Go to Claude.", done: [])])
+}
+
+@Test func movesInsideASentenceStayText() {
+  var ear = ear()
+  _ = say(&ear, "type hello there")
+  #expect(typed(say(&ear, "I need to go to Claude later.")) == " I need to go to Claude later.")
+  #expect(typed(say(&ear, "Done. Open the door.")).hasSuffix("Open the door."))
+  #expect(ear.typing)
+}
+
+@Test func fillersAreLeftOut() {
+  func clean(_ text: String) -> String {
+    Filler.strip(text.split(separator: " ").map(String.init), ended: true).joined(separator: " ")
+  }
+  #expect(clean("Um, the door is, uh, blue.") == "the door is, blue.")
+  #expect(clean("It was, like, huge") == "It was huge")
+  #expect(clean("It's like really cold um") == "It's like really cold um".replacingOccurrences(of: "like ", with: "").replacingOccurrences(of: " um", with: ""))
+  #expect(clean("we should like leave and like the rest") == "we should leave and the rest")
+  for keep in [
+    "I like it", "it looks like rain", "do it like this", "I, um, like it", "It was like 3 hours", "you should like it",
+    "so like I said we should go", "it was like flying", "people like you", "and like the",
+  ] {
+    #expect(clean(keep).contains("like"), "\(keep)")
+  }
+}
+
+@Test func fillersNeverReachTheBox() {
+  var ear = ear()
+  _ = say(&ear, "type hello there")
+  let events = say(&ear, "um I was like going home")
+  let text = events.reduce("") {
+    switch $1 {
+    case .text(let more): return $0 + more
+    case .fix(let n, let more): return String($0.dropLast(n)) + more
+    default: return $0
+    }
+  }
+  #expect(text == " I was going home")
+}
+
+/// “Write a prompt that says … and send it”: the ending is for Swoop, by voice and typed.
+@Test func theEndingIsAnInstruction() throws {
+  var ear = Ear()
+  _ = ear.hear("Open Claude and write a prompt that says make the button", at: 1, ended: false)
+  _ = ear.hear("Open Claude and write a prompt that says make the button blue and send", at: 2, ended: false)
+  let end = ear.hear("Open Claude and write a prompt that says make the button blue and send it.", at: 3, ended: true)
+  #expect(end.suffix(2) == [.doneTyping, .yes(.send)])
+  let cases: [(String, String, Bool?)] = [
+    ("make the button blue and send it", "make the button blue", true),
+    ("make the button blue, then send it", "make the button blue", true),
+    ("make the button blue. Send it now", "make the button blue.", true),
+    ("make the button blue and press enter", "make the button blue", true),
+    ("make it blue and send it to Claude", "make it blue", true),
+    ("plan my week, and send it when I say so", "plan my week", false),
+    ("plan my week but don't send it yet", "plan my week", false),
+    ("plan my week but let me see it first", "plan my week", false),
+    ("write the memo and send it to Leo", "write the memo and send it to Leo", nil),
+    ("tell me how to send it", "tell me how to send it", nil),
+    ("add a button to send it", "add a button to send it", nil),
+    ("don't send it", "don't send it", nil),
+  ]
+  for (said, text, send) in cases {
+    let words = said.split(separator: " ").map(String.init)
+    let last = Dictation.signoff(words)
+    #expect(last?.send == send, "\(said)")
+    #expect(Dictation.trimmed(words, by: last?.words ?? 0).joined(separator: " ") == text, "\(said)")
+  }
+  #expect(try Router.route("write a prompt that says summarize my notes and send it") == [.write("summarize my notes", field: "prompt")])
 }

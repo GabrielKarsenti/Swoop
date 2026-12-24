@@ -40,6 +40,8 @@ codesign --force --sign "$identity" --identifier local.swoop.assistant.speech "$
 codesign --force --sign "$identity" "$app" 2>/dev/null
 trap 'rm -rf "$app"; pkill -f "$lab/(Claude|Chrome).app" || true' EXIT
 cp "$tasks" "$lab/tasks.json"
+# A run that was stopped halfway can leave old stand-ins open, with old pages.
+pkill -f "$lab/(Claude|Chrome).app" || true
 open -n "$app" --args --lab
 # LAB_WAIT is in seconds.
 for i in {1..$((${LAB_WAIT:-300} * 2))}; do

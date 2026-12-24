@@ -17,6 +17,10 @@ import Testing
   #expect(Sites.find("my gmail inbox in chrome")?.browser == "com.google.Chrome")
   #expect(Sites.find("youtube on safari")?.browser == "com.apple.Safari")
   #expect(Sites.find("gmail")?.browser == nil)
+  for phrase in ["outlook in my google chrome", "my outlook inbox on the chrome browser", "outlook using chrome"] {
+    #expect(Sites.find(phrase)?.browser == "com.google.Chrome", "\(phrase)")
+    #expect(Sites.find(phrase)?.url.host == "outlook.office.com", "\(phrase)")
+  }
   for phrase in ["", "my", "chorme", "starred", "gmail password", "in chrome"] {
     #expect(Sites.find(phrase) == nil)
   }
@@ -78,4 +82,16 @@ import Testing
   #expect(WindowCandidate.pieces([browser[0], browser[1]] + extra, pid: 7, focused: frame).isEmpty)
   #expect(
     WindowCandidate.pieces(browser, pid: 7, focused: frame.offsetBy(dx: 300, dy: 0)).isEmpty)
+}
+
+@Test func namingASiteAndABrowserIsEnough() throws {
+  #expect(try Router.route("outlook in my google chrome") == [.app("outlook in my google chrome")])
+  #expect(try Router.route("open outlook in chrome") == [.app("outlook in chrome")])
+  // Talk that only mentions a site stays a question.
+  for text in ["youtube", "is gmail better in chrome", "what is outlook"] {
+    guard case .question = try Router.route(text)[0] else {
+      Issue.record("\(text)")
+      continue
+    }
+  }
 }

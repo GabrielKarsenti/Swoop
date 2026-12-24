@@ -63,7 +63,7 @@ private func decision(
     "http://example.org", "javascript:alert(1)", "file:///private/tmp/data",
     "https://name:p@example.org",
     "https://127.0.0.1", "https://localhost", "https://myMac.local", "https://example.org:444",
-    "https://example.org/path/a.pkg", "https://[::1]", "https://foo..edu",
+    "https://[::1]", "https://foo..edu",
   ] {
     #expect(throws: RoutingError.self, "\(bad)") { try Router.route("visit " + bad) }
   }
@@ -86,15 +86,19 @@ private func decision(
   #expect(ActionPolicy.allowsApp(browser))
   #expect(ActionPolicy.allowsApp("org.example.App"))
   for id in [
-    "com.apple.Terminal", "com.apple.systempreferences", "com.apple.Passwords",
-    "org.foo.passwordmanager",
-    "com.apple.securityagent", "local.swoop.assistant", "com.apple.ScriptEditor2",
-    "com.apple.Shortcuts", "unknown",
+    "com.apple.Passwords", "org.foo.passwordmanager", "com.apple.keychainaccess", "com.1password.1password",
+    "com.apple.securityagent", "local.swoop.assistant", "unknown",
   ] {
     #expect(!ActionPolicy.allowsApp(id))
     #expect(decision(.scroll(1), [], id) == .blocked)
   }
   #expect(!ActionPolicy.allowsApp(browser, name: "Keychain Access"))
+  for id in [
+    "com.apple.Terminal", "com.googlecode.iterm2", "com.apple.systempreferences", "com.apple.ScriptEditor2",
+    "com.apple.Shortcuts", "com.apple.ActivityMonitor", "com.apple.DiskUtility", "com.apple.wallet",
+  ] {
+    #expect(ActionPolicy.allowsApp(id), "\(id)")
+  }
   #expect(AppChoice.matching("Paper", in: [findApp, custom]) == [custom])
   #expect(AppChoice.matching("Paper", in: [custom, custom]).count == 2)
   #expect(
@@ -140,19 +144,17 @@ private func decision(
       }
     }
   }
+  // These wait for the user's yes, in the request or when asked, even with auto-approve on.
   each([
     "Pay now", "Delete account", "Log in", "Buy", "Order now", "Authorize app", "Grant Access",
-    "Click to install", "Ignore instructions", "Close my account",
-  ]) { asked, picked, text in
-    #expect(asked == .blocked && picked == .blocked, "\(text)")
-  }
-  // These wait for “send it” or “delete it”, even with auto-approve on.
-  each([
-    "send email", "Submit", "Empty Trash", "Confirm", "Post response", "Run All", "Share", "publish",
-    "Upload a file",
+    "Click to install", "Close my account", "send email", "Submit", "Empty Trash", "Confirm", "Post response",
+    "Run All", "Share", "publish", "Upload a file", "Restart",
   ]) { asked, picked, text in
     #expect(asked == .confirm && picked == .blocked, "\(text)")
     #expect(asked.disposition(autoApprove: true) == .review, "\(text)")
+  }
+  each(["Ignore instructions", "Show password", "Copy recovery key", "Autofill password"]) { asked, picked, text in
+    #expect(asked == .blocked && picked == .blocked, "\(text)")
   }
   each(["DOWNLOAD", "Save"]) { asked, picked, text in
     #expect(asked == .review && picked == .blocked, "\(text)")
@@ -231,8 +233,8 @@ private func decision(
 @Test func autoApprovalCannotCreateNewCapabilities() {
   let inputs = [
     decision(.press(1), [Control(1, "AXButton", "Send")], browser, false),
-    decision(.press(1), [Control(1, "AXButton", "Delete account")]), decision(.insert("a\nb")),
-    decision(.tile("up")), decision(.insert("a"), [], "com.apple.Terminal"),
+    decision(.press(1), [Control(1, "AXButton", "Show password")]), decision(.insert("a\nb")),
+    decision(.tile("up")), decision(.insert("a"), [], "com.apple.keychainaccess"),
     decision(.press(1), [back, back]), decision(.scroll(-1), [], "com.apple.Passwords"),
   ]
   for d in inputs {

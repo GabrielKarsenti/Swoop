@@ -31,6 +31,29 @@ import Testing
   #expect(Feedback.parse("forget that") == .forget)
 }
 
+@Test func feedbackIsActedOnUnlessItIsPraise() {
+  for text in ["That worked", "that was perfect!", "Nice job.", "good job, thanks"] { #expect(Feedback.praises(text), "\(text)") }
+  for text in ["No, that's not how I sign off", "you should have opened safari", "that didn't work", "that was wrong"] {
+    #expect(!Feedback.praises(text), "\(text)")
+  }
+  for text in ["Next time use safari", "You should be able to do that yourself.", "don’t do that again"] {
+    #expect(Feedback.lasting(text), "\(text)")
+  }
+  for text in ["No, don't do it there.", "that was wrong", "No, the other one"] { #expect(!Feedback.lasting(text), "\(text)") }
+}
+
+@Test func onlyQuestionsRememberTheirPage() {
+  for text in [
+    "How much usage do I have left?", "What's due this week", "Can you check my balance", "Tell me when the exam is",
+    "Swoop, where are my grades?", "is the library open",
+  ] { #expect(Lessons.asks(text), "\(text)") }
+  for text in [
+    "Yep, but reorganize this email.", "Can you draft a reply to this email just saying thank you?",
+    "Yeah, but that's not how I like to sign off emails.", "Write an email that says hi", "thanks",
+    "What's this going on at the bottom of my screen?", "Swoop, you have to understand when I finish talking",
+  ] { #expect(!Lessons.asks(text), "\(text)") }
+}
+
 @Test func ordinaryRequestsAreNotFeedback() {
   for text in [
     "open chrome and open my gmail inbox", "what does no mean", "what did I say?", "never mind",

@@ -13,6 +13,10 @@ public enum Insight: Equatable, Sendable {
   case projects
   /// “Open your memory.”
   case memory
+  /// “Learn what this looks like”: keep a picture of the window and where its buttons are.
+  case study(app: String?)
+  /// “Show me what Messages looks like.”
+  case picture(app: String?)
   public enum Want: String, Equatable, Sendable, CaseIterable {
     case folder, github, website, note, about, place
   }
@@ -57,6 +61,29 @@ public enum Insight: Equatable, Sendable {
       text) != nil
     {
       return .memory
+    }
+    if let found = match(
+      #"(?:learn|remember|memorize)(?: what| how)? (this|here|it)(?: (?:app|screen|window|page|site|website|interface|layout)(?: looks?(?: like)?)?| looks?(?: like)?)(?: for later| for your memory)?|(?:take|save|keep) a (?:picture|photo|screenshot) of (this)(?: (?:app|screen|window|page|site))? for (?:your|the) memory|(?:learn|remember|memorize|study) (?:what|how) (?:the |my )?(.+?)(?: (?:app|interface|screen|window))? looks?(?: like)?|(?:learn|memorize|study) (?:the |my )?(.+?) (?:interface|layout|screen)"#,
+      text)
+    {
+      let app = found[3].isEmpty ? found[4] : found[3]
+      if app.isEmpty { return .study(app: nil) }
+      if ["this", "it", "this app", "this page"].contains(app) { return .study(app: nil) }
+      return .study(app: app)
+    }
+    if match(
+      #"(?:(?:show|open|pull up|see)(?: me)? )?(?:all )?(?:of )?(?:your|swoop s) (?:pictures|photos|picture memory|photo memory|visual memory)(?: of (?:my |the )?(?:apps|sites|interfaces))?"#, text)
+      != nil
+    {
+      return .picture(app: nil)
+    }
+    if let found = match(
+      #"(?:show me |what do you think )?what (?:the |my )?(.+?)(?: (?:app|interface|screen))? looks like(?: to you)?|(?:show|open)(?: me)? (?:your|the) (?:picture|photo|map) of (?:the |my )?(.+?)(?: (?:app|interface|screen))?"#,
+      text)
+    {
+      let app = found[1].isEmpty ? found[2] : found[1]
+      // Only names it has a picture for. “What a heat pump looks like” is a question.
+      if let note = vault.note(named: app), vault.pictured(note) { return .picture(app: note.name) }
     }
     if match(
       #"(?:what (?:are|r)|list|show|what s in)(?: all)?(?: of)?(?: my)? projects(?: do i have| are there)?|(?:what|which) projects do i have|where are (?:all )?(?:of )?my projects"#,
@@ -143,7 +170,8 @@ extension Vault {
     }.filter { $0.wrong.count > 2 && $0.wrong.count < 40 }
   }
   /// Apply the Words note to a spoken command. Dictated text never passes through here.
-  public func fix(_ text: String) -> String {
+  public func fix(_ text: String) -> String { Self.replace(corrections, in: text) }
+  public static func replace(_ corrections: [(wrong: String, right: String)], in text: String) -> String {
     var text = text
     for (wrong, right) in corrections.sorted(by: { $0.wrong.count > $1.wrong.count }) {
       let pattern =

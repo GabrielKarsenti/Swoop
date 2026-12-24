@@ -27,6 +27,21 @@ public enum Feedback: Equatable, Sendable {
     #"(?:no+|nope|wrong|not that|not that one|that(?:['’]?s| is| was) (?:wrong|not (?:right|it|what i (?:meant|wanted|said|asked(?: for)?)))|that (?:isn|wasn)['’]?t (?:right|it|what i (?:meant|wanted|said|asked(?: for)?)))"#
   private static let gap = #"[,.!]?\s+"#
 
+  /// “No”, “wrong”, “that didn't work”: the last thing done was not what they wanted.
+  public static func unhappy(_ raw: String) -> Bool {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "’", with: "'")
+    return match("(?:" + wrong + #")(?:[,.!]?\s+.*|[.!]+)?"#, text) != nil
+      || match(#"that (?:didn't|did not) work.*"#, text) != nil
+  }
+  /// “Nice job”, “that worked”: there is nothing to change.
+  public static func praises(_ raw: String) -> Bool {
+    match(#"(?:that (?:worked|was (?:right|good|great|perfect))|(?:good|great|nice) job).*"#, trimmed(raw)) != nil
+  }
+  /// “Next time …”, “you should …”, “don't … again”: about how to work from now on, not only now.
+  public static func lasting(_ raw: String) -> Bool {
+    let text = raw.replacingOccurrences(of: "’", with: "'")
+    return match(#".*\b(?:next time|from now on|you should|you shouldn't|always|never|anymore|again)\b.*"#, text) != nil
+  }
   public static func parse(_ raw: String) -> Feedback? {
     var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
       .replacingOccurrences(of: "’", with: "'")
@@ -98,6 +113,8 @@ public struct Lessons: Equatable, Sendable {
     }
   }
   public private(set) var shortcuts = [Shortcut]()
+  /// Steps that worked once and run on their own now.
+  public private(set) var practiced = [Shortcut]()
   public private(set) var notes = [String]()
   /// Questions Swoop found the answer to, and the page that had it.
   public private(set) var routes = [Route]()
@@ -112,6 +129,7 @@ public struct Lessons: Equatable, Sendable {
     }
   }
   public static let shortcutsTitle = "## Shortcuts"
+  public static let practicedTitle = "## Learned by doing"
   public static let notesTitle = "## Lessons"
   public static let routesTitle = "## Where to look"
   public static let missesTitle = "## Still working on"
@@ -155,10 +173,14 @@ public struct Lessons: Equatable, Sendable {
         Self.allowed(item.said, item.command) == nil
       {
         shortcuts.append(item)
+      } else if section == Self.practicedTitle, let item = Self.shortcut(line),
+        Self.allowed(item.said, item.command) == nil
+      {
+        practiced.append(item)
       } else if section == Self.notesTitle, line.hasPrefix("- ") || line.hasPrefix("* ") {
         let text = Self.body(line).dropFirst(2).trimmingCharacters(in: .whitespaces)
         if !text.isEmpty, text.count <= 400, Self.savable(text) { notes.append(text) }
-      } else if section == Self.routesTitle, let item = Self.shortcut(line),
+      } else if section == Self.routesTitle, let item = Self.shortcut(line), Self.asks(item.said),
         let url = URL(string: item.command), ActionPolicy.safeWebsite(url)
       {
         routes.append(Route(question: item.said, url: url))
@@ -168,7 +190,7 @@ public struct Lessons: Equatable, Sendable {
     }
   }
 
-  private static func quoted(_ line: String) -> String? {
+  static func quoted(_ line: String) -> String? {
     guard line.hasPrefix("- “") || line.hasPrefix("* “"), let end = line.firstIndex(of: "”")
     else { return nil }
     return String(line[line.index(line.startIndex, offsetBy: 3)..<end])
@@ -181,6 +203,24 @@ public struct Lessons: Equatable, Sendable {
   ]
   private static func key(_ text: String) -> Set<String> {
     Set(Rules.normal(text).split(separator: " ").map(String.init)).subtracting(common)
+  }
+  /// Whether this is a question with an answer somewhere, and not a request or a remark. Only then
+  /// is the page worth remembering.
+  public static func asks(_ raw: String) -> Bool {
+    let all = Rules.normal(raw).split(separator: " ").map(String.init)
+    var words = all.drop { ["hey", "ok", "okay", "so", "and", "um", "please", "swoop"].contains($0) }
+    if let first = words.first, ["can", "could", "would"].contains(first), words.dropFirst().first == "you" {
+      words = words.dropFirst(2).drop { $0 == "please" }
+    }
+    let times: Set<String> = ["week", "month", "year", "morning", "afternoon", "evening", "semester", "weekend", "term"]
+    guard let first = words.first, words.count > 1, Set(words).isDisjoint(with: ["screen", "these", "here"]),
+      // “This week” is a time. “This email” is something in front of them.
+      !words.indices.contains(where: { words[$0] == "this" && !($0 + 1 < words.endIndex && times.contains(words[$0 + 1])) })
+    else { return false }
+    return [
+      "what", "whats", "where", "when", "who", "which", "how", "is", "are", "do", "does", "did", "am", "was", "were", "has",
+      "have", "will", "check", "find", "look",
+    ].contains(first) || (first == "tell" || first == "show") && words.dropFirst().first == "me"
   }
   /// The page that answered a question like this one before.
   public func route(for question: String) -> URL? {
@@ -224,6 +264,7 @@ public struct Lessons: Equatable, Sendable {
         return true
       case .bookmark, .find: return true
       case .insight: return true
+      case .key(let key): return key.care(inField: false, searching: false) == .free
       case .selected, .question, .plan, .write, .draft, .pursue: return false
       }
     }
@@ -319,6 +360,7 @@ public struct Lessons: Equatable, Sendable {
   public var summary: String {
     let lines =
       shortcuts.suffix(12).map { "“" + $0.said + "” → " + $0.command } + notes.suffix(12)
+      + practiced.suffix(8).map { "“" + $0.said + "” → " + $0.command }
       + routes.suffix(6).map { "“" + $0.question + "” → " + ($0.url.host ?? "") }
     return lines.isEmpty
       ? "Nothing yet. Correct me with “no, I meant…”, or say “when I say…” or “remember that…”."
@@ -378,7 +420,7 @@ public struct Lessons: Equatable, Sendable {
     for n in (start..<end).reversed()
     where quoted(lines[n]).map({ Rules.normal($0) == phrase }) == true { lines.remove(at: n) }
   }
-  private static func stamp(_ date: Date) -> String {
+  static func stamp(_ date: Date) -> String {
     let format = DateFormatter()
     format.locale = Locale(identifier: "en_US_POSIX")
     format.dateFormat = "yyyy-MM-dd HH:mm:ss"
@@ -388,7 +430,7 @@ public struct Lessons: Equatable, Sendable {
   /// Remove what was saved last. Lines the user wrote have no time and are never chosen.
   public static func forget(in markdown: String) -> (text: String, removed: [String]) {
     var lines = markdown.components(separatedBy: "\n")
-    let spans = [shortcutsTitle, notesTitle, routesTitle].compactMap { range($0, in: lines) }
+    let spans = [shortcutsTitle, practicedTitle, notesTitle, routesTitle].compactMap { range($0, in: lines) }
     let candidates = spans.flatMap { Array($0.0..<$0.1) }
     guard let newest = candidates.compactMap({ time(lines[$0]) }).max() else {
       return (markdown, [])
@@ -398,14 +440,14 @@ public struct Lessons: Equatable, Sendable {
     for n in gone.reversed() { lines.remove(at: n) }
     return (lines.joined(separator: "\n"), removed)
   }
-  private static func range(_ title: String, in lines: [String]) -> (Int, Int)? {
+  static func range(_ title: String, in lines: [String]) -> (Int, Int)? {
     guard
       let start = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == title })
     else { return nil }
     let end = lines[(start + 1)...].firstIndex { $0.hasPrefix("#") } ?? lines.count
     return (start + 1, end)
   }
-  private static func insert(_ line: String, _ title: String, _ lines: inout [String]) {
+  static func insert(_ line: String, _ title: String, _ lines: inout [String]) {
     guard let (start, end) = range(title, in: lines) else {
       if lines.last?.isEmpty == false { lines.append("") }
       lines += [title, "", line, ""]

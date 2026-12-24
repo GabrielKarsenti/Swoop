@@ -148,7 +148,7 @@ extension Session {
   }
   /// What this app calls the thing the user asked for, such as “New chat” in Claude.
   private func layout(_ text: String, _ controls: [Control], in current: Target) -> Int? {
-    for label in Layouts.labels(for: text, in: current.bundle) {
+    for label in Layouts.labels(for: text, in: current.bundle) + [Layouts.bare(text)] {
       let same = controls.filter {
         Rules.normal($0.label) == label
           && (ActionPolicy.buttons.contains($0.role) || ActionPolicy.fields.contains($0.role))
@@ -193,7 +193,7 @@ extension Session {
       }
     } else {
       guard item.canPress(in: view.target.bundle), item.link.map(ActionPolicy.safeWebsite) ?? true else {
-        throw Problem("Use Guide for this control. Manual action required.")
+        throw Problem("I can’t press “" + info.label + "” myself. You have to.")
       }
     }
     let title = (focus ? "Focus “" : "Press “") + info.label + "”"
@@ -204,10 +204,13 @@ extension Session {
       action: focus ? .focus(info.id) : .press(info.id), state: view,
       title: title, explicit: explicit, quick: quick, details: details, said: said)
     if step.decision == .confirm {
-      step.yes = ActionPolicy.deletes(info.label) ? .delete : .send
+      step.weigh(info.label, dialog: item.element.dialog != nil)
       if step.yes == .send, let text = Desktop.pending(in: view.target)?.text, !text.isEmpty {
         step.details = text
       }
+    } else if let link = item.link, ActionPolicy.downloads(link) {
+      // It says “Get started” and puts an installer in Downloads.
+      (step.yes, step.deed) = (.act, .install)
     }
     return step
   }

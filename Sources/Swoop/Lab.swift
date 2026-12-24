@@ -44,6 +44,8 @@
       guard request.decision.authorized(approved: approved, age: request.age) else {
         throw Problem("Action blocked or approval expired.")
       }
+      let start = ProcessInfo.processInfo.systemUptime
+      defer { sent.append(String(format: "  ran in %.2f s", ProcessInfo.processInfo.systemUptime - start)) }
       switch request.action {
       case .open(let bundle) where doubles[bundle] != nil: return try await open(bundle, nil)
       case .browse(let url): return try await open("com.google.Chrome", url)
@@ -65,9 +67,26 @@
       /// A stand-in for the Claude tool.
       var tool: String?
       var limit: Double?
+      /// Fn dictation: “hold”, “tap”, “command” with Control, or “bar” with the cursor in Swoop's own bar.
+      var flow: String?
+      /// Put this in the box first, and select it.
+      var box: String?
+      var select: Bool?
+      /// Afterwards the user changes the box to this, as if fixing a name.
+      var fix: String?
       /// Press this on behalf of the user after some seconds, to test taking over.
       var after: Double?
       var then: String?
+      /// More of the same, one after another. Words after “type:” are typed in the bar.
+      var events: [Event]?
+      /// Seconds before stopping a request that would go on forever.
+      var stop: Double?
+    }
+    struct Event: Decodable {
+      /// Seconds to wait first, or until the status contains this.
+      var after: Double?
+      var until: String?
+      var then: String
     }
     struct Entry: Encodable {
       var request = ""
@@ -83,7 +102,18 @@
       var log = [String]()
       var pending = ""
     }
+    static func box(in front: Target) -> AXUIElement? {
+      var queue = [front.app.element("AXFocusedWindow")].compactMap { $0 }
+      for _ in 0..<800 where !queue.isEmpty {
+        let item = queue.removeFirst()
+        if item.text("AXRole") == "AXTextArea" { return item }
+        queue += item.attr("AXChildren") as? [AXUIElement] ?? []
+      }
+      return nil
+    }
     nonisolated(unsafe) static var sent = [String]()
+    /// Puts the clipboard back after a dictation step, also when the lab is cut short.
+    @MainActor static var putBack: (() -> Void)?
     static func samples(_ step: Step) throws -> [Float] {
       let file = try AVAudioFile(forReading: URL(fileURLWithPath: step.wav!))
       let rate = file.processingFormat.sampleRate
@@ -99,7 +129,7 @@
   extension AppDelegate {
     private func text(_ target: Target?) -> (window: String, box: String) {
       guard let target, let window = target.app.element("AXFocusedWindow") else { return ("", "") }
-      return (window.text("AXTitle"), String((target.app.element("AXFocusedUIElement")?.text("AXValue") ?? "").prefix(400)))
+      return (window.text("AXTitle"), String((target.app.element("AXFocusedUIElement")?.text("AXValue") ?? "").prefix(2000)))
     }
     func runLab() async {
       let done = Lab.folder.appendingPathComponent("done.json")
@@ -111,10 +141,30 @@
         try? encoder.encode(entries).write(to: file, options: .atomic)
       }
       let partial = Lab.folder.appendingPathComponent("partial.json")
+      // End at once when the person comes back to the Mac.
+      let person = Driver()
+      person.start()
+      let watch = Task { @MainActor in
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .milliseconds(200))
+          guard person.idle < 1, !Task.isCancelled else { continue }
+          session.cancelFlow()
+          session.stop()
+          hide()
+          Lab.putBack?()
+          entries.append(Lab.Entry(request: "lab", result: "The person came back, so I stopped.", failed: true))
+          session.unloadModels()
+          save(done)
+          NSApp.terminate(nil)
+          return
+        }
+      }
       do {
         let steps = try JSONDecoder().decode(
           [Lab.Step].self, from: Data(contentsOf: Lab.folder.appendingPathComponent("tasks.json")))
         let speaker = Worker(.voice)
+        // A stand-in that just started needs time to load its page.
+        var opened = Set<String>()
         for step in steps {
           Lab.sent = []
           var entry = Lab.Entry()
@@ -125,11 +175,47 @@
             } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: front) {
               _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
             }
-            try await Task.sleep(for: .milliseconds(900))
+            try await Task.sleep(for: .milliseconds(opened.insert(front).inserted ? 2500 : 900))
+          }
+          if step.flow != nil, step.flow != "bar", let front = Target(NSWorkspace.shared.frontmostApplication), Lab.doubles[step.front ?? ""] != nil {
+            // Click into the box, as the user would.
+            front.wake()
+            // The page of a stand-in that just started takes a moment.
+            var box = Lab.box(in: front)
+            for _ in 0..<20 where box == nil {
+              try await Task.sleep(for: .milliseconds(200))
+              box = Lab.box(in: front)
+            }
+            if let box { AXUIElementSetAttributeValue(box, "AXFocused" as CFString, kCFBooleanTrue) }
+            try await Task.sleep(for: .milliseconds(200))
+            entry.log.append("box found=\(box != nil) focus=\(front.app.element("AXFocusedUIElement")?.text("AXRole") ?? "none")")
+          }
+          if let words = step.box, let field = Target(NSWorkspace.shared.frontmostApplication)?.app.element("AXFocusedUIElement") {
+            AXUIElementSetAttributeValue(field, "AXValue" as CFString, words as CFString)
+            var range = CFRange(location: step.select == true ? 0 : words.utf16.count, length: step.select == true ? words.utf16.count : 0)
+            if let value = AXValueCreate(.cfRange, &range) {
+              AXUIElementSetAttributeValue(field, "AXSelectedTextRange" as CFString, value)
+            }
+            entry.log.append("box set=\(field.text("AXValue") == words) selected=\(field.text("AXSelectedText").count)")
           }
           if step.keep != true { hide() }
-          show()
+          if step.flow == nil || step.flow == "bar" { show() }
           session.refresh()
+          // Text without a box is copied. Give the clipboard back afterwards.
+          let board = NSPasteboard.general
+          let copied = step.flow == nil ? [] : (board.pasteboardItems ?? []).map { item in
+            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+          }
+          let count = board.changeCount
+          Lab.putBack = step.flow == nil ? nil : {
+            guard board.changeCount != count else { return }
+            board.clearContents()
+            board.writeObjects(copied.map { parts in
+              let item = NSPasteboardItem()
+              for (type, data) in parts { item.setData(data, forType: type) }
+              return item
+            })
+          }
           var wave: ([Float], Double)?
           if step.wav != nil {
             wave = (try Lab.samples(step), try AVAudioFile(forReading: URL(fileURLWithPath: step.wav!)).processingFormat.sampleRate)
@@ -155,16 +241,27 @@
           var start = ProcessInfo.processInfo.systemUptime
           if let (samples, rate) = wave {
             let (stream, feed) = AsyncStream<Microphone.Chunk>.makeStream()
-            session.hear(stream)
+            if let flow = step.flow {
+              session.startFlow(stream)
+              if flow == "tap" { session.lockFlow() }
+              if flow == "command" { session.commandFlow() }
+            } else {
+              session.hear(stream)
+            }
             let size = Int(rate * 0.12)
-            let all = samples + [Float](repeating: 0.0001, count: Int(rate * 1.6))
+            // Letting go of Fn ends it right after the last word.
+            let all = samples + [Float](repeating: 0.0001, count: Int(rate * (step.flow == nil ? 1.6 : 0.2)))
             for at in Swift.stride(from: 0, to: all.count, by: size) {
               let part = all[at..<min(at + size, all.count)]
               feed.yield(.init(data: part.withUnsafeBytes { Data($0) }, rate: rate))
               try await Task.sleep(for: .milliseconds(120))
               if at < samples.count { start = ProcessInfo.processInfo.systemUptime }
+              if step.flow != nil, let words = session.flow?.words, !words.isEmpty, Lab.sent.last != "  bar: " + words {
+                Lab.sent.append("  bar: " + words)
+              }
             }
             entry.log.append("typist=\(session.typist != nil)")
+            if step.flow != nil { session.finishFlow() }
             feed.finish()
             session.recording = false
           } else if let typed = step.typed {
@@ -182,21 +279,54 @@
                 if entry.log.last != session.status { entry.log.append(session.status) }
               }
             } else if then == "send it then stop" {
-              session.take([.yes(delete: false)])
+              session.take([.yes(.send)])
               try await Task.sleep(for: .milliseconds(1400))
               entry.log.append(session.status)
               session.take([.stop])
             } else {
-            session.take(then == "stop" ? [.stop] : then == "send it" ? [.yes(delete: false)] : then == "delete it" ? [.yes(delete: true)] : [.command(then, done: [])])
+            session.take(then == "stop" ? [.stop] : then == "send it" ? [.yes(.send)] : then == "delete it" ? [.yes(.delete)] : [.command(then, done: [])])
             }
+          }
+          for event in step.events ?? [] {
+            if let after = event.after { try await Task.sleep(for: .seconds(after)) }
+            if let until = event.until {
+              let limit = ProcessInfo.processInfo.systemUptime + 45
+              while !session.status.contains(until), ProcessInfo.processInfo.systemUptime < limit {
+                try await Task.sleep(for: .milliseconds(100))
+              }
+            }
+            Lab.sent.append("EVENT \(event.then) · busy=\(session.busy) · \(session.status)")
+            if event.then.hasPrefix("type:") {
+              session.enter(String(event.then.dropFirst(5)))
+            } else if event.then == "bar" {
+              show()
+              Lab.sent.append("  bar focus=\(pill.hasTypingFocus) composing=\(pill.composing)")
+            } else if event.then.hasPrefix("draft:") {
+              pill.write(String(event.then.dropFirst(6)))
+              Lab.sent.append("  size \(pill.bounds.size)")
+            } else if let bundle = event.then.split(separator: " ").last.map(String.init), event.then.hasPrefix("switch ") {
+              if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+              }
+            }
+            try await Task.sleep(for: .milliseconds(300))
+            Lab.sent.append("  then busy=\(session.busy) · \(session.status) · box=\(answerBox.message.suffix(160))")
           }
           let limit = ProcessInfo.processInfo.systemUptime + (step.limit ?? 45)
           repeat {
             try await Task.sleep(for: .milliseconds(100))
-          } while (session.busy || session.pumping != nil || !session.work.isEmpty)
+          } while (session.busy || session.flow != nil || session.pumping != nil || !session.work.isEmpty)
             && ProcessInfo.processInfo.systemUptime < limit
           entry.seconds = ((ProcessInfo.processInfo.systemUptime - start) * 100).rounded() / 100
           entry.result = session.result
+          if step.flow != nil {
+            entry.log.append("flow=\(session.lastFlow) · bar visible=\(panel.isVisible) · prompt=\(session.prompt) · status=\(session.status)")
+          }
+          if step.flow != nil, board.changeCount != count {
+            entry.log.append("copied=\(board.string(forType: .string) == session.lastFlow)")
+          }
+          Lab.putBack?()
+          Lab.putBack = nil
           entry.status = session.status
           entry.failed = session.failed
           entry.steps = session.completed
@@ -209,12 +339,19 @@
           (entry.window, entry.box) = text(target)
           entries.append(entry)
           save(partial)
+          if let fix = step.fix, let field = target?.app.element("AXFocusedUIElement") {
+            AXUIElementSetAttributeValue(field, "AXValue" as CFString, fix as CFString)
+            for _ in 0..<80 where Lab.sent.last?.hasPrefix("learned") != true { try await Task.sleep(for: .milliseconds(100)) }
+            entries[entries.count - 1].log.append(Lab.sent.last ?? "nothing learned")
+            save(partial)
+          }
           if session.busy { session.stop() }
         }
         speaker.cancel()
       } catch {
         entries.append(Lab.Entry(request: "lab", result: error.localizedDescription, failed: true))
       }
+      watch.cancel()
       hide()
       session.unloadModels()
       save(done)

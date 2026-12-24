@@ -33,7 +33,7 @@ struct Notebook {
   }
   /// Remember the page that answered a question.
   func found(_ question: String, at url: URL) throws {
-    guard question.count <= 160, Lessons.savable(question) else { return }
+    guard question.count <= 160, Lessons.savable(question), Lessons.asks(question) else { return }
     try write(Lessons.add(route: .init(question: question, url: url), to: try read(), at: Date()))
   }
   /// Keep a request that didn't work, so it can be fixed later.
@@ -47,6 +47,16 @@ struct Notebook {
   func solved(_ text: String) {
     guard let note = try? read(), Lessons(markdown: note).missed(text) else { return }
     try? write(Lessons.solve(text, in: note))
+  }
+  /// Steps that worked, kept without being asked.
+  func practice(_ shortcut: Lessons.Shortcut) {
+    guard let note = try? read() else { return }
+    try? write(Lessons.add(practiced: shortcut, to: note, at: Date()))
+  }
+  func drop(_ said: String) {
+    guard let note = try? read() else { return }
+    let text = Lessons.drop(said, from: note)
+    if text != note { try? write(text) }
   }
   func forget() throws -> [String] {
     let (text, removed) = Lessons.forget(in: try read())
@@ -88,6 +98,26 @@ extension Session {
     }
   }
 
+  /// The steps it learned by itself didn't fit this time, so work it out again.
+  func unlearn() {
+    guard let practiced else { return }
+    notebook.drop(practiced)
+    self.practiced = nil
+  }
+
+  /// “No, that's not how I sign off” is worth doing now, not only writing down. The brain fixes
+  /// it and saves what should last. If it doesn't, `untold` is saved word for word.
+  func actsOn(_ feedback: Feedback, _ text: String) -> Bool {
+    guard case .note(let words, last: true) = feedback, mode == .auto, canThink, !live, !share, !Feedback.praises(words)
+    else { return false }
+    if let last = earlier, last.fresh {
+      if Feedback.unhappy(text) { notebook.drop(last.text) }
+      if Feedback.lasting(words), Lessons.savable(words), words.count <= 300 {
+        untold = (Lessons.savable(last.text) && !last.text.isEmpty ? "About “" + last.text.prefix(120) + "”: " : "") + words
+      }
+    }
+    return true
+  }
   /// Save feedback. Returns the corrected command to run now, if there is one.
   func learn(_ feedback: Feedback, id: UUID) async throws -> String? {
     let last = earlier?.fresh == true ? earlier : nil
@@ -95,6 +125,10 @@ extension Session {
       "When you say “" + said + "”, I’ll do “" + command + "”."
     }
     answered = true
+    if let last, Feedback.unhappy(prompt) || { if case .correction = feedback { true } else { false } }() {
+      // Whatever it did for that wasn't right, so it shouldn't do the same again.
+      notebook.drop(last.text)
+    }
     switch feedback {
     case .recall: result = notebook.lessons.summary
     case .forget:

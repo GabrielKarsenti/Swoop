@@ -210,3 +210,23 @@ private let left = chord.union(ShortcutFilter.leftCommand)
   #expect(chord.receive(.s, down: false) == .consume)
   #expect(chord.receive(.s, down: true) == .pass)
 }
+
+@Test func pillGrowsWithItsWords() {
+  // 200 points of text on one line, 16 points high.
+  func words(_ length: CGFloat) -> (CGFloat) -> CGFloat { { (length / $0).rounded(.up) * 16 } }
+  #expect(PillLayout.fit(line: 16, limit: 4, height: words(150)) == PillLayout.size)
+  #expect(PillLayout.fit(line: 16, limit: 4, height: words(200)) == CGSize(width: 380, height: 36))
+  #expect(PillLayout.fit(line: 16, limit: 4, height: words(600)) == CGSize(width: 380, height: 52))
+  #expect(PillLayout.fit(line: 16, limit: 4, height: words(9000)) == CGSize(width: 380, height: 84))
+  #expect(PillLayout.fit(line: 16, limit: 4, wide: true, height: words(20)) == CGSize(width: 380, height: 36))
+
+  let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+  let home = CGPoint(x: 600, y: 890)
+  let small = PillLayout.frame(PillLayout.size, home: home, in: screen)
+  let tall = PillLayout.frame(CGSize(width: 380, height: 84), home: home, in: screen)
+  #expect(small == CGRect(x: 600, y: 854, width: 240, height: 36))
+  #expect(tall.minX == small.minX && tall.maxY == small.maxY)
+  // At the right and bottom edges it moves just enough to stay on screen.
+  let corner = PillLayout.frame(CGSize(width: 380, height: 84), home: CGPoint(x: 1190, y: 50), in: screen)
+  #expect(corner.maxX == 1434 && corner.minY == 6)
+}

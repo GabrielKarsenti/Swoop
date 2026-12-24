@@ -20,16 +20,62 @@ public enum Sites {
     "wikipedia": "https://www.wikipedia.org/",
     "netflix": "https://www.netflix.com/",
     "amazon": "https://www.amazon.com/",
+    "outlook": "https://outlook.office.com/mail/",
+    "outlook calendar": "https://outlook.office.com/calendar/",
+    "onedrive": "https://onedrive.live.com/",
+    "chatgpt": "https://chatgpt.com/",
+    "claude": "https://claude.ai/",
+    "gemini": "https://gemini.google.com/",
+    "perplexity": "https://www.perplexity.ai/",
+    "google classroom": "https://classroom.google.com/",
+    "google meet": "https://meet.google.com/",
+    "google translate": "https://translate.google.com/",
+    "google news": "https://news.google.com/",
+    "google scholar": "https://scholar.google.com/",
+    "notion": "https://www.notion.so/",
+    "figma": "https://www.figma.com/",
+    "canva": "https://www.canva.com/",
+    "spotify": "https://open.spotify.com/",
+    "whatsapp": "https://web.whatsapp.com/",
+    "discord": "https://discord.com/app",
+    "slack": "https://app.slack.com/",
+    "instagram": "https://www.instagram.com/",
+    "facebook": "https://www.facebook.com/",
+    "twitter": "https://x.com/",
+    "tiktok": "https://www.tiktok.com/",
+    "twitch": "https://www.twitch.tv/",
+    "pinterest": "https://www.pinterest.com/",
+    "stack overflow": "https://stackoverflow.com/",
+    "hacker news": "https://news.ycombinator.com/",
+    "ebay": "https://www.ebay.com/",
+    "espn": "https://www.espn.com/",
+    "icloud": "https://www.icloud.com/",
   ]
+  /// Host to name, such as github.com to GitHub.
+  static let names: [String: String] = {
+    var names = [String: String]()
+    let written = [
+      "youtube": "YouTube", "github": "GitHub", "linkedin": "LinkedIn", "chatgpt": "ChatGPT", "whatsapp": "WhatsApp",
+      "tiktok": "TikTok", "ebay": "eBay", "espn": "ESPN", "icloud": "iCloud", "onedrive": "OneDrive", "twitter": "X",
+    ]
+    for (name, page) in pages.sorted(by: { $0.key.count > $1.key.count }) {
+      if let host = URL(string: page)?.host { names[host] = written[name] ?? name.capitalized }
+    }
+    return names
+  }()
   private static let aliases = [
     "inbox in gmail": "gmail inbox", "google mail": "gmail", "g mail": "gmail",
     "google inbox": "gmail inbox", "gmail email": "gmail inbox", "gmail emails": "gmail inbox",
     "g mail inbox": "gmail inbox", "you tube": "youtube", "git hub": "github",
+    "outlook mail": "outlook", "outlook email": "outlook", "outlook emails": "outlook",
+    "outlook inbox": "outlook", "one drive": "onedrive", "chat gpt": "chatgpt", "what s app": "whatsapp",
   ]
   private static let browsers = [
     "chrome": "com.google.Chrome", "google chrome": "com.google.Chrome",
     "safari": "com.apple.Safari",
   ]
+  private static let place = try! NSRegularExpression(
+    pattern: "^(.+?) (?:in|on|using|with|from|inside) (?:my |the )?(google chrome|chrome|safari)(?: browser)?$")
   /// Browsers Swoop may keep using when one is already in front.
   public static let known: Set<String> = [
     "com.google.Chrome", "com.apple.Safari", "com.microsoft.edgemac", "org.mozilla.firefox",
@@ -54,11 +100,12 @@ public enum Sites {
   public static func find(_ raw: String) -> (url: URL, browser: String?)? {
     var phrase = name(raw)
     var browser: String?
-    for (label, bundle) in browsers.sorted(by: { $0.key.count > $1.key.count })
-    where phrase.hasSuffix(" in " + label) || phrase.hasSuffix(" on " + label) {
-      phrase = name(String(phrase.dropLast(label.count + 4)))
-      browser = bundle
-      break
+    // “Outlook in my Google Chrome”, “Gmail on the Chrome browser”.
+    if let found = place.firstMatch(in: phrase, range: NSRange(phrase.startIndex..., in: phrase)),
+      let thing = Range(found.range(at: 1), in: phrase), let label = Range(found.range(at: 2), in: phrase)
+    {
+      browser = browsers[String(phrase[label])]
+      phrase = name(String(phrase[thing]))
     }
     guard let page = pages[aliases[phrase] ?? phrase], let url = URL(string: page) else {
       return nil

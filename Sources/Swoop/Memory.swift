@@ -77,7 +77,7 @@ extension Session {
   func remembered(_ said: String, current: Target) -> (Found, ViewState)? {
     guard let spot = layouts.memory.spot(said, in: current.bundle),
       let window = try? current.window(), let frame = window.bounds
-    else { return nil }
+    else { return pictured(said, current: current) }
     current.wake()
     for point in LayoutMemory.places(spot, in: frame) {
       var node = current.app.element(at: point)
@@ -91,6 +91,32 @@ extension Session {
           {
             return (item, view)
           }
+        }
+        node = el.element("AXParent")
+      }
+    }
+    return pictured(said, current: current)
+  }
+  /// Look where the picture memory has it. The control there has to have that name, or none.
+  private func pictured(_ said: String, current: Target) -> (Found, ViewState)? {
+    guard let pin = Album.look(current.bundle)?.pin(for: said),
+      let window = try? current.window(), let frame = window.bounds
+    else { return nil }
+    current.wake()
+    let names = Set(([pin.name] + pin.also).map(Rules.normal))
+    for point in pin.places(in: frame) {
+      var node = current.app.element(at: point)
+      for _ in 0..<4 {
+        guard let el = node else { break }
+        let role = el.text("AXRole")
+        if ActionPolicy.buttons.contains(role) || ActionPolicy.fields.contains(role) {
+          let label = Rules.normal(Look.name(el.label, in: current.bundle) ?? el.label)
+          if label.isEmpty || names.contains(label),
+            let view = try? ViewState(current, only: el, known: pin.name), let item = view.entries.first
+          {
+            return (item, view)
+          }
+          break
         }
         node = el.element("AXParent")
       }

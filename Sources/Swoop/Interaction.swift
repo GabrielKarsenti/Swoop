@@ -19,6 +19,9 @@ final class Microphone {
   private var engine: AVAudioEngine?
   private var continuation: AsyncStream<Chunk>.Continuation?
   private var changes: NSObjectProtocol?
+  /// With Bluetooth headphones, listen with the Mac's own mic. Theirs makes speech muddy and
+  /// turns music down to phone quality.
+  var prefersMac = true
   func start() throws -> AsyncStream<Chunk> {
     stop()
     guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
@@ -35,6 +38,7 @@ final class Microphone {
   private func open(_ feed: AsyncStream<Chunk>.Continuation) throws {
     let engine = AVAudioEngine()
     let input = engine.inputNode
+    if prefersMac, let mac = Self.macMic { try? input.auAudioUnit.setDeviceID(mac) }
     let format = input.outputFormat(forBus: 0)
     guard format.channelCount > 0, format.sampleRate > 0, format.commonFormat == .pcmFormatFloat32,
       !format.isInterleaved
@@ -59,6 +63,34 @@ final class Microphone {
     }
     try engine.start()
   }
+  private static func read(_ selector: AudioObjectPropertySelector, of id: AudioObjectID) -> UInt32? {
+    var address = AudioObjectPropertyAddress(
+      mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var value: UInt32 = 0
+    var size = UInt32(MemoryLayout<UInt32>.size)
+    return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr ? value : nil
+  }
+  /// The built-in mic, only when the chosen one is Bluetooth.
+  private static var macMic: AudioDeviceID? {
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    guard let chosen = read(kAudioHardwarePropertyDefaultInputDevice, of: system),
+      let kind = read(kAudioDevicePropertyTransportType, of: chosen),
+      [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE].contains(kind)
+    else { return nil }
+    let found = AVCaptureDevice.DiscoverySession(
+      deviceTypes: [.microphone], mediaType: .audio, position: .unspecified
+    ).devices.first { $0.transportType == Int32(bitPattern: kAudioDeviceTransportTypeBuiltIn) }
+    guard let name = found?.uniqueID as CFString? else { return nil }
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyTranslateUIDToDevice, mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain)
+    var id = AudioDeviceID(0)
+    var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+    let status = withUnsafePointer(to: name) {
+      AudioObjectGetPropertyData(system, &address, UInt32(MemoryLayout<CFString>.size), $0, &size, &id)
+    }
+    return status == noErr && id != 0 ? id : nil
+  }
   private func close() {
     if let changes { NotificationCenter.default.removeObserver(changes) }
     changes = nil
@@ -82,6 +114,20 @@ final class Shortcuts {
   var onHide: (() -> Void)?
   /// True while the mic is on, when Escape is shared with the app in front.
   var isListening: (() -> Bool)?
+  /// Fn talks: hold it, or tap it to keep listening.
+  var onFlow: ((FnKey.Action) -> Void)?
+  var usesFn: (() -> Bool)?
+  /// A dictation is still being cleaned up, or about to be sent.
+  var isFlowing: (() -> Bool)?
+  var canRepeat: (() -> Bool)?
+  var onRepeat: (() -> Void)?
+  /// A key from the keyboard, when the user lets Swoop learn from typing.
+  var onKey: ((NSEvent) -> Void)?
+  var learnsKeys: (() -> Bool)?
+  private(set) var fn = FnKey()
+  private var fnTaken = false
+  private var escapeTaken = false
+  private var fnWatch: Timer?
   private weak var panel: NSWindow?
   private var monitor: Any?
   private var local = PanelChord()
@@ -110,7 +156,7 @@ final class Shortcuts {
     }
     if available { return }
     removeGlobal()
-    let mask = [CGEventType.keyDown, .keyUp].reduce(CGEventMask(0)) {
+    let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) {
       $0 | (CGEventMask(1) << $1.rawValue)
     }
     guard
@@ -138,6 +184,78 @@ final class Shortcuts {
   }
 
   func resetGlobal() { global.reset() }
+  /// Dictation ended without the key, for example with the button.
+  func endFn() { fn.ended() }
+
+  /// The key next to Control. macOS sends it as a modifier, and some keyboards add key 179, which
+  /// opens the emoji picker.
+  private func handleFn(_ type: CGEventType, _ event: CGEvent, code: Int) -> Bool {
+    let now = ProcessInfo.processInfo.systemUptime
+    func act(_ action: FnKey.Action) {
+      guard action != .none else { return }
+      RunLoop.main.perform(inModes: [.common, .eventTracking, .modalPanel]) { [weak self] in
+        self?.onFlow?(action)
+      }
+    }
+    if type == .flagsChanged {
+      if code == kVK_Control || code == kVK_RightControl, event.flags.contains(.maskControl) { act(fn.control()) }
+      guard code == kVK_Function else { return false }
+      let down = event.flags.contains(.maskSecondaryFn)
+      if down {
+        guard !IsSecureEventInputEnabled(), usesFn?() == true else { return false }
+        let others = !event.flags.intersection([.maskCommand, .maskShift, .maskAlternate]).isEmpty
+        act(fn.press(down: true, others: others, control: event.flags.contains(.maskControl), at: now))
+        fnTaken = !others
+        if fn.held { watchFn() }
+        return fnTaken
+      }
+      act(fn.press(down: false, at: now))
+      defer { fnTaken = false }
+      return fnTaken
+    }
+    if code == 179 { return usesFn?() == true }
+    if code == kVK_Escape {
+      if type == .keyUp, escapeTaken {
+        escapeTaken = false
+        return true
+      }
+      if type == .keyDown, fn.listening || isFlowing?() == true {
+        escapeTaken = true
+        act(fn.listening ? fn.escape() : .cancel)
+        return true
+      }
+      return false
+    }
+    if type == .keyDown { act(fn.otherKey(at: now)) }
+    // Control-Command-V types the last dictation again.
+    if code == kVK_ANSI_V, event.flags.intersection([.maskCommand, .maskControl, .maskShift, .maskAlternate]) == [.maskCommand, .maskControl],
+      canRepeat?() == true
+    {
+      if type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.onRepeat?() }
+      }
+      return true
+    }
+    return false
+  }
+  /// A key-up can get lost, for example at a password prompt. The mic must not stay on then.
+  private func watchFn() {
+    fnWatch?.invalidate()
+    var gone = 0
+    fnWatch = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] timer in
+      guard let self, self.fn.held else {
+        timer.invalidate()
+        return
+      }
+      let down = CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_Function))
+        || CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn)
+      gone = down ? 0 : gone + 1
+      guard gone > 2 else { return }
+      timer.invalidate()
+      self.fnTaken = false
+      if self.fn.press(down: false, at: ProcessInfo.processInfo.systemUptime) == .finish { self.onFlow?(.finish) }
+    }
+  }
   func resetPanel() {
     local.reset()
     panelFilter.reset()
@@ -171,8 +289,18 @@ final class Shortcuts {
       }
       return false
     }
-    guard type == .keyDown || type == .keyUp else { return false }
+    guard type == .keyDown || type == .keyUp || type == .flagsChanged else { return false }
     let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
+    // Typed text that comes from an app, Swoop included, has a process behind it.
+    if type == .keyDown, learnsKeys?() == true, event.getIntegerValueField(.eventSourceUnixProcessID) == 0,
+      event.getIntegerValueField(.keyboardEventAutorepeat) == 0, !IsSecureEventInputEnabled(), let copy = event.copy()
+    {
+      RunLoop.main.perform(inModes: [.common]) { [weak self] in
+        if let key = NSEvent(cgEvent: copy) { self?.onKey?(key) }
+      }
+    }
+    if handleFn(type, event, code: code) { return true }
+    guard type != .flagsChanged else { return false }
     guard code == kVK_ANSI_S || code == kVK_ANSI_X || code == kVK_Escape else { return false }
     if IsSecureEventInputEnabled() {
       resetGlobal()

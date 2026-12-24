@@ -13,6 +13,11 @@ import Testing
   #expect(Move.parse("point 500 930 Prompt box") == .point(500, 930, "Prompt box"))
   #expect(Move.parse("type 4: Fix this: now") == .type("Fix this: now", into: 4))
   #expect(Move.parse("type here: hello") == .type("hello", into: nil))
+  #expect(Move.parse("rewrite 4: Dear Sam: hi") == .rewrite("Dear Sam: hi", into: 4))
+  #expect(Move.parse("rewrite here: hello") == .rewrite("hello", into: nil))
+  #expect(Move.parse("rewrite: hello") == .rewrite("hello", into: nil) && Move.parse("rewrite this") == nil)
+  #expect(Move.parse("learn Signs off with Best Regards") == .learn("Signs off with Best Regards"))
+  #expect(Move.parse("learn") == nil && Move.parse("learn " + String(repeating: "a", count: 201)) == nil)
   #expect(Move.parse("listen") == .listen(nil) && Move.parse("listen 3") == .listen(3))
   #expect(Move.parse("menu File > New Tab") == .menu(["File", "New Tab"]))
   #expect(Move.parse("scroll down 3") == .scroll(0, -3))
@@ -48,9 +53,12 @@ import Testing
   #expect(care("return", field: true) == .send && care("cmd+return", field: true) == .send)
   #expect(care("return", field: true, search: true) == .free)
   #expect(care("cmd+return", field: true, search: true) == .send)
-  #expect(care("delete") == .delete && care("cmd+delete") == .never)
-  #expect(care("ctrl+cmd+q") == .never && care("cmd+opt+escape") == .never)
-  #expect(care("e") == .never && care("cmd+q") == .asked(["quit", "close"]))
+  #expect(care("delete") == .delete && care("cmd+delete") == .delete)
+  // Locking, logging out and force quitting need the user to have asked for it.
+  #expect(care("ctrl+cmd+q") == .act(.power) && care("cmd+opt+escape") == .act(.power) && care("cmd+shift+q") == .act(.sign))
+  #expect(care("cmd+s") == .free && care("ctrl+up") == .free && care("cmd+q") == .asked(["quit", "close"]))
+  // A bare letter can archive a mail, so it has to be asked for.
+  if case .asked(let words) = care("e") { #expect(words.contains("press")) } else { Issue.record("letters must be asked for") }
   if case .asked(let words) = care("cmd+v") { #expect(words.contains("paste")) } else { Issue.record("paste must be asked for") }
   #expect(Key("cmd+shift+t")?.title == "⇧⌘T" && Key("hyper+x") == nil)
 }
@@ -75,10 +83,13 @@ import Testing
   #expect(care("Close") == .named && care("Done") == .named)
   #expect(care("Send") == .confirm && care("Delete Note") == .confirm)
   for label in ["Buy now", "Sign in", "Install", "Allow", "Accept all"] {
-    #expect(care(label) == .never && care(label, "com.google.Chrome") == .never, "\(label)")
+    #expect(care(label) == .confirm && care(label, "com.google.Chrome") == .confirm, "\(label)")
   }
-  #expect(ActionPolicy.care(label: "Enter password") == .never)
-  #expect(ActionPolicy.deletes("Move to Trash") && !ActionPolicy.deletes("Send"))
+  for label in ["Enter password", "Show password", "Copy verification code", "Use passkey", "View recovery code"] {
+    #expect(ActionPolicy.care(label: label) == .never, "\(label)")
+  }
+  #expect(ActionPolicy.care(label: "Forgot password?") != .never)
+  #expect(Deed.of("Move to Trash")?.assent == .delete && Deed.of("Send")?.assent == .send)
 }
 
 @Test func dictationOpensTheNamedApp() throws {
@@ -108,22 +119,24 @@ import Testing
 @Test func spokenYesAndMurmurs() {
   var ear = Ear()
   #expect(ear.hear("Yeah.", at: 1, ended: true) == [.ignored("Yeah.")])
-  #expect(ear.hear("Send it.", at: 2, ended: true) == [.yes(delete: false)])
-  #expect(ear.hear("Yes, delete it.", at: 3, ended: true) == [.yes(delete: true)])
+  #expect(ear.hear("Send it.", at: 2, ended: true) == [.yes(.send)])
+  #expect(ear.hear("Yes, delete it.", at: 3, ended: true) == [.yes(.delete)])
+  #expect(ear.hear("Go ahead.", at: 3.5, ended: true) == [.yes(.act)])
   // While typing, “send it” on its own finishes and asks to send.
   ear.startTyping()
   #expect(ear.hear("Hello there.", at: 4, ended: true) == [.text("Hello there."), .pause])
-  #expect(ear.hear("Send it.", at: 5, ended: true) == [.doneTyping, .yes(delete: false)])
+  #expect(ear.hear("Send it.", at: 5, ended: true) == [.doneTyping, .yes(.send)])
   #expect(!ear.typing)
 }
 
-@Test func onlyFoldersAndNotesOpenFromMemory() {
+@Test func foldersAndFilesOpenButNotPrograms() {
   let home = FileManager.default.homeDirectoryForCurrentUser.path
   func opens(_ path: String) -> Bool { ActionPolicy.opens(URL(fileURLWithPath: path)) }
   #expect(opens(home + "/Documents/Projects/Off Willow"))
   #expect(opens(home + "/Documents/Vault/Note.md"))
   #expect(!opens("/etc") && !opens(home + "/.ssh") && !opens(home + "/Downloads/x.app"))
   #expect(!opens(home + "/Library/Keychains") && !opens(home + "/run.command"))
+  #expect(opens(home + "/Downloads/syllabus.pdf") && !opens(home + "/Documents/server.pem"))
 }
 
 @Test func newActionsPassTheSameGate() throws {
@@ -131,15 +144,15 @@ import Testing
     ActionPolicy.decide(action, bundle: "com.apple.Notes", explicit: explicit, quick: true)
   }
   #expect(decide(.key(try #require(Key("cmd+n")))) == .review)
-  #expect(decide(.key(try #require(Key("cmd+delete")))) == .blocked)
+  #expect(decide(.key(try #require(Key("cmd+delete")))) == .review)
   #expect(decide(.send) == .confirm)
   #expect(decide(.click("New Note")) == .review && decide(.click("Close")) == .blocked)
-  #expect(decide(.click("Delete note")) == .confirm && decide(.click("Buy")) == .blocked)
+  #expect(decide(.click("Delete note")) == .confirm && decide(.click("Buy")) == .confirm)
   #expect(decide(.pick(["File", "New Note"])) == .review)
   #expect(decide(.pick(["File", "Export", "Delete"])) == .confirm)
-  #expect(decide(.pick(["Apple", "Shut Down"])) == .blocked)
-  #expect(
-    ActionPolicy.decide(.send, bundle: "com.apple.Terminal", explicit: true, quick: true) == .blocked)
+  #expect(decide(.pick(["Apple", "Shut Down"])) == .confirm)
+  #expect(ActionPolicy.decide(.send, bundle: "com.apple.Terminal", explicit: true, quick: true) == .confirm)
+  #expect(ActionPolicy.decide(.send, bundle: "com.apple.Passwords", explicit: true, quick: true) == .blocked)
 }
 
 @Test func misheardCorrectionsTeachNothing() {
@@ -159,9 +172,9 @@ import Testing
   for text in [
     "write an email to maya but don't send it", "Draft a reply, do not send it.", "fill it in without sending it",
     "write it as a draft", "Don’t post that yet",
-  ] { #expect(Dictation.holds(text), "\(text)") }
+  ] { #expect(Consent.read(text).verdict == .hold, "\(text)") }
   for text in ["reply to maya and send it", "write a note about the send button", "tell him I don't know and send it"] {
-    #expect(!Dictation.holds(text), "\(text)")
+    #expect(Consent.read(text).verdict != .hold, "\(text)")
   }
   #expect(ActionPolicy.routine("Reply") && ActionPolicy.routine("Save") && ActionPolicy.routine("Done"))
   for label in ["Save and pay", "Continue", "OK", "Reply and send", "Save password", "Close account"] {
@@ -200,12 +213,12 @@ import Testing
   #expect(click("AXRow", "GitHub, Build passed, 4:40 PM") == .review)
   #expect(click("AXStaticText", "Payment received for room deposit, Tuesday") == .review)
   // Short text can be a button without a role.
-  #expect(click("AXStaticText", "Pay now") == .blocked && click("AXStaticText", "Send") == .confirm)
+  #expect(click("AXStaticText", "Pay now") == .confirm && click("AXStaticText", "Send") == .confirm)
   func link(_ label: String) -> ActionPolicy.Care {
     ActionPolicy.care(Control(1, "AXLink", label), in: "com.google.Chrome")
   }
   #expect(link("How to build a bookshelf in one weekend") == .open)
-  #expect(link("Click here to install the update now") == .never && link("Transfer") == .never)
+  #expect(link("Click here to install the update now") == .confirm && link("Transfer") == .confirm)
   #expect(link("Unsubscribe from all of these emails now") != .open)
 }
 

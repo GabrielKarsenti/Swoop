@@ -71,10 +71,12 @@ final class Mind {
     }
     if changed || force {
       vault = Vault(files: files.sorted { $0.key < $1.key }.map { ($0.key, $0.value.text) })
+      Album.fill(from: vault)
     }
   }
 
-  private func write(_ path: String, _ text: String) {
+  func text(of path: String) -> String? { files[path]?.text }
+  func write(_ path: String, _ text: String) {
     let url = folder.appendingPathComponent(path)
     try? FileManager.default.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -216,6 +218,16 @@ extension Session {
       onYield?()
       mind.open()
       return say("Opened my memory. Change any line and I’ll use it right away.")
+    case .study: return nil
+    case .picture(let app):
+      onYield?()
+      let note = app.flatMap { vault.note(named: $0) }
+      let path = note.map { ($0.folder.isEmpty ? "" : $0.folder + "/") + $0.name + ".md" } ?? "Pictures.md"
+      guard mind.text(of: path) != nil else {
+        throw Problem("I have no pictures yet. Open an app and say “learn this screen”.")
+      }
+      mind.open(mind.folder.appendingPathComponent(path))
+      return say("Opened " + (note.map { "my picture of " + $0.name } ?? "my pictures") + ".")
     case .project(let name, let want):
       guard let project = vault.project(name) else {
         throw Problem("I don’t have that project in my memory.", gap: true)

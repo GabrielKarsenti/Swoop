@@ -7,7 +7,7 @@ import Policy
 /// Speech to text for an open microphone.
 protocol Ears {
   func begin(names: [String]) async throws
-  func hear(_ buffer: AVAudioPCMBuffer) async throws -> (text: String, ended: Bool)
+  func hear(_ buffer: AVAudioPCMBuffer, quick: Bool) async throws -> (text: String, ended: Bool)
   func next() async throws -> String
   func finish() async throws -> String
   func reset() async
@@ -23,6 +23,8 @@ final class Listener: Ears {
   /// Seconds of audio since listening began.
   private var clock = 0.0
   private var unread = 0
+  /// How long the last reading took. Slow readings are spaced out, so sound never piles up.
+  private var cost = 0.0
   private var reading = Reading()
   private var converter: AVAudioConverter?
   private static let rate = 16000.0
@@ -85,21 +87,25 @@ final class Listener: Ears {
     return Array(UnsafeBufferPointer(start: out.floatChannelData![0], count: Int(out.frameLength)))
   }
 
-  func hear(_ buffer: AVAudioPCMBuffer) async throws -> (text: String, ended: Bool) {
+  func hear(_ buffer: AVAudioPCMBuffer, quick: Bool) async throws -> (text: String, ended: Bool) {
     let fresh = try convert(buffer)
     samples += fresh
     clock += Double(fresh.count) / Self.rate
     unread += fresh.count
-    guard unread >= 2400 else { return (reading.all, false) }
+    // Before a sentence counts as over, the newest sound is read too. It may hold another word.
+    guard Double(unread) >= max(1500, cost * 2.5 * Self.rate) || reading.ended(at: clock, quick: quick)
+    else { return (reading.all, false) }
     unread = 0
     if reading.isEmpty, samples.count > 40000 {
       // Nobody has spoken yet.
       samples.removeFirst(samples.count - 16000)
     }
+    let start = ProcessInfo.processInfo.systemUptime
     let result = try await read(samples)
+    cost = min(0.2, ProcessInfo.processInfo.systemUptime - start)
     let text = reading.read(result?.text ?? "", at: clock)
     if samples.count > 12 * 16000, let timings = result?.tokenTimings { trim(timings) }
-    return (text, reading.ended(at: clock))
+    return (text, reading.ended(at: clock, quick: quick))
   }
   /// The model reads about 15 seconds at a time. Keep the words from the first part and let
   /// go of their audio.
@@ -165,7 +171,7 @@ final class Small: Ears {
     }
     await recognizer.reset()
   }
-  func hear(_ buffer: AVAudioPCMBuffer) async throws -> (text: String, ended: Bool) {
+  func hear(_ buffer: AVAudioPCMBuffer, quick: Bool) async throws -> (text: String, ended: Bool) {
     _ = try await recognizer.process(audioBuffer: buffer)
     return (await recognizer.getPartialTranscript(), await recognizer.eouDetected)
   }

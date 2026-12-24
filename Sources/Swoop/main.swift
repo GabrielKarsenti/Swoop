@@ -44,8 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var pressure: DispatchSourceMemoryPressure?
   lazy var pill = PillView(session: session)
   lazy var answerBox = AnswerBox(pill: pill)
+  /// The top left corner of the small pill, and where the pill was last put.
+  private var home = NSPoint.zero
+  private var placed = NSRect.zero
   private let checking = CommandLine.arguments.contains("--check-shortcuts")
   private var permissionRetry: Timer?
+  /// The bar is only on screen because of a dictation.
+  private var flowOnly = false
   weak var trackingMenu: NSMenu?
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
@@ -94,12 +99,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     pressure?.resume()
     pill.onHide = { [weak self] in self?.hide() }
-    pill.onSync = { [weak self] in self?.answerBox.update() }
+    pill.onSync = { [weak self] in
+      self?.fit()
+      self?.answerBox.update()
+    }
     hotkeys.onOpen = { [weak self] in self?.show() }
     hotkeys.onVoice = { [weak self] in self?.toggleVoice() }
     hotkeys.onHide = { [weak self] in self?.hide() }
-    hotkeys.isListening = { [weak self] in self?.session.recording == true }
+    // One stray Escape in another app shouldn't end a long chat either.
+    hotkeys.isListening = { [weak self] in
+      self?.session.recording == true || self?.session.chatting == true
+    }
+    hotkeys.usesFn = { [weak self] in self?.session.usesFn == true && !Session.fnTaken }
+    hotkeys.onFlow = { [weak self] action in
+      guard let session = self?.session else { return }
+      switch action {
+      case .start: session.startFlow()
+      case .command: session.commandFlow()
+      case .lock: session.lockFlow()
+      case .finish: session.finishFlow()
+      case .cancel: session.cancelFlow()
+      case .none: break
+      }
+    }
+    hotkeys.isFlowing = { [weak self] in self?.session.flow != nil }
+    hotkeys.canRepeat = { [weak self] in
+      self?.session.usesFn == true && self?.session.lastFlow.isEmpty == false && self?.session.flow == nil && !Session.fnTaken
+    }
+    hotkeys.learnsKeys = { [weak self] in self?.session.coach.isOn == true }
+    hotkeys.onKey = { [weak self] key in self?.session.coach.heard(key) }
+    hotkeys.onRepeat = { [weak self] in self?.session.repeatFlow() }
+    session.onFlow = { [weak self] on in self?.showFlow(on) }
+    session.onRequest = { [weak self] text in self?.request(text) }
+    session.onExplain = { [weak self] in self?.explainFlow() }
+    session.onDictated = { [weak self] text in self?.pill.insert(text) == true }
     session.onYield = { [weak self] in self?.yieldKeyboard() }
+    session.composing = { [weak self] in self?.pill.composing == true }
     hotkeys.install(for: panel)
     let notifications = NSWorkspace.shared.notificationCenter
     notifications.addObserver(
@@ -132,6 +167,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       #else
         hotkeys.refreshGlobal()
         updateSetupReport()
+        session.microphone.prefersMac = session.macMic
+        // The first use after a start is slow, so get that out of the way.
+        if session.usesFn, !Session.fnTaken { Polisher.warm() }
       #endif
     }
   }
@@ -154,6 +192,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     perform(#selector(settleAnswer), with: nil, afterDelay: 0.15)
   }
   @objc private func settleAnswer() { answerBox.place() }
+  /// Make the pill as big as its words need.
+  func fit() {
+    guard panel.isVisible else { return }
+    let now = panel.frame
+    // The user dragged it, so it grows from there.
+    if now.origin != placed.origin || now.size != placed.size { home = NSPoint(x: now.minX, y: now.maxY) }
+    let screen = (panel.screen ?? NSScreen.main)?.visibleFrame ?? now
+    let next = PillLayout.frame(pill.wanted, home: home, in: screen)
+    placed = next
+    guard next != now else { return }
+    panel.setFrame(next, display: true)
+    panel.invalidateShadow()
+    answerBox.place()
+  }
   @objc func frontChanged() {
     if !checking {
       let previous = hotkeys.available
@@ -179,11 +231,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       show()
     }
   }
+  /// While Fn dictation runs, the bar sits at the bottom of the screen and leaves the keyboard
+  /// alone. If it was open already, it stays where it is.
+  func showFlow(_ on: Bool) {
+    if on, !panel.isVisible {
+      flowOnly = true
+      let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+      let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+      pill.sync()
+      placed = NSRect(
+        origin: NSPoint(x: area.midX - PillLayout.size.width / 2, y: area.minY + 28), size: PillLayout.size)
+      home = NSPoint(x: placed.minX, y: placed.maxY)
+      panel.setFrame(placed, display: false)
+      panel.orderFrontRegardless()
+      fit()
+    } else if !on {
+      hotkeys.endFn()
+      pill.sync()
+      guard flowOnly else { return }
+      flowOnly = false
+      panel.orderOut(nil)
+    }
+  }
+  /// There is something to read, so the bar stays and works as usual.
+  func explainFlow() {
+    hotkeys.endFn()
+    if !panel.isVisible {
+      showFlow(true)
+      flowOnly = false
+    }
+    flowOnly = false
+    session.isOpen = true
+    pill.endEditing()
+    pill.sync()
+  }
+  /// Fn with Control asked for something. The bar stays to show what happens, and the keyboard
+  /// stays with the app in front.
+  func request(_ text: String) {
+    explainFlow()
+    session.failed = false
+    session.refresh()
+    session.prepareModels()
+    if Rules.isStop(text) {
+      session.take([.stop])
+    } else if let yes = Ear.confirms(text) {
+      session.take([.yes(yes)])
+    } else {
+      session.take([.command(text, done: [])])
+    }
+  }
   func toggleVoice() {
     guard panel.isVisible else { return }
+    if session.flow != nil {
+      hotkeys.endFn()
+      session.finishFlow()
+      return
+    }
     if session.recording {
       session.release()
-    } else if !session.busy && session.proposal == nil {
+    } else {
+      // The mic can come on in the middle of something, to change it or stop it by voice.
       pill.endEditing()
       session.listen()
     }
@@ -195,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     hotkeys.resetPanel()
     reviewPanel.close()
     reviewPanel.contentViewController = nil
-    pill.endEditing()
+    pill.endEditing(keeping: false)
     session.clear()
     session.target = nil
     pill.sync()
@@ -219,18 +326,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     trackingMenu?.cancelTracking()
     trackingMenu = nil
     session.refresh()
+    flowOnly = false
     if !panel.isVisible {
       pill.sync()
-      panel.setFrameOrigin(openingOrigin())
+      placed = NSRect(origin: openingOrigin(), size: PillLayout.size)
+      home = NSPoint(x: placed.minX, y: placed.maxY)
+      panel.setFrame(placed, display: false)
     }
     panel.makeKeyAndOrderFront(nil)
     session.isOpen = true
     if !checking { session.prepareModels() }
-    if !session.busy && session.proposal == nil {
-      pill.beginEditing()
-    } else if !(panel.firstResponder is NSTextView) {
-      panel.makeFirstResponder(pill)
-    }
+    pill.beginEditing()
+    fit()
   }
   func refreshPermissions(retry: Bool = false) {
     session.refreshPermissions()
@@ -297,6 +404,26 @@ MainActor.assumeIsolated {
       model.cancel()
       exit(code)
     }
+    app.run()
+    return
+  }
+  if let flag = CommandLine.arguments.firstIndex(of: "--dictate") {
+    app.setActivationPolicy(.prohibited)
+    Task { @MainActor in
+      do {
+        try await Diagnostics.dictate(Array(CommandLine.arguments[(flag + 1)...]))
+        exit(0)
+      } catch {
+        print(error.localizedDescription)
+        exit(1)
+      }
+    }
+    app.run()
+    return
+  }
+  if let flag = CommandLine.arguments.firstIndex(of: "--learn-screens") {
+    app.setActivationPolicy(.prohibited)
+    Task { @MainActor in exit(await PortraitRun.start(Array(CommandLine.arguments[(flag + 1)...]))) }
     app.run()
     return
   }

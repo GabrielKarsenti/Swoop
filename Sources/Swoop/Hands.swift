@@ -93,13 +93,13 @@ extension Desktop {
     if let pointer { CGWarpMouseCursorPosition(pointer) }
   }
   /// The control at a point, looking up from the innermost element.
-  static func control(at point: CGPoint, in target: Target) -> (role: String, label: String)? {
+  static func control(at point: CGPoint, in target: Target) -> (role: String, label: String, element: AXUIElement)? {
     var node = target.app.element(at: point)
     for _ in 0..<6 {
       guard let el = node else { return nil }
       let role = el.text("AXRole")
       if ActionPolicy.buttons.contains(role) || ActionPolicy.fields.contains(role) {
-        return (role, el.label)
+        return (role, el.label, el)
       }
       if role == "AXWindow" { return nil }
       node = el.element("AXParent")
@@ -134,12 +134,33 @@ extension Desktop {
     throw Problem("Name a menu and an item.")
   }
 
-  /// What the box with the cursor holds. Shown to the user before sending, never sent anywhere.
+  /// What the box with the cursor holds. Shown to the user before sending.
   static func pending(in target: Target) -> (field: AXUIElement, label: String, text: String)? {
     guard let field = target.app.element("AXFocusedUIElement"), field.process == target.pid,
       !field.protectedField, ActionPolicy.fields.contains(field.text("AXRole"))
     else { return nil }
+    if shell(field, in: target) {
+      // A terminal's box holds everything it ever printed. Return runs its last line.
+      let line = lastLine(field)
+      return asksPassword(line) ? nil : (field, field.label, line)
+    }
     return (field, field.label, field.text("AXValue").trimmingCharacters(in: .whitespacesAndNewlines))
+  }
+  /// Whether typing here goes to a command line, in a terminal or in an editor such as VS Code.
+  static func shell(_ field: AXUIElement, in target: Target) -> Bool {
+    ActionPolicy.isTerminal(target.bundle)
+      || (target.web && (" " + Rules.normal(field.label) + " ").contains(" terminal "))
+  }
+  static func lastLine(_ field: AXUIElement) -> String {
+    let near = field.before(2000) ?? ""
+    let text = near.isEmpty ? String(field.text("AXValue").suffix(2000)) : near
+    return text.components(separatedBy: .newlines).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }?
+      .trimmingCharacters(in: .whitespaces) ?? ""
+  }
+  /// “Password:” in a terminal has no protected box around it.
+  static func asksPassword(_ line: String) -> Bool {
+    let tail = line.lowercased().trimmingCharacters(in: .whitespaces)
+    return tail.hasSuffix(":") && ["password", "passphrase", "passcode", "pin", "code", "token"].contains { tail.contains($0) }
   }
   /// A browser's own box, such as the address bar, instead of one in the page.
   static func outsidePage(_ field: AXUIElement, in target: Target) -> Bool {
@@ -191,6 +212,7 @@ extension Desktop {
       switch key.care(inField: field != nil, searching: field.map { searching($0.field) } ?? false) {
       case .free, .asked: break
       case .delete where request.yes == .delete: break
+      case .act where request.yes != nil: break
       default: throw Problem("I can’t press " + key.title + " there.")
       }
       try press(key, in: target)
@@ -203,7 +225,7 @@ extension Desktop {
       guard let top = AXUIElementCreateSystemWide().element(at: spot), top.process == target.pid else {
         throw Problem("Something is covering that spot.")
       }
-      guard !top.protectedField else { throw Problem("I don’t use protected fields.") }
+      guard !top.protectedField else { throw Problem("That’s a password box. You have to fill it in yourself.") }
       if let real = control(at: spot, in: target), !real.label.isEmpty,
         ActionPolicy.care(label: real.label).rawValue > ActionPolicy.care(label: label).rawValue
       {
@@ -219,13 +241,19 @@ extension Desktop {
       else { throw Problem("That menu changed.") }
       return Outcome("Chose " + path.joined(separator: " › ") + " in " + target.name + ".")
     case .send:
-      guard request.yes == .send, let key = request.key else { throw Problem("Say “send it” first.") }
+      guard request.yes != nil, let key = request.key else { throw Problem("Say “send it” first.") }
       guard let field = pending(in: target) else {
         throw Problem("The cursor left the text box, so I didn’t send anything.")
       }
+      if shell(field.field, in: target) {
+        guard field.text == request.details else { throw Problem("The command changed, so I didn’t run it.") }
+        try press(key, in: target)
+        return Outcome("Ran it in " + target.name + ".")
+      }
       // From the address bar, a Send button in the page belongs to something else.
       let button = outsidePage(field.field, in: target) ? nil : sendButton(near: field.field)
-      guard button != nil || sends(target) || searching(field.field) else {
+      if request.agreed, outsidePage(field.field, in: target) { throw Problem("The cursor left the chat.") }
+      guard button != nil || sends(target) || searching(field.field) || request.agreed else {
         throw Problem("I don’t see a way to send in " + target.name + ".")
       }
       let size = field.field.length ?? 0
@@ -240,6 +268,9 @@ extension Desktop {
         try await Task.sleep(for: .milliseconds(75))
         // The box empties, or goes away, once the message is on its way.
         if (field.field.length ?? 0) < max(size, 1) { return Outcome("Sent in " + target.name + ".") }
+      }
+      if request.agreed {
+        throw Problem("The message is typed but still in the box. Send it with “send N”, using the number of the chat’s Send button.")
       }
       return Outcome("Pressed send in " + target.name + ". Check that it went.")
     default: throw Problem("Unsupported operation.")

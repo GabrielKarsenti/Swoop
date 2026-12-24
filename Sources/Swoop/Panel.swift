@@ -7,51 +7,56 @@ func tone(_ level: CGFloat) -> NSColor {
   return NSColor(srgbRed: c, green: c, blue: c, alpha: 1)
 }
 
-/// A single 36-point-high surface. The ends are semicircles, with a thin
-/// reflected edge and a very slight falloff towards either end.
+/// One surface, 36 points high for a single line and taller for more. The ends are round, with a
+/// thin reflected edge and a very slight falloff towards either end.
 private enum PillSurface {
+  private static let radius = PillLayout.size.height / 2
   static func paint(in rect: NSRect) {
-    let outline = NSBezierPath(
-      roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
+    let outline = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
     NSGraphicsContext.saveGraphicsState()
     outline.addClip()
     let values: [CGFloat] = [
       114.8, 85.5, 63.5, 59, 56.3, 55.8, 58.0, 60.25, 61.6, 64, 66.5, 68.5, 91.5, 116.8,
     ]
+    // Half points from the bottom edge, or below zero, from the top edge. A taller pill keeps
+    // the same edges and only its middle stretches.
+    let full = rect.height * 2
     let stops: [CGFloat] = [
-      0.5, 1.5, 2.5, 5.5, 10.5, 15.5, 36.5, 58.5, 62.5, 65.5, 67.5, 69.5, 70.5, 71.5,
-    ].map { $0 / 72.0 }
+      0.5, 1.5, 2.5, 5.5, 10.5, 15.5, full * 0.507, -13.5, -9.5, -6.5, -4.5, -2.5, -1.5, -0.5,
+    ].map { ($0 < 0 ? full + $0 : $0) / full }
     NSGradient(colors: values.map(tone), atLocations: stops, colorSpace: .sRGB)?
       .draw(
         from: NSPoint(x: rect.midX, y: rect.minY), to: NSPoint(x: rect.midX, y: rect.maxY),
         options: [.drawsBeforeStartingLocation, .drawsAfterEndingLocation])
     let shade = NSColor.black.withAlphaComponent(0.064)
     let clear = NSColor.black.withAlphaComponent(0)
+    let side = 20.4 / rect.width
     NSGradient(
-      colors: [shade, clear, clear, shade], atLocations: [0, 0.085, 0.915, 1], colorSpace: .sRGB)?
+      colors: [shade, clear, clear, shade], atLocations: [0, side, 1 - side, 1], colorSpace: .sRGB)?
       .draw(in: rect, angle: 0)
     // Wrap the highlight around the ends without adding a second horizontal border.
     for side in [-1, 1] {
       NSGraphicsContext.saveGraphicsState()
       let left = side < 0
       let clip = NSRect(
-        x: left ? rect.minX : rect.maxX - 18, y: rect.minY, width: 18, height: rect.height)
+        x: left ? rect.minX : rect.maxX - radius, y: rect.minY, width: radius, height: rect.height)
       NSBezierPath(rect: clip).addClip()
       let path = NSBezierPath(
-        roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 17.5, yRadius: 17.5)
+        roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
       path.lineWidth = 1
       NSColor.white.withAlphaComponent(0.043).setStroke()
       path.stroke()
-      let rim = NSBezierPath(roundedRect: rect, xRadius: 18, yRadius: 18)
+      let rim = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
       rim.lineWidth = 1.7
       if let context = NSGraphicsContext.current?.cgContext {
         context.setLineWidth(rim.lineWidth)
         context.addPath(rim.cgPath)
         context.replacePathWithStrokedPath()
         context.clip()
+        let edge = 6.48 / rect.height
         NSGradient(
           colors: [tone(103), tone(72), tone(58), tone(73), tone(106)],
-          atLocations: [0, 0.18, 0.50, 0.82, 1], colorSpace: .sRGB)?.draw(in: rect, angle: 90)
+          atLocations: [0, edge, 0.50, 1 - edge, 1], colorSpace: .sRGB)?.draw(in: rect, angle: 90)
       }
       NSGraphicsContext.restoreGraphicsState()
     }
@@ -143,6 +148,23 @@ final class PillCloseButton: NSButton {
   }
 }
 
+/// The words in the pill, typed or shown.
+@MainActor
+private enum PillText {
+  static let typed = NSFont.systemFont(ofSize: 13)
+  static let shown = NSFont.systemFont(ofSize: 12.5)
+  static func line(_ font: NSFont) -> CGFloat { height("X", font, 400) }
+  static func height(_ text: String, _ font: NSFont, _ width: CGFloat) -> CGFloat {
+    // A line break at the end starts a new line.
+    let whole = text.last?.isNewline == true ? text + " " : text
+    return ceil(
+      (whole as NSString).boundingRect(
+        with: NSSize(width: width, height: .greatestFiniteMagnitude),
+        options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]
+      ).height)
+  }
+}
+
 @MainActor
 final class PillView: NSView, NSTextFieldDelegate {
   let session: Session
@@ -155,7 +177,14 @@ final class PillView: NSView, NSTextFieldDelegate {
   }
   private var observation: AnyCancellable?
   private var editing = false
+  /// Typing began while Swoop was in the middle of something.
+  private var alongside = false
+  /// Words typed to a working Swoop that haven't been sent to it yet.
+  private var draft = ""
+  private var touched = -100.0
   private var displayText = ""
+  /// More lines than this move to the box below.
+  private static let most = 4
   var onVoice: (() -> Void)?
   var onMenu: (() -> NSMenu)?
   var onReview: ((Proposal) -> Void)?
@@ -183,13 +212,14 @@ final class PillView: NSView, NSTextFieldDelegate {
     input.bezelStyle = .squareBezel
     input.drawsBackground = false
     input.textColor = tone(236)
-    input.font = .systemFont(ofSize: 13)
-    input.placeholderAttributedString = NSAttributedString(
-      string: "Type anything…",
-      attributes: [.foregroundColor: tone(176), .font: NSFont.systemFont(ofSize: 13)])
+    input.font = PillText.typed
     input.focusRingType = .none
-    input.usesSingleLineMode = true
-    input.cell?.isScrollable = true
+    // Long text wraps onto the next line and the pill grows with it.
+    input.usesSingleLineMode = false
+    input.maximumNumberOfLines = 0
+    input.lineBreakMode = .byWordWrapping
+    input.cell?.wraps = true
+    input.cell?.isScrollable = false
     input.delegate = self
     input.setAccessibilityLabel("Command")
     input.isHidden = true
@@ -205,29 +235,48 @@ final class PillView: NSView, NSTextFieldDelegate {
     session.result.isEmpty || session.answered && !session.prompt.isEmpty
       ? session.prompt : session.result
   }
+  /// Swoop is doing something, or waiting for a yes.
+  private var working: Bool { session.busy || session.proposal != nil }
+  /// The user is in the middle of typing here, so Swoop shouldn't take the keyboard away.
+  var composing: Bool {
+    guard editing, window?.isKeyWindow == true else { return false }
+    let idle = ProcessInfo.processInfo.systemUptime - touched
+    return idle < (input.stringValue.isEmpty ? 4 : 20)
+  }
   /// Text for the box below, or nil when the bar can show everything.
   var overflow: String? {
-    guard !editing, session.typist == nil else { return nil }
+    guard !editing || alongside, session.typist == nil, session.flow == nil else { return nil }
     if let pending = session.proposal {
       // Show exactly what would be sent or deleted.
       guard let yes = pending.yes else { return nil }
-      return pending.details + "\n\nSay “" + (yes == .delete ? "delete it" : "send it") + "” in "
+      return pending.details + "\n\nSay or type “" + yes.words + "” in "
         + pending.targetName + ", or say what to change."
     }
     let message = session.failed ? session.status : session.result
     guard !message.isEmpty else { return nil }
-    if session.answered && !session.failed { return message }
-    let width = (message as NSString).size(withAttributes: [
-      .font: NSFont.systemFont(ofSize: 12.5, weight: .regular)
-    ]).width
-    return message.contains(where: \.isNewline) || width > input.frame.width - 1 ? message : nil
+    // While the bar holds what the user is typing, there is no room in it for anything else.
+    if editing || session.answered && !session.failed { return message }
+    let line = PillText.line(PillText.shown)
+    return message.contains(where: \.isNewline)
+      || PillText.height(message, PillText.shown, PillLayout.wide - PillLayout.sides) > line * 3.5
+      ? message : nil
   }
   func sync() {
     defer { onSync?() }
-    if session.busy || session.proposal != nil { endEditing() }
     var label = "Start voice"
     var state = MicButton.State.ready
-    if session.recording, session.proposal == nil {
+    if let flow = session.flow {
+      state = flow.cleaning ? .working : .recording
+      label = "Finish dictation"
+      displayText =
+        flow.sending > 0
+        ? "Pressing Return in \(flow.sending)… Esc to stop"
+        : !flow.words.isEmpty
+          ? flow.words : flow.cleaning
+            ? (flow.commanding ? "Working on it…" : "Cleaning it up…") : flow.commanding
+              ? (flow.locked ? "What should I do? Tap Fn when done" : "What should I do? Let go when done")
+              : flow.locked ? "Listening… tap Fn to finish" : "Listening… let go to finish"
+    } else if session.recording, session.proposal == nil {
       state = .recording
       label = "Turn off the microphone"
       // What is being said comes first, then what Swoop is doing, then the last result.
@@ -242,8 +291,7 @@ final class PillView: NSView, NSTextFieldDelegate {
       state = .review
       displayText =
         !session.heard.isEmpty
-        ? session.heard : pending.yes == .send
-          ? "Say “send it”" : pending.yes == .delete ? "Say “delete it”" : "Review · " + pending.title
+        ? session.heard : pending.yes.map { "Say or type “" + $0.words + "”" } ?? "Review · " + pending.title
       label = "Review proposed action"
     } else if session.busy {
       state = .working
@@ -260,36 +308,102 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
     microphone.activity = state
     microphone.setAccessibilityLabel(label)
-    input.frame.size.width = (session.live || session.share) ? 165 : 172
+    let hint = working ? "Add to it or stop it…" : "Type anything…"
+    if input.placeholderAttributedString?.string != hint {
+      input.placeholderAttributedString = NSAttributedString(
+        string: hint, attributes: [.foregroundColor: tone(176), .font: PillText.typed])
+    }
     let sharing = session.live ? "Live window sharing. " : (session.share ? "Share once. " : "")
     setAccessibilityLabel(sharing + (displayText.isEmpty ? "Swoop" : displayText))
+    arrange()
     needsDisplay = true
   }
+
+  // MARK: Size
+
+  /// One line in the bar while its full text is in the box.
+  private var shown: String {
+    displayText.split(whereSeparator: { $0.isNewline }).joined(separator: " ")
+  }
+  private var rows: Int { overflow != nil && overflow == displayText ? 1 : Self.most }
+  /// How big the pill has to be for the words in it.
+  var wanted: NSSize {
+    if editing {
+      // The field keeps 2 points free on each side of its text.
+      return PillLayout.fit(
+        line: PillText.line(PillText.typed), limit: 10,
+        wide: bounds.width > PillLayout.size.width && !input.stringValue.isEmpty
+      ) { PillText.height(self.input.stringValue, PillText.typed, $0 - 5) }
+    }
+    guard !shown.isEmpty else { return PillLayout.size }
+    let text = shown
+    // Steps come and go quickly, so don't jump back and forth between them.
+    let steady = session.busy && bounds.width > PillLayout.size.width
+    return PillLayout.fit(line: PillText.line(PillText.shown), limit: rows, wide: steady) {
+      PillText.height(text, PillText.shown, $0 - 1)
+    }
+  }
+  private func arrange() {
+    // The buttons stay at the top, where they were before the pill grew.
+    let top = bounds.height - PillLayout.size.height
+    closeButton.setFrameOrigin(NSPoint(x: 3, y: top + 7))
+    microphone.setFrameOrigin(NSPoint(x: bounds.width - 36, y: top))
+    let room = bounds.width - PillLayout.sides - (session.live || session.share ? 7 : 0)
+    // Whole lines only, so half a line never shows at the bottom.
+    let line = PillText.line(PillText.typed)
+    let rows = floor((bounds.height - 18) / line)
+    let height = max(18, rows * line - (rows > 8 ? 4 : 0))
+    input.frame = NSRect(x: 30, y: bounds.height - 9 - height, width: room, height: height)
+  }
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    arrange()
+    needsDisplay = true
+  }
+
   override func draw(_ dirtyRect: NSRect) {
     PillSurface.paint(in: bounds)
     if session.live || session.share {
-      let dot = NSBezierPath(ovalIn: NSRect(x: 198, y: 15.5, width: 5, height: 5))
+      let dot = NSBezierPath(
+        ovalIn: NSRect(x: bounds.width - 42, y: bounds.height - 20.5, width: 5, height: 5))
       NSColor.systemCyan.setFill()
       NSColor.systemCyan.setStroke()
       if session.live { dot.fill() } else { dot.stroke() }
     }
     guard !editing, !displayText.isEmpty else { return }
-    let line = displayText.split(whereSeparator: { $0.isNewline }).joined(separator: " ")
+    let hearing = session.recording && !session.heard.isEmpty || session.flow?.words.isEmpty == false
+    let width = input.frame.width - 1
+    let line = PillText.line(PillText.shown)
+    let room = floor((bounds.height - 18) / line) * line
+    var text = shown
     let style = NSMutableParagraphStyle()
-    style.lineBreakMode = session.recording && !session.heard.isEmpty ? .byTruncatingHead : .byTruncatingTail
+    let single = bounds.height < 40
+    style.lineBreakMode = single ? (hearing ? .byTruncatingHead : .byTruncatingTail) : .byWordWrapping
+    if !single, hearing, PillText.height(text, PillText.shown, width) > room {
+      // Keep the newest words in view.
+      var words = text.split(separator: " ")
+      while words.count > 1, PillText.height("…" + words.joined(separator: " "), PillText.shown, width) > room {
+        words.removeFirst(max(1, words.count / 40))
+      }
+      text = "…" + words.joined(separator: " ")
+    }
     let attributes: [NSAttributedString.Key: Any] = [
-      .font: NSFont.systemFont(ofSize: 12.5, weight: .regular),
-      .foregroundColor: tone(230), .paragraphStyle: style,
+      .font: PillText.shown, .foregroundColor: tone(230), .paragraphStyle: style,
     ]
-    let text = line as NSString
-    let h = ceil(text.size(withAttributes: attributes).height)
-    text.draw(
-      in: NSRect(x: 31, y: floor((bounds.height - h) / 2), width: input.frame.width - 1, height: h),
-      withAttributes: attributes)
+    let h = single ? line : min(PillText.height(text, PillText.shown, width), room)
+    (text as NSString).draw(
+      with: NSRect(x: 31, y: floor((bounds.height - h) / 2), width: width, height: h),
+      options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine],
+      attributes: attributes)
   }
+
+  // MARK: Input
+
   @objc func pressClose() { onHide?() }
   @objc func pressMicrophone() {
-    if let request = session.proposal {
+    if session.flow != nil {
+      onVoice?()
+    } else if let request = session.proposal {
       onReview?(request)
     } else if session.speaking || (session.busy && !session.recording) {
       session.stop()
@@ -309,14 +423,15 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
     window?.makeFirstResponder(self)
     window?.performDrag(with: event)
-    if editing, window?.isVisible == true { beginEditing() }
+    // One click is enough when there is no answer on show that typing would replace.
+    if editing || working || displayText.isEmpty, window?.isVisible == true { beginEditing() }
   }
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53 {
       onHide?()
       return
     }
-    guard !session.busy, session.proposal == nil, !event.modifierFlags.contains(.command),
+    guard !event.modifierFlags.contains(.command),
       let text = event.characters, !text.isEmpty,
       text.unicodeScalars.contains(where: {
         !$0.properties.isWhitespace && $0.value >= 32 && $0.value < 0xF700
@@ -325,20 +440,30 @@ final class PillView: NSView, NSTextFieldDelegate {
     beginEditing()
     input.currentEditor()?.keyDown(with: event)
   }
+  /// Works at any time. While Swoop is busy the words go to what it is doing.
   func beginEditing() {
-    guard !session.busy, session.proposal == nil else { return }
+    touched = ProcessInfo.processInfo.systemUptime
     if !editing {
-      if session.speaking { session.stop() }
-      let newQuestion = !session.result.isEmpty || session.failed
-      if newQuestion {
-        session.prompt = ""
-        session.result = ""
-        session.failed = false
+      if working {
+        alongside = true
+        input.stringValue = draft
+      } else {
+        if session.speaking { session.stop() }
+        let newQuestion = !session.result.isEmpty || session.failed
+        if newQuestion {
+          session.prompt = ""
+          session.result = ""
+          session.failed = false
+        }
+        alongside = false
+        input.stringValue = draft.isEmpty ? session.prompt : draft
+        session.prompt = input.stringValue
       }
+      draft = ""
       editing = true
       input.isHidden = false
-      input.stringValue = session.prompt
       needsDisplay = true
+      onSync?()
     }
     if hasTypingFocus { return }
     window?.makeFirstResponder(input)
@@ -347,20 +472,44 @@ final class PillView: NSView, NSTextFieldDelegate {
       editor.setSelectedRange(NSRange(location: (input.stringValue as NSString).length, length: 0))
     }
   }
-  func endEditing() {
+  func endEditing(keeping: Bool = true) {
+    if !keeping { draft = "" }
     guard editing else { return }
+    // Words typed to a working Swoop are still there when the user comes back to the bar.
+    if keeping, alongside { draft = input.stringValue }
     editing = false
+    alongside = false
     if input.currentEditor() != nil { window?.makeFirstResponder(self) }
     input.isHidden = true
     input.stringValue = ""
     needsDisplay = true
+    onSync?()
   }
-  func controlTextDidChange(_ obj: Notification) { session.prompt = input.stringValue }
+  /// Dictated words go where the cursor is, as if they were typed.
+  func insert(_ text: String) -> Bool {
+    guard hasTypingFocus, window?.isKeyWindow == true, let editor = input.currentEditor() as? NSTextView else { return false }
+    let start = (editor.string as NSString).substring(to: editor.selectedRange().location)
+    let gap = start.isEmpty || start.last?.isWhitespace == true ? "" : " "
+    editor.insertText(gap + Polish.fit(text, after: start), replacementRange: editor.selectedRange())
+    return true
+  }
+  /// Used by the automatic checks to fill the bar the way typing does.
+  func write(_ text: String) {
+    input.stringValue = text
+    controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+  }
+  func controlTextDidChange(_ obj: Notification) {
+    if input.stringValue.count > 5 { session.peek(input.stringValue) }
+    touched = ProcessInfo.processInfo.systemUptime
+    // The request that is running keeps its own words.
+    if !alongside { session.prompt = input.stringValue }
+    onSync?()
+  }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
     if selector == #selector(NSResponder.insertNewline(_:)) {
-      session.prompt = input.stringValue
-      endEditing()
-      session.submit()
+      let text = input.stringValue
+      endEditing(keeping: false)
+      session.enter(text)
       return true
     }
     if selector == #selector(NSResponder.cancelOperation(_:)) {

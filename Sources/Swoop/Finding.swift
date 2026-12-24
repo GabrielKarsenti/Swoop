@@ -111,7 +111,7 @@ extension Session {
     let limit = ProcessInfo.processInfo.systemUptime + 9
     var size = -1
     var last: ViewState?
-    try await Task.sleep(for: .milliseconds(700))
+    try await Task.sleep(for: .milliseconds(400))
     while true {
       try check(id)
       expectedWindow = nil
@@ -124,7 +124,7 @@ extension Session {
         guard let last else { throw Problem("That page didn’t load. Try again.") }
         return last
       }
-      try await Task.sleep(for: .milliseconds(600))
+      try await Task.sleep(for: .milliseconds(250))
     }
   }
 

@@ -65,10 +65,10 @@ extension AppDelegate {
     if panel.isVisible {
       if session.busy || session.speaking {
         menu.command("Stop") { [weak self] in self?.session.stop() }
-      } else if idle {
-        menu.command("Type a command") { [weak self] in
-          self?.show()
-        }
+      }
+      menu.command(idle ? "Type a command" : "Type to it") { [weak self] in self?.show() }
+      if !idle, !session.recording {
+        menu.command("Turn on the microphone") { [weak self] in self?.toggleVoice() }
       }
       if session.recording {
         menu.command("Turn off the microphone", checked: true) { [weak self] in
@@ -84,6 +84,13 @@ extension AppDelegate {
         if !session.speaking {
           menu.command("Read aloud", enabled: idle && !session.recording) { [weak self] in self?.session.speak() }
         }
+      }
+    }
+    if !session.lastFlow.isEmpty {
+      menu.command("Copy last dictation (⌃⌘V types it)") { [weak self] in
+        guard let text = self?.session.lastFlow, !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
       }
     }
     let modes = menu.submenu("Mode")
@@ -138,10 +145,30 @@ extension AppDelegate {
       self.session.looks.toggle()
       if self.session.looks, !self.session.screen { self.session.requestScreen() }
     }
+    behavior.command("Remember what my apps look like", checked: session.pictures, enabled: idle) {
+      [weak self] in self?.session.pictures.toggle()
+    }
     behavior.command(
       "Keep the mic on until I turn it off", checked: session.continuous,
       enabled: idle && !session.recording
     ) { [weak self] in self?.session.continuous.toggle() }
+    let taken = Session.fnTaken
+    behavior.command(
+      taken ? "Dictate with Fn (quit Wispr Flow first)" : "Dictate with Fn", checked: session.usesFn && !taken, enabled: idle && !taken
+    ) { [weak self] in self?.session.usesFn.toggle() }
+    behavior.command("Clean up what I dictate", checked: session.polishes, enabled: idle) { [weak self] in
+      self?.session.polishes.toggle()
+    }
+    behavior.command("Spell names like the screen and learn my fixes", checked: session.learnsNames, enabled: idle) {
+      [weak self] in self?.session.learnsNames.toggle()
+    }
+    behavior.command("Learn from my typing", checked: session.coach.isOn, enabled: idle) { [weak self] in
+      self?.session.coach.isOn.toggle()
+    }
+    behavior.command("Edit my phrases and styles…") { [weak self] in self?.session.openManner() }
+    behavior.command("Use the Mac’s mic with Bluetooth headphones", checked: session.macMic, enabled: idle && !session.recording) {
+      [weak self] in self?.session.macMic.toggle()
+    }
     behavior.command("Open apps with Spotlight", checked: session.spotlight, enabled: idle) {
       [weak self] in self?.session.spotlight.toggle()
     }
@@ -188,6 +215,7 @@ extension AppDelegate {
     permissions.command("Recheck") { [weak self] in self?.refreshPermissions() }
     let more = menu.submenu("More")
     more.command("Right ⌘ ⇧ S     Open for typing", enabled: false) {}
+    more.command("Hold Fn     Dictate at the cursor (tap Fn to keep listening)", enabled: false) {}
     more.command("Space + S     Voice in an empty pill", enabled: false) {}
     more.command("Esc or ⌘ ⇧ X     Clear and hide (Esc twice while listening)", enabled: false) {}
     more.addItem(.separator())
@@ -196,6 +224,10 @@ extension AppDelegate {
       self?.session.mind.choose()
     }
     more.command("What Swoop has learned…") { [weak self] in self?.session.notebook.open() }
+    more.command("Swoop’s pictures of my apps…", enabled: session.mind.text(of: "Pictures.md") != nil) { [weak self] in
+      guard let mind = self?.session.mind else { return }
+      mind.open(mind.folder.appendingPathComponent("Pictures.md"))
+    }
     more.command("Learn my apps’ layouts", enabled: idle && !session.recording) { [weak self] in
       self?.show()
       self?.session.learnLayouts()

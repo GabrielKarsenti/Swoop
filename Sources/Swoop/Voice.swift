@@ -22,7 +22,9 @@ extension Session {
   }
 
   func listen() {
-    guard !recording, !busy, proposal == nil else { return }
+    guard !recording else { return }
+    // Turning the mic on in the middle of something leaves that alone.
+    let working = busy || proposal != nil
     refresh()
     guard mic else {
       failed = true
@@ -35,14 +37,16 @@ extension Session {
       let token = UUID()
       utterance = token
       recording = true
-      failed = false
-      answered = false
-      prompt = ""
-      result = ""
       heard = ""
-      completed = []
-      sequence = []
-      status = "Listening…"
+      if !working {
+        failed = false
+        answered = false
+        prompt = ""
+        result = ""
+        completed = []
+        sequence = []
+        status = "Listening…"
+      }
       cacheExpiry?.cancel()
       player?.stop()
       speaking = false
@@ -93,6 +97,8 @@ extension Session {
     var said = false
     var hush = Hush()
     var recent = [Microphone.Chunk]()
+    var judged = ""
+    var whole = false
     do {
       _ = try await voice.call(Request(op: "begin"))
       for await chunk in stream {
@@ -107,8 +113,13 @@ extension Session {
           _ = try await voice.call(Request(op: "chunk", samples: early.data, rate: early.rate))
         }
         recent = []
+        if heard != judged {
+          judged = heard
+          // While typing into a box, a short pause isn't the end of anything.
+          whole = !ear.typing && Finished.command(heard, names: apps)
+        }
         let part = try await voice.call(
-          Request(op: "chunk", samples: chunk.data, rate: chunk.rate))
+          Request(op: "chunk", samples: chunk.data, rate: chunk.rate, quick: whole))
         guard utterance == token else { break }
         var text = part.text ?? ""
         let ended = part.ended == true
@@ -119,19 +130,28 @@ extension Session {
         }
         if lostBox {
           lostBox = false
-          ear.endTyping()
+          if rescue { ear.handOver() } else { ear.endTyping() }
+          rescue = false
         }
         if openBox, typist != nil {
           openBox = false
           ear.startTyping()
         }
         // Right after a request, or in the middle of one, the next words are for Swoop too.
+        // A chat can go on for an hour, so there only what is clearly a request counts.
         if !ear.typing,
-          pursuit != nil || proposal != nil || ProcessInfo.processInfo.systemUptime - lastDone < 8
+          pursuit != nil && (!chatting || pursuit?.question != nil) || proposal != nil
+            || !chatting && ProcessInfo.processInfo.systemUptime - lastDone < 8
         {
           ear.attend()
         }
-        if heard != text { heard = text }
+        if heard != text {
+          heard = text
+        } else if !text.isEmpty, !ear.typing {
+          // A pause has started, so look at the screen now rather than after it.
+          peek(text)
+        }
+        if ended, !text.isEmpty { lastSaid = text }
         let events = ear.hear(text, at: seconds, ended: ended && !text.isEmpty)
         #if LAB
           if ended, !text.isEmpty { Lab.sent.append(String(format: "heard %.1f s: ", seconds) + text) }
@@ -150,7 +170,10 @@ extension Session {
       }
       let last = try await voice.call(Request(op: "finish")).text ?? ""
       guard utterance == token else { return }
-      if !last.isEmpty { said = true }
+      if !last.isEmpty {
+        said = true
+        lastSaid = last
+      }
       take(ear.hear(last, at: seconds, ended: true))
       if ear.typing { take([.doneTyping]) }
       heard = ""
@@ -182,7 +205,7 @@ extension Session {
           status = "Microphone off"
         }
       case .ignored: break
-      case .yes(let delete) where pursuit != nil && proposal == nil: steer(delete ? "delete it" : "send it")
+      case .yes(let yes) where pursuit != nil && proposal == nil: steer(yes.words)
       case .early where pursuit != nil: break
       case .command(let text, _) where pursuit != nil && !Rules.isStop(text): steer(text)
       default:
@@ -198,6 +221,56 @@ extension Session {
       pumping = nil
     }
   }
+  /// Return in the bar, at any time. It starts a request, or adds to, answers, changes or stops
+  /// the one that is running.
+  func enter(_ raw: String) {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return }
+    let working = busy || proposal != nil || pumping != nil
+    if Rules.isStop(text), working || speaking || typist != nil {
+      if recording { cancelAction("Stopped. Still listening.") } else { stop() }
+      return
+    }
+    if !working, Ear.confirms(text) == .send {
+      // What is in the box, such as a draft that was waiting.
+      onYield?()
+      take([.yes(.send)])
+      return
+    }
+    guard working else {
+      prompt = text
+      submit()
+      return
+    }
+    onYield?()
+    if let yes = Ear.confirms(text) {
+      take([.yes(yes)])
+    } else if counting, pursuit == nil {
+      // “Sending in 3…” and the user has something else to say.
+      cancelAction("Not sent")
+      prompt = text
+      submit()
+    } else if pursuit != nil {
+      steer(text)
+    } else if busy, canThink, !goal.isEmpty, !live, !share, mode == .auto {
+      // A plain command is running. Let the brain fit the two together.
+      steering.append(text)
+      sequence = [.pursue(goal)]
+    } else {
+      take([.command(text, done: [])])
+    }
+  }
+  /// The user is typing in the bar. A step would take the keyboard from them, so it waits, and
+  /// it doesn't run at all when what they typed changes the request.
+  func letThemType(_ id: UUID) async throws {
+    while composing?() == true {
+      try await Task.sleep(for: .milliseconds(100))
+      try check(id)
+    }
+    if !steering.isEmpty { throw Detour() }
+  }
+  struct Detour: Error {}
+
   /// Something said while the brain is working changes what it does next.
   private func steer(_ text: String) {
     steering.append(mind.vault.fix(text))
@@ -219,21 +292,18 @@ extension Session {
     Desktop.clear()
   }
 
-  /// “Send it” or “delete it”: show what is about to happen, count down, then do it.
-  func confirm(delete: Bool) async {
+  /// “Send it”, “delete it” or “do it”: show what is about to happen, count down, then do it.
+  func confirm(_ yes: Assent) async {
     guard !busy else { return }
     let waiting = proposal
-    if delete, waiting == nil {
-      prompt = "delete it"
+    if yes != .send, waiting == nil {
+      prompt = yes.words
       submit(spoken: true)
       await job?.value
       return
     }
-    if let waiting, (waiting.yes == .delete) != delete {
-      status =
-        waiting.yes == nil
-        ? "Click Approve for this one." : waiting.yes == .delete
-          ? "This deletes something. Say “delete it”." : "This sends something. Say “send it”."
+    if let waiting, !yes.approves(waiting.yes) {
+      status = "This isn’t the same thing. Say “" + (waiting.yes ?? .act).words + "”."
       return
     }
     refresh()
@@ -249,40 +319,82 @@ extension Session {
     let id = begin("Checking…", timeout: waiting == nil ? 60 : 150)
     job = Task {
       do {
-        var step: Proposal
+        let step: Proposal
         if let waiting, waiting.action != .send {
           step = waiting
         } else {
           // The last typed words may still be on their way to the box.
-          if waiting == nil, let current = target {
-            var seen = Desktop.pending(in: current)?.text
-            for _ in 0..<8 {
-              try await Task.sleep(for: .milliseconds(120))
-              let now = Desktop.pending(in: current)?.text
-              if now == seen { break }
-              seen = now
-            }
-          }
+          if waiting == nil { try await arrived() }
           step = try await letter(id, expecting: waiting?.details)
         }
-        answered = true
-        result = (delete ? "Deleting" : "Sending") + " in " + step.targetName + ":\n\n" + step.details
-        for second in [3, 2, 1] {
-          status = (delete ? "Deleting" : "Sending") + " in \(second)… Say stop to cancel."
-          try await Task.sleep(for: .seconds(1))
-          try check(id)
-        }
-        refresh()
-        if step.action == .send { step = try await letter(id, expecting: step.details) }
-        try await attempt(step, approved: true, id: id)
-        lastTyped = nil
+        if waiting != nil { tally(step) }
+        try await deliver(step, id: id)
         try await advance(id)
       } catch { fail(error, id) }
     }
     await job?.value
   }
+  /// Wait until the box stops changing.
+  func arrived() async throws {
+    guard let current = target else { return }
+    var seen = Desktop.pending(in: current)?.text
+    for _ in 0..<8 {
+      try await Task.sleep(for: .milliseconds(120))
+      let now = Desktop.pending(in: current)?.text
+      if now == seen { return }
+      seen = now
+    }
+  }
+  /// Show what is about to go, count down, then do it. Nothing goes when the user says something
+  /// new first or the text changes.
+  func deliver(_ first: Proposal, brief: Bool = false, id: UUID) async throws {
+    var step = first
+    let sends = step.action == .send
+    answered = true
+    // The conversation is named too, so a wrong one is easy to catch.
+    let place = step.place
+    result = step.doing + " in " + step.targetName + (place.isEmpty ? "" : " · " + place) + ":\n\n"
+      + step.details
+    if step.yes == .pay { NSSound(named: "Glass")?.play() }
+    guard try await countDown(step.doing, from: step.yes == .pay ? 6 : brief && !sends ? 1 : 3, id) else {
+      pursuit?.failed(step.title, "The user said something new first, so it was not done")
+      Desktop.acted = false
+      return
+    }
+    refresh()
+    if sends { step = try await letter(id, expecting: step.details) }
+    if step.yes == .pay, let price = step.price, let label = step.label, let current = target,
+      Deed.total(label, on: try await snapshot(current, true).lines) != price
+    {
+      throw Problem("The price changed, so I didn’t pay. It was " + price + ".")
+    }
+    if step.yes == .send, let current = step.state?.target, !current.web, step.place != place {
+      throw Problem("Another conversation is open now, so I didn’t send it. Say “send it” again.")
+    }
+    try await attempt(step, approved: true, id: id)
+    lastTyped = nil
+  }
+  /// Time to change your mind. False when the user said something else meanwhile.
+  func countDown(_ what: String, from: Int = 3, _ id: UUID) async throws -> Bool {
+    counting = true
+    defer { counting = false }
+    for second in (1...from).reversed() {
+      status = what + " in \(second)… Say or type stop to cancel."
+      for _ in 0..<10 {
+        try await Task.sleep(for: .milliseconds(100))
+        try check(id)
+        if !steering.isEmpty { return false }
+      }
+      // Whoever is typing gets to finish first.
+      while composing?() == true {
+        try await Task.sleep(for: .milliseconds(100))
+        try check(id)
+      }
+    }
+    return steering.isEmpty
+  }
   /// What “send it” would send right now. It must be the text the user saw.
-  private func letter(_ id: UUID, expecting: String?) async throws -> Proposal {
+  func letter(_ id: UUID, expecting: String?) async throws -> Proposal {
     guard let current = target, current.eligible, current.valid, access else {
       throw Problem("I can’t send from here.")
     }
@@ -304,9 +416,23 @@ extension Session {
     if let expecting, expecting != field.text {
       throw Problem("The text changed, so I didn’t send it. Say “send it” again.")
     }
+    if Desktop.shell(field.field, in: current) { return sending(in: current, view: view, field: field, key: Key("return")!) }
     return sending(in: current, view: view, field: field, key: Key("return")!)
   }
 
+  /// A step before the text failed. The brain gets the whole sentence, now if it is complete and
+  /// otherwise when the user stops talking.
+  private func handOver() async {
+    lostBox = true
+    guard failed, canThink else { return }
+    guard let end = work.firstIndex(where: { $0 == .pause || $0 == .doneTyping }) else {
+      rescue = true
+      return
+    }
+    work.removeSubrange(...end)
+    if case .yes = work.first { work.removeFirst() }
+    await perform(.command(lastSaid, done: []))
+  }
   private func perform(_ event: Heard) async {
     switch event {
     case .early(let steps):
@@ -318,6 +444,10 @@ extension Session {
       // The first step failed and said why. The rest depended on it, unless the brain can help.
       let stuck = earlyFailed && failed && canThink
       guard !earlyFailed || stuck else { return }
+      // Something typed may still be running.
+      let before = stops
+      while busy { try? await Task.sleep(for: .milliseconds(60)) }
+      guard before == stops else { return }
       dismissReview()
       prompt = text
       submit(done: stuck ? [] : done, spoken: true)
@@ -326,7 +456,7 @@ extension Session {
       defer { earlyFailed = false }
       typist = nil
       guard !earlyFailed else {
-        lostBox = true
+        await handOver()
         return
       }
       dismissReview()
@@ -334,11 +464,11 @@ extension Session {
       // Without auto-approve the first word waits for the click.
       while proposal != nil { try? await Task.sleep(for: .milliseconds(80)) }
       await job?.value
-      if typist == nil { lostBox = true }
+      if typist == nil { await handOver() }
     case .text(let text): await typing { try await $0.type(text) }
     case .fix(let count, let text): await typing { try await $0.fix(count, text) }
     case .pause: typist?.mark()
-    case .yes(let delete): await confirm(delete: delete)
+    case .yes(let yes): await confirm(yes)
     case .scratch: await typing { try await $0.scratch() }
     case .tidy: await tidy()
     case .doneTyping:
@@ -439,6 +569,10 @@ extension Session {
   /// End what Swoop is doing and leave the mic as it is.
   func cancelAction(_ message: String) {
     let interrupted = busy
+    if busy { unlearn() }
+    let chat = pursuit?.chat?.log.tail(1500, apart: "\n\n", tidy: true) ?? ""
+    stops += 1
+    counting = false
     run = UUID()
     job?.cancel()
     job = nil
@@ -460,8 +594,9 @@ extension Session {
     expectedPID = nil
     expectedWindow = nil
     goal = ""
-    result = ""
-    status = message
+    result = chat
+    answered = !chat.isEmpty
+    status = chat.isEmpty ? message : "Stopped the chat"
     usingImage = false
     Desktop.clear()
     if interrupted {

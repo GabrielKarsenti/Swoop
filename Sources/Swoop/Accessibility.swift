@@ -59,7 +59,7 @@ extension AXUIElement {
 struct Glimpse {
   private static let keys = [
     "AXRole", "AXTitle", "AXDescription", "AXHelp", "AXPlaceholderValue", "AXPosition", "AXSize",
-    "AXHidden", "AXURL", "AXVisibleChildren",
+    "AXHidden", "AXURL", "AXVisibleChildren", "AXVisibleRows", "AXHeader",
   ]
   private let element: AXUIElement
   private var values = [String: CFTypeRef]()
@@ -101,6 +101,13 @@ struct Glimpse {
     return ["AXStaticText", "AXHeading"].contains(role) ? String(element.text("AXValue").prefix(120)) : ""
   }
   var children: [AXUIElement] {
+    // A folder or a long list describes every row it has. Only the ones in view matter.
+    if ["AXOutline", "AXTable"].contains(role), let rows = values["AXVisibleRows"] as? [AXUIElement], !rows.isEmpty {
+      if let header = values["AXHeader"], CFGetTypeID(header) == AXUIElementGetTypeID() {
+        return [header as! AXUIElement] + rows
+      }
+      return rows
+    }
     let visible = values["AXVisibleChildren"] as? [AXUIElement] ?? []
     return visible.isEmpty ? (element.attr("AXChildren") as? [AXUIElement] ?? []) : visible
   }
@@ -138,13 +145,41 @@ extension AXUIElement {
       return true
     }
     if ActionPolicy.fields.contains(role) {
-      return ActionPolicy.sensitive(
+      return ActionPolicy.secret(
         label + " " + text("AXIdentifier") + " " + text("AXPlaceholderValue"))
     }
     return false
   }
+  /// The dialog or sheet this is in, on a page or in an app.
+  var dialog: AXUIElement? {
+    var node = element("AXParent")
+    for _ in 0..<24 {
+      guard let parent = node else { return nil }
+      let role = parent.text("AXRole")
+      let kind = parent.text("AXSubrole")
+      if role == "AXSheet" || kind.contains("Dialog") { return parent }
+      if role == "AXWindow" { return parent.attr("AXModal") as? Bool == true ? parent : nil }
+      node = parent.element("AXParent")
+    }
+    return nil
+  }
+  /// The words in it, such as “Delete this note?”.
+  var message: String {
+    var queue = [self]
+    var words = [String]()
+    var pos = 0
+    while pos < queue.count, pos < 160, words.count < 24 {
+      let node = queue[pos]
+      pos += 1
+      let role = node.text("AXRole")
+      if ActionPolicy.fields.contains(role) || ActionPolicy.buttons.contains(role) { continue }
+      if ["AXStaticText", "AXHeading"].contains(role) { words.append(node.label) }
+      queue += (node.attr("AXChildren") as? [AXUIElement] ?? []).prefix(40)
+    }
+    return String(words.joined(separator: " ").prefix(600))
+  }
   func belongs(to window: AXUIElement) -> Bool {
-    if let owner = element("AXWindow") { return CFEqual(owner, window) }
+    if let owner = element("AXWindow"), CFEqual(owner, window) { return true }
     var parent = element("AXParent")
     for _ in 0..<32 {
       guard let current = parent else { return false }
@@ -225,19 +260,22 @@ struct Target {
     guard let windows = app.attr("AXWindows") as? [AXUIElement] else { return false }
     return windows.isEmpty && app.element("AXFocusedWindow") == nil
   }
+  /// The app was opened moments ago and has no window yet.
+  var starting: Bool {
+    guard let date = NSRunningApplication(processIdentifier: pid)?.launchDate, -date.timeIntervalSinceNow < 20 else { return false }
+    return app.element("AXFocusedWindow") == nil && app.element("AXMainWindow") == nil
+  }
   func window() throws -> AXUIElement {
     guard eligible, valid else { throw Problem("Select a supported app window first.") }
     guard AXIsProcessTrusted() else { throw Problem("Enable Accessibility in Permissions.") }
     let ax = app
     if ax.element("AXFocusedUIElement")?.protectedField == true {
-      throw Problem("Protected fields are excluded.")
+      throw Problem("A password box has the cursor. Fill it in yourself, then ask me to go on.")
     }
     guard let win = ax.element("AXFocusedWindow") ?? ax.element("AXMainWindow"),
-      win.process == pid, win.text("AXRole") == "AXWindow",
-      win.attr("AXModal") as? Bool != true, win.attr("AXMinimized") as? Bool != true,
-      !["AXDialog", "AXSystemDialog", "AXFloatingWindow"].contains(win.text("AXSubrole")),
-      (win.attr("AXSheets") as? [AXUIElement] ?? []).isEmpty, win.bounds != nil
-    else { throw Problem("Open a regular window and dismiss any dialogs.") }
+      win.process == pid, ["AXWindow", "AXSheet"].contains(win.text("AXRole")),
+      win.attr("AXMinimized") as? Bool != true, win.bounds != nil
+    else { throw Problem("I don’t see an open window in " + name + ".") }
     return win
   }
 }
@@ -245,8 +283,10 @@ struct Target {
 struct Found {
   let info: Control
   let element: AXUIElement
-  let rect: CGRect
+  var rect: CGRect
   let link: URL?
+  /// The app doesn't name this control. The name comes from the picture memory.
+  var borrowed = false
   func canPress(in bundle: String) -> Bool {
     ActionPolicy.care(info, in: bundle) != .never && element.pressable
   }
@@ -266,6 +306,19 @@ struct ViewState {
   private let identity: Int
   static let unnamed = "Text box"
   var controls: [Control] { entries.map(\.info) }
+  /// Everything it says, in order.
+  var lines: [String] { entries.map(\.info.label) }
+  /// A number that changes when what is shown changes. Holds no words.
+  var mark: Int {
+    var hash = Hasher()
+    hash.combine(page)
+    hash.combine(entries.count)
+    for entry in entries {
+      hash.combine(entry.info.label)
+      hash.combine(Int(entry.rect.minY))
+    }
+    return hash.finalize()
+  }
   static func fingerprint(_ win: AXUIElement) -> Int {
     // Catch tab/document changes without storing titles, paths or document URLs.
     var hash = Hasher()
@@ -274,8 +327,9 @@ struct ViewState {
     hash.combine(win.text("AXIdentifier"))
     return hash.finalize()
   }
-  /// A window with one control that was already found, so nothing else is read.
-  init(_ target: Target, only el: AXUIElement) throws {
+  /// A window with one control that was already found, so nothing else is read. `known` is its
+  /// name in the picture memory, for one the app doesn't name.
+  init(_ target: Target, only el: AXUIElement, known: String? = nil) throws {
     self.target = target
     window = try target.window()
     identity = Self.fingerprint(window)
@@ -285,13 +339,14 @@ struct ViewState {
     frame = rect
     let role = el.text("AXRole")
     let field = ActionPolicy.fields.contains(role)
-    let name = el.label.isEmpty && field ? Self.unnamed : el.label
+    let own = el.label
+    let name = own.isEmpty ? known ?? (field ? Self.unnamed : "") : own
     guard field || ActionPolicy.buttons.contains(role), !name.isEmpty, ActionPolicy.clean(name),
-      !ActionPolicy.sensitive(name), !el.protectedField
+      !ActionPolicy.secret(name), !el.protectedField
     else { throw Problem("That control changed.") }
     let item = Found(
       info: Control(1, role, name), element: el, rect: bounds,
-      link: role == "AXLink" ? el.attr("AXURL") as? URL : nil)
+      link: role == "AXLink" ? el.attr("AXURL") as? URL : nil, borrowed: own.isEmpty && known != nil)
     entries = [item]
     try validate(item)
   }
@@ -304,10 +359,15 @@ struct ViewState {
     frame = rect
     var interactive = [Found]()
     var labels = [Found]()
+    // What the picture memory says is where, for buttons the app leaves unnamed.
+    let album = Album.look(target.bundle)
+    var site: Look?
+    var paper = CGRect.null
     let start = ProcessInfo.processInfo.systemUptime
     if scan {
       target.wake()
-      var queue = [win]
+      // A sheet has to be answered before anything under it works.
+      var queue = [Self.sheet(on: win) ?? win]
       var seen = Set<AXUIElement>()
       var pos = 0
       while pos < queue.count, pos < 6000, interactive.count < 500,
@@ -319,31 +379,52 @@ struct ViewState {
         guard seen.insert(el).inserted else { continue }
         let node = Glimpse(el)
         let role = node.role
+        let field = ActionPolicy.fields.contains(role)
+        if role == "AXSecureTextField" || field && el.protectedField {
+          // That there is one, and whether it is filled in. Never what is in it.
+          if let bounds = node.bounds, rect.intersects(bounds), !node.hidden, labels.count < 320 {
+            let note = "Password box, " + ((el.length ?? 0) > 0 ? "filled in" : "empty") + ". Only the user can fill it in"
+            labels.append(Found(info: Control(0, "AXStaticText", note), element: el, rect: bounds, link: nil))
+          }
+          continue
+        }
         guard
-          !["AXSheet", "AXDialog", "AXSecureTextField", "AXMenu", "AXMenuBar", "AXPopover"]
-            .contains(role)
+          !["AXMenu", "AXMenuBar"].contains(role)
         else { continue }
         if role == "AXWebArea", page == nil {
           page = node.url
+          // Claude, ChatGPT and Obsidian are pages through and through, so only browsers count.
+          if Sites.known.contains(target.bundle) {
+            site = node.url.flatMap(Sites.title).flatMap { Album.look($0) }
+            paper = node.bounds ?? .null
+          }
           loaded = el.attr("AXLoaded") as? Bool ?? true
         }
-        let field = ActionPolicy.fields.contains(role)
-        if field && el.protectedField { continue }
         let active = field || ActionPolicy.buttons.contains(role)
         if active
           || (labels.count < 320
             && ["AXStaticText", "AXHeading", "AXImage", "AXRow", "AXCell"].contains(role))
         {
           let label = node.label
-          let name = label.isEmpty && field ? Self.unnamed : label
-          if !name.isEmpty, ActionPolicy.clean(name), !ActionPolicy.sensitive(name),
+          var name = label
+          var borrowed = false
+          if label.isEmpty, active {
+            if album != nil || site != nil, let bounds = node.bounds {
+              let middle = CGPoint(x: bounds.midX, y: bounds.midY)
+              let known = paper.contains(middle)
+                ? site?.name(at: middle, in: paper) : album?.name(at: middle, in: rect)
+              if let known, known != Look.box { (name, borrowed) = (known, true) }
+            }
+            if name.isEmpty, field { name = Self.unnamed }
+          }
+          if !name.isEmpty, ActionPolicy.clean(name), active && !field ? ActionPolicy.care(label: name) != .never : !ActionPolicy.secret(name),
             let bounds = node.bounds, rect.intersects(bounds), !node.hidden
           {
             let link = role == "AXLink" ? node.url : nil
-            let entry = Found(info: Control(0, role, name), element: el, rect: bounds, link: link)
+            let entry = Found(info: Control(0, role, name), element: el, rect: bounds, link: link, borrowed: borrowed)
             if active { interactive.append(entry) } else { labels.append(entry) }
           } else if page != nil, ["AXStaticText", "AXHeading"].contains(role), below.count < 160,
-            name.count > 2, ActionPolicy.clean(name), !ActionPolicy.sensitive(name), !node.hidden,
+            name.count > 2, ActionPolicy.clean(name), !ActionPolicy.secret(name), !node.hidden,
             let bounds = node.bounds, bounds.minY >= rect.maxY, bounds.midX > rect.minX, bounds.midX < rect.maxX
           {
             below.append(name)
@@ -358,9 +439,14 @@ struct ViewState {
     entries = (interactive + labels).enumerated().map { n, item in
       Found(
         info: Control(n + 1, item.info.role, item.info.label), element: item.element,
-        rect: item.rect, link: item.link)
+        rect: item.rect, link: item.link, borrowed: item.borrowed)
     }
     try validate()
+  }
+  /// The sheet hanging from a window, such as “Save changes?”.
+  static func sheet(on win: AXUIElement) -> AXUIElement? {
+    if let sheet = (win.attr("AXSheets") as? [AXUIElement])?.last { return sheet }
+    return (win.attr("AXChildren") as? [AXUIElement])?.last { $0.text("AXRole") == "AXSheet" }
   }
   func validate(_ item: Found? = nil, matchFrame: Bool = true) throws {
     guard CFEqual(try target.window(), window), Self.fingerprint(window) == identity,
@@ -369,7 +455,7 @@ struct ViewState {
     if let item {
       guard item.element.process == target.pid, item.element.text("AXRole") == item.info.role,
         item.element.label == item.info.label
-          || (item.info.label == Self.unnamed && item.element.label.isEmpty), item.element.belongs(to: window),
+          || ((item.info.label == Self.unnamed || item.borrowed) && item.element.label.isEmpty), item.element.belongs(to: window),
         !item.element.protectedField,
         item.element.bounds == item.rect, item.element.attr("AXEnabled") as? Bool != false,
         item.element.attr("AXHidden") as? Bool != true, frame.intersects(item.rect),
