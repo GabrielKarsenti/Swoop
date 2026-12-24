@@ -41,6 +41,8 @@ public enum Insight: Equatable, Sendable {
   case memory
   /// “Open Swoop”, “open your settings”, “show my stats”: Swoop's own window.
   case hub(Hub)
+  /// “Turn off quick actions”: one of Swoop's own switches.
+  case own(OwnSetting, on: Bool)
   /// “Learn what this looks like”: keep a picture of the window and where its buttons are.
   case study(app: String?)
   /// “Show me what Messages looks like.”
@@ -68,6 +70,7 @@ public enum Insight: Equatable, Sendable {
     guard !text.isEmpty, text.count <= 120 else { return nil }
     // “Swoop settings” begins with the name, so look before that is taken off too.
     if let page = Hub.parse(text) ?? Hub.parse(Rules.normal(raw)) { return .hub(page) }
+    if let (setting, on) = OwnSetting.parse(text) { return .own(setting, on: on) }
     if match(
       #"(?:what|which) (?:app|window|program) (?:am i|is this|i m|is open|is in front)(?: in| on| using)?(?: right now| now)?|where am i(?: right now| now)?"#,
       text) != nil

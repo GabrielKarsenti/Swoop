@@ -3,6 +3,19 @@ import Foundation
 /// What was dictated and asked, and how much. It stays in one file on this Mac.
 public struct Journal: Codable, Equatable, Sendable {
   public enum Kind: String, Codable, Sendable { case dictation, request }
+  /// What Swoop answered or did about a request, the way the box said it.
+  public struct Reply: Codable, Equatable, Sendable {
+    /// Nil when it looked private, so only that there was one was kept.
+    public let text: String?
+    /// What it did, in order, when that took more than one step.
+    public let steps: [String]
+    public let failed: Bool
+    public init(text: String?, steps: [String] = [], failed: Bool = false) {
+      self.text = text
+      self.steps = steps
+      self.failed = failed
+    }
+  }
   public struct Entry: Codable, Equatable, Identifiable, Sendable {
     public let id: UUID
     public let at: Date
@@ -13,6 +26,8 @@ public struct Journal: Codable, Equatable, Sendable {
     public let words: Int
     /// How long the talking took. Zero when nobody timed it.
     public let seconds: Double
+    /// Nil for a dictation, and for requests from before Swoop kept its answers.
+    public internal(set) var reply: Reply?
   }
   /// The numbers stay when entries are deleted or grow old.
   public struct Day: Codable, Equatable, Sendable {
@@ -27,6 +42,8 @@ public struct Journal: Codable, Equatable, Sendable {
   public private(set) var days = [String: Day]()
   public init() {}
   public static let most = 2000
+  /// The longest answer that is kept, in characters.
+  public static let longest = 6000
   /// An ordinary typing speed, to say how much time talking saved.
   public static let typing = 40.0
 
@@ -62,9 +79,31 @@ public struct Journal: Codable, Equatable, Sendable {
     if days.count > 800, let oldest = days.keys.min() { days[oldest] = nil }
     return entry.id
   }
+  /// Whether words may be kept. What looks like a password, a code or a long number may not.
+  /// Naming the Terminal app or a day is fine.
+  public static func keeps(_ text: String) -> Bool {
+    let plain = text.replacingOccurrences(of: "\t", with: " ")
+      .replacingOccurrences(of: #"\b(?:terminal|shell|console|command line)\b"#, with: "app", options: [.regularExpression, .caseInsensitive])
+      .replacingOccurrences(of: #"\b\d{4}-\d{2}-\d{2}\b"#, with: "day", options: .regularExpression)
+    return plain.split(whereSeparator: \.isNewline).allSatisfy { Lessons.savable(String($0)) }
+  }
+  /// What Swoop said about a request. When the request was private, so is the answer.
+  public mutating func reply(_ id: UUID, _ text: String, steps: [String] = [], failed: Bool = false) {
+    guard let n = entries.lastIndex(where: { $0.id == id }), entries[n].kind == .request, entries[n].text != nil else { return }
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    // “Write in the chat” ten times in a row says no more than once.
+    var did = [String]()
+    for step in steps where step != did.last && Self.keeps(step) { did.append(step) }
+    if did.count < 2 { did = [] }
+    guard !text.isEmpty || !did.isEmpty else { return }
+    let short = text.count > Self.longest ? text.prefix(Self.longest) + "…" : text
+    entries[n].reply = Reply(text: Self.keeps(text) ? short : nil, steps: Array(did.suffix(40)), failed: failed)
+  }
   /// The words turned out to be private.
   public mutating func hide(_ id: UUID) {
-    if let n = entries.lastIndex(where: { $0.id == id }) { entries[n].text = nil }
+    guard let n = entries.lastIndex(where: { $0.id == id }) else { return }
+    entries[n].text = nil
+    entries[n].reply = nil
   }
   public mutating func delete(_ id: UUID) { entries.removeAll { $0.id == id } }
   public mutating func clearEntries() { entries = [] }
@@ -121,13 +160,13 @@ public struct Journal: Codable, Equatable, Sendable {
     stats.apps = apps.map { Share(app: $0.key, words: $0.value) }.sorted { ($0.words, $1.app) > ($1.words, $0.app) }.prefix(5).map { $0 }
     return stats
   }
-  /// Newest first. Every word of the search has to be in the text or the app's name.
+  /// Newest first. Every word of the search has to be in the text, the answer or the app's name.
   public func found(_ search: String, kind: Kind? = nil) -> [Entry] {
     let wanted = search.lowercased().split(whereSeparator: \.isWhitespace)
     return entries.reversed().filter { entry in
       guard kind == nil || entry.kind == kind else { return false }
       guard !wanted.isEmpty else { return true }
-      let text = ((entry.text ?? "") + " " + entry.app).lowercased()
+      let text = ([entry.text ?? "", entry.app, entry.reply?.text ?? ""] + (entry.reply?.steps ?? [])).joined(separator: " ").lowercased()
       return wanted.allSatisfy { text.contains($0) }
     }
   }

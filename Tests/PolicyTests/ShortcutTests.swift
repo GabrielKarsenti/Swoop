@@ -264,10 +264,6 @@ private let left = chord.union(ShortcutFilter.leftCommand)
   // It sits in the middle of where the bar would be, so the bar can take over in place.
   #expect(wave.size == PillLayout.wave && small.contains(wave))
   #expect(wave.midX == small.midX && wave.midY == small.midY)
-  // Silence is flat, a soft voice already moves it, and shouting doesn't break out.
-  #expect(PillLayout.swing(0) == 0 && PillLayout.swing(0.001) == 0)
-  #expect(PillLayout.swing(0.01) > 0.3 && PillLayout.swing(0.03) > PillLayout.swing(0.01))
-  #expect(PillLayout.swing(1) == 1)
 }
 
 @Test func answersAreAsWideAsTheirLines() {

@@ -413,21 +413,6 @@ private func ear() -> Ear {
   #expect(Fact.parse(Spoken.fix("how much badtery did i have left")) == .battery)
 }
 
-@Test func theRecognizerRestsInSilence() {
-  var hush = Hush()
-  func idle(_ level: Float, _ count: Int = 1, talking: Bool = false) -> Int {
-    (0..<count).filter { _ in hush.isIdle(level, talking: talking) }.count
-  }
-  #expect(idle(0.0005, 100) > 80)
-  // The first loud moment wakes it, and a pause inside a sentence doesn't put it to sleep.
-  #expect(idle(0.01) == 0)
-  #expect(idle(0.0005, 40, talking: true) == 0)
-  // A steady fan becomes the new normal, and speech over it still counts.
-  _ = idle(0.006, 900)
-  #expect(idle(0.006) == 1)
-  #expect(idle(0.03) == 0)
-}
-
 @Test func aQuestionMayFollowACommand() throws {
   for spoken in [true, false] {
     let steps = try Router.route("open finder and what time is it", spoken: spoken)
@@ -678,36 +663,4 @@ private func ear() -> Ear {
     #expect(Dictation.trimmed(words, by: last?.words ?? 0).joined(separator: " ") == text, "\(said)")
   }
   #expect(try Router.route("write a prompt that says summarize my notes and send it") == [.write("summarize my notes", field: "prompt")])
-}
-
-@Test func wordsFromAQuietLineAreNotReal() {
-  var line = Voiced()
-  func hear(_ level: Float, _ count: Int) { for _ in 0..<count { line.hear(level) } }
-  hear(0.00035, 40)
-  #expect(!line.isReal)
-  // A short “no”, and it stays real through the pause that ends it.
-  hear(0.03, 3)
-  hear(0.0004, 9)
-  #expect(line.isReal)
-  line.next()
-  hear(0.0004, 20)
-  #expect(!line.isReal)
-  // Talking on before the first sentence was dealt with isn't lost.
-  hear(0.03, 6)
-  hear(0.0004, 8)
-  hear(0.03, 4)
-  line.next()
-  #expect(line.isReal)
-  // One click isn't a voice, and a fan isn't one for long.
-  line = Voiced()
-  hear(0.0004, 10)
-  hear(0.2, 1)
-  #expect(!line.isReal)
-  line = Voiced()
-  hear(0.006, 300)
-  line.next()
-  hear(0.006, 50)
-  #expect(!line.isReal)
-  hear(0.03, 5)
-  #expect(line.isReal)
 }

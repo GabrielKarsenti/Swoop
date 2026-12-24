@@ -196,7 +196,7 @@ private struct HistoryPage: View {
   @State private var asks = false
   var body: some View {
     HistoryList(model: model, days: model.days, searching: !model.search.isEmpty)
-      .searchable(text: $model.search, placement: .toolbar, prompt: "Search what you said")
+      .searchable(text: $model.search, placement: .toolbar, prompt: "Search your history")
       .toolbar {
         ToolbarItem {
           Picker("Show", selection: $model.filter) {
@@ -227,7 +227,7 @@ private struct HistoryList: View {
         ContentUnavailableView.search
       } else {
         ContentUnavailableView(
-          "No history yet", systemImage: "clock", description: Text("What you dictate and ask shows up here. It stays on this Mac."))
+          "No history yet", systemImage: "clock", description: Text("What you dictate and ask shows up here, with what Swoop answered. It stays on this Mac."))
       }
     } else {
       List {
@@ -262,7 +262,6 @@ private struct EntryRow: View {
   let copy: (String) -> Void
   let delete: (UUID) -> Void
   @State private var over = false
-  @State private var copied = false
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
       VStack(alignment: .leading, spacing: 3) {
@@ -272,26 +271,16 @@ private struct EntryRow: View {
           Text("\(entry.words) words, not kept").foregroundStyle(.secondary)
         }
         Text(details).font(.callout).foregroundStyle(.secondary)
+        if let reply = entry.reply { ReplyBox(reply: reply, over: over, copy: copy).padding(.top, 5) }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      if let text = entry.text {
-        Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
-          copy(text)
-          copied = true
-        }
-        .labelStyle(.iconOnly).buttonStyle(.borderless).help("Copy")
-        .opacity(over || copied ? 1 : 0)
-        .task(id: copied) {
-          guard copied else { return }
-          try? await Task.sleep(for: .seconds(1.5))
-          copied = false
-        }
-      }
+      if let text = entry.text { CopyButton(text: text, title: "Copy", over: over, copy: copy) }
     }
     .contentShape(.rect)
     .onHover { over = $0 }
     .contextMenu {
       if let text = entry.text { Button("Copy") { copy(text) } }
+      if let answer = entry.reply?.text, !answer.isEmpty { Button("Copy Answer") { copy(answer) } }
       Button("Delete", role: .destructive) { delete(entry.id) }
     }
   }
@@ -299,6 +288,67 @@ private struct EntryRow: View {
     var parts = [entry.at.formatted(date: .omitted, time: .shortened)]
     if entry.kind == .request { parts.append("Asked Swoop") } else if !entry.app.isEmpty { parts.append(entry.app) }
     return parts.joined(separator: " · ")
+  }
+}
+
+private struct CopyButton: View {
+  let text: String
+  let title: String
+  /// The mouse is on the row.
+  let over: Bool
+  let copy: (String) -> Void
+  @State private var copied = false
+  var body: some View {
+    Button(copied ? "Copied" : title, systemImage: copied ? "checkmark" : "doc.on.doc") {
+      copy(text)
+      copied = true
+    }
+    .labelStyle(.iconOnly).buttonStyle(.borderless).help(title)
+    .opacity(over || copied ? 1 : 0)
+    .task(id: copied) {
+      guard copied else { return }
+      try? await Task.sleep(for: .seconds(1.5))
+      copied = false
+    }
+  }
+}
+/// What Swoop answered or did, under the request it belongs to.
+private struct ReplyBox: View {
+  let reply: Journal.Reply
+  let over: Bool
+  let copy: (String) -> Void
+  @State private var whole = false
+  var body: some View {
+    HStack(alignment: .top, spacing: 8) {
+      Image(systemName: reply.failed ? "exclamationmark.triangle.fill" : "paperplane.fill")
+        .font(.callout).foregroundStyle(reply.failed ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint)).frame(width: 16).padding(.top, 2)
+        .accessibilityLabel(reply.failed ? "Swoop couldn’t do it" : "Swoop answered")
+      VStack(alignment: .leading, spacing: 4) {
+        if let text = reply.text {
+          if !text.isEmpty {
+            Text(text).lineLimit(whole ? nil : Self.short).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+          }
+        } else {
+          Text("The answer looked private, so it wasn’t kept.").foregroundStyle(.secondary)
+        }
+        if !reply.steps.isEmpty {
+          Text(reply.steps.joined(separator: "  →  ")).font(.callout).foregroundStyle(.secondary)
+            .lineLimit(whole ? nil : 2).fixedSize(horizontal: false, vertical: true)
+        }
+        if isLong { Button(whole ? "Show Less" : "Show All") { whole.toggle() }.buttonStyle(.link).font(.callout) }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if let text = reply.text, !text.isEmpty { CopyButton(text: text, title: "Copy Answer", over: over, copy: copy) }
+    }
+    .padding(10)
+    .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+  }
+  private static let short = 6
+  /// Whether some of it may be cut off.
+  private var isLong: Bool {
+    let text = reply.text ?? ""
+    return text.count > 420 || text.split(separator: "\n", omittingEmptySubsequences: false).count > Self.short
+      || reply.steps.joined(separator: "  →  ").count > 170
   }
 }
 

@@ -111,6 +111,8 @@
       var turns = 0
       var log = [String]()
       var pending = ""
+      /// What the history says Swoop answered.
+      var kept = ""
     }
     static func box(in front: Target) -> AXUIElement? {
       var queue = [front.app.element("AXFocusedWindow")].compactMap { $0 }
@@ -424,6 +426,8 @@
           entry.status = session.status
           entry.failed = session.failed
           entry.steps = session.completed
+          let kept = session.records.journal.entries.last?.reply
+          entry.kept = kept.map { ($0.failed ? "failed: " : "") + ($0.text ?? "private") + ($0.steps.isEmpty ? "" : " | " + $0.steps.joined(separator: " > ")) } ?? ""
           entry.pending = session.proposal.map { $0.title + " | " + $0.details } ?? ""
           entry.turns = Lab.sent.filter { $0.hasPrefix(">") }.count
           entry.log += Lab.sent

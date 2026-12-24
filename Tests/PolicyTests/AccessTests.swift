@@ -8,7 +8,7 @@ import Testing
   #expect(ActionPolicy.hides("Password: tulip-42") && ActionPolicy.hidesBox("Password"))
   #expect(ActionPolicy.care(label: "Show password") == .never)
   #expect(!ActionPolicy.opens(URL(fileURLWithPath: "/etc/hosts")))
-  #expect(Thinking.rules([]) == Thinking.rules && Thinking.rules.contains("The one thing you never do is passwords"))
+  #expect(Thinking.rules([]).contains("The one thing you never do is passwords"))
 }
 @Test func eachSwitchOpensOnlyItsOwnPart() {
   Access.$trial.withValue(.passwordBoxes) {

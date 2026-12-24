@@ -7,14 +7,9 @@ final class Microphone {
   struct Chunk: Sendable {
     let data: Data
     let rate: Double
-    /// Loudness, to tell talking from silence.
-    var level: Float {
-      data.withUnsafeBytes { raw in
-        let samples = raw.bindMemory(to: Float.self)
-        guard !samples.isEmpty else { return 0 }
-        return (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
-      }
-    }
+    init(data: Data, rate: Double) { (self.data, self.rate) = (data, rate) }
+    init(_ samples: [Float], rate: Double) { self.init(data: samples.withUnsafeBytes { Data($0) }, rate: rate) }
+    var samples: [Float] { data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) } }
   }
   private var engine: AVAudioEngine?
   private var continuation: AsyncStream<Chunk>.Continuation?
@@ -22,6 +17,10 @@ final class Microphone {
   /// With Bluetooth headphones, listen with the Mac's own mic. Theirs makes speech muddy and
   /// turns music down to phone quality.
   var prefersMac = true
+  /// Which microphone it is, because the same voice is louder in one than in another.
+  private(set) var source = ""
+  /// The input volume it is set to, in decibels. Other apps change it.
+  private(set) var gain: Float = 0
   /// The sound comes from a phone, and this Mac's own microphone stays off.
   private(set) var isFar = false
   func far() -> AsyncStream<Chunk> {
@@ -29,6 +28,8 @@ final class Microphone {
     let (stream, feed) = AsyncStream<Chunk>.makeStream(bufferingPolicy: .bufferingOldest(480))
     continuation = feed
     isFar = true
+    source = "phone"
+    gain = 0
     return stream
   }
   func add(_ chunk: Chunk) {
@@ -51,6 +52,8 @@ final class Microphone {
     let engine = AVAudioEngine()
     let input = engine.inputNode
     if prefersMac, let mac = Self.macMic { try? input.auAudioUnit.setDeviceID(mac) }
+    source = Self.name(of: input.auAudioUnit.deviceID)
+    gain = Self.gain(of: input.auAudioUnit.deviceID)
     let format = input.outputFormat(forBus: 0)
     guard format.channelCount > 0, format.sampleRate > 0, format.commonFormat == .pcmFormatFloat32,
       !format.isInterleaved
@@ -81,6 +84,24 @@ final class Microphone {
     var value: UInt32 = 0
     var size = UInt32(MemoryLayout<UInt32>.size)
     return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr ? value : nil
+  }
+  private static func gain(of id: AudioObjectID) -> Float {
+    for element in [kAudioObjectPropertyElementMain, 1] {
+      var address = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyVolumeDecibels, mScope: kAudioObjectPropertyScopeInput, mElement: element)
+      var level: Float32 = 0
+      var size = UInt32(MemoryLayout<Float32>.size)
+      if AudioObjectGetPropertyData(id, &address, 0, nil, &size, &level) == noErr, level.isFinite { return level }
+    }
+    return 0
+  }
+  private static func name(of id: AudioObjectID) -> String {
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyDeviceUID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var name: Unmanaged<CFString>?
+    var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    let status = AudioObjectGetPropertyData(id, &address, 0, nil, &size, &name)
+    return status == noErr ? name?.takeRetainedValue() as String? ?? "" : ""
   }
   /// The built-in mic, only when the chosen one is Bluetooth.
   private static var macMic: AudioDeviceID? {
@@ -144,6 +165,7 @@ final class Shortcuts {
   private var fnTaken = false
   private var controlDown = 0.0
   private var escapeTaken = false
+  private var spaceTaken = false
   private var fnWatch: Timer?
   private weak var panel: NSWindow?
   private var monitor: Any?
@@ -284,6 +306,18 @@ final class Shortcuts {
       escapeTaken = true
       act(action)
       return true
+    }
+    // Space while Fn is held keeps a dictation going, or ends one, and isn't typed.
+    if code == kVK_Space, fnTaken || spaceTaken {
+      if type == .keyUp {
+        defer { spaceTaken = false }
+        return spaceTaken
+      }
+      if spaceTaken { return true }
+      let action = fn.space(at: now)
+      act(action)
+      spaceTaken = action != .cancel
+      return spaceTaken
     }
     if type == .keyDown { act(fn.otherKey(at: now)) }
     // Control-Command-V types the last dictation again.

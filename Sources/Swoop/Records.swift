@@ -38,8 +38,14 @@ final class Records {
   func add(_ kind: Journal.Kind, _ text: String, app: String, seconds: Double = 0, hidden: Bool = false) {
     // What looks like a password, a code or a long number is only counted.
     let line = text.replacingOccurrences(of: "\n", with: " ")
-    let id = journal.add(kind, text, app: app, seconds: seconds, at: Date(), keeps: !hidden && keepsText && Lessons.savable(line))
+    let id = journal.add(kind, text, app: app, seconds: seconds, at: Date(), keeps: !hidden && keepsText && Journal.keeps(line))
     if kind == .request { lastRequest = id }
+    changed()
+  }
+  /// What Swoop answered or did about the last request.
+  func reply(_ text: String, steps: [String], failed: Bool) {
+    guard let lastRequest, keepsText else { return }
+    journal.reply(lastRequest, text, steps: steps, failed: failed)
     changed()
   }
   func hideLastRequest() {

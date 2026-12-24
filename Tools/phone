@@ -11,7 +11,11 @@ cd "${0:A:h:h}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 failed=0
+place=0
 for id in $(<.local/phones); do
+  # `Tools/phone 1` does only the first device of the list.
+  (( ++place ))
+  [[ -z "${1:-}" || "$1" == "$place" ]] || continue
   xcrun devicectl device info details --device "$id" --json-output "$work/device.json" >/dev/null 2>&1 || {
     echo "Can't reach $id. Unlock it and keep it on this Wi-Fi." >&2
     failed=1

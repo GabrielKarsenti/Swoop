@@ -36,6 +36,7 @@ final class Session: ObservableObject {
   /// Something the user was waiting for, shown like an answer.
   func announce(_ text: String) {
     failed = false
+    lasting = true
     prompt = ""
     completed = []
     result = text
@@ -82,11 +83,13 @@ final class Session: ObservableObject {
   var shareable = false
   /// This request typed a password, so its words are dropped at the end.
   var sealed = false
+  /// The last request in the history still waits for what came of it.
+  var replying = false
   var lastDone = -100.0
   // Dictation with Fn.
   @Published var flow: FlowState?
   var flowJob: Task<Void, Never>?
-  /// How loud the newest sound was, for the wave.
+  /// How high the wave goes, from 0 to 1. It only moves for the person's own voice.
   var flowLevel: Float = 0
   /// Dictations the user threw away while they were running.
   var flowDropped = Set<UUID>()
@@ -94,6 +97,15 @@ final class Session: ObservableObject {
   var flowResumes = false
   /// Show a page of Swoop's own window.
   var onHub: ((Hub) -> Void)?
+  /// Change one of Swoop's own switches, or how much it does without asking. Says what happened.
+  var onSetting: ((OwnSetting, Bool) -> String?)?
+  var onReach: ((OwnReach) -> String?)?
+  /// An alarm or news the person was waiting for. It stays until they saw it.
+  var lasting = false
+  /// The request the result belongs to.
+  var question = ""
+  /// When the box went away by itself.
+  var rested: Double?
   /// The mic was turned on to stay on, whatever the setting says.
   var keeps = false
   /// The last dictated text, until Swoop quits.
@@ -326,6 +338,7 @@ final class Session: ObservableObject {
     flowResumes = false
     if !dictating { cancelFlow() }
     let chat = pursuit?.chat?.log.tail(1500, apart: "\n\n", tidy: true) ?? ""
+    closeReply(chat.isEmpty ? "You stopped it." : chat)
     if busy { unlearn() }
     stops += 1
     counting = false
@@ -375,6 +388,9 @@ final class Session: ObservableObject {
     stop("Ready on this Mac", preserveCache: true, dictating: dictating)
     result = ""
     answered = false
+    lasting = false
+    question = ""
+    rested = nil
     learned = ""
     prompt = ""
     missed = nil
@@ -410,7 +426,9 @@ final class Session: ObservableObject {
     watchdog = Task {
       try? await Task.sleep(for: .seconds(seconds))
       if !Task.isCancelled, self.busy, self.run == id {
-        self.stop("That got stuck, so I stopped. Try it another way.")
+        let problem = "That got stuck, so I stopped. Try it another way."
+        self.closeReply(problem, failed: true)
+        self.stop(problem)
         self.failed = true
       }
     }
@@ -421,6 +439,7 @@ final class Session: ObservableObject {
     usingImage = false
     lastDone = ProcessInfo.processInfo.systemUptime
     watchdog?.cancel()
+    noteReply()
     expireCache()
   }
   func check(_ id: UUID) throws {

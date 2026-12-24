@@ -47,6 +47,37 @@ private struct Hand {
   #expect(hand.took() == [.finish] && !hand.keys.listening)
 }
 
+/// The same as Wispr Flow: half a second for the second tap, and half a second to take it back.
+@Test func aThirdQuickTapThrowsItAway() {
+  var hand = Hand()
+  hand.tapFn(); hand.tapFn(); hand.tapFn(); hand.wait(2)
+  #expect(hand.took() == [.start, .lock, .cancel] && !hand.keys.listening && hand.keys.deadline == nil)
+  // Half a second later the same tap keeps the words.
+  hand.tapFn(); hand.tapFn(); hand.wait(0.4); hand.tapFn(); hand.wait(2)
+  #expect(hand.took() == [.start, .lock, .finish])
+  // An unhurried second tap still counts.
+  hand.fn(true); hand.wait(0.1); hand.fn(false); hand.wait(0.45); hand.tapFn(); hand.wait(1)
+  #expect(hand.took() == [.start, .lock] && hand.keys.listening)
+}
+
+@Test func spaceKeepsAHeldDictationGoing() {
+  var hand = Hand()
+  hand.fn(true); hand.wait(1.5); hand.note(hand.keys.space(at: hand.now)); hand.wait(0.1)
+  // The key repeats, and then both come up.
+  #expect(hand.keys.space(at: hand.now) == .none)
+  hand.fn(false); hand.wait(8)
+  #expect(hand.took() == [.start, .lock] && hand.keys.listening && !hand.keys.held)
+  // Fn with Space ends it too, and the Space does nothing more.
+  hand.fn(true); hand.wait(0.1)
+  #expect(hand.keys.space(at: hand.now) == .none)
+  hand.fn(false); hand.wait(1)
+  #expect(hand.took() == [.finish] && !hand.keys.listening)
+  // With Control, and in Swoop itself, it is a key like any other.
+  hand.fn(true, control: true); hand.wait(0.2); hand.note(hand.keys.space(at: hand.now)); hand.fn(false); hand.wait(1)
+  #expect(hand.took() == [.command, .cancel])
+  #expect(hand.keys.space(at: hand.now) == .none)
+}
+
 @Test func oneTapOfFnDoesNothing() {
   var hand = Hand()
   hand.tapFn()

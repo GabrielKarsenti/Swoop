@@ -376,15 +376,15 @@ extension Session {
     polisher.begin(mind.vault)
     var said = [String]()
     var newest = ""
-    var hush = Hush()
-    var recent = [Microphone.Chunk]()
+    let near = NearVoice(microphone, preferences)
+    var rate = 48000.0
     var seconds = 0.0
     var spoke = 0.0
     // Only the time with sound in it, for words a minute.
     var talked = 0.0
     func show() {
       guard flow?.id == id else { return }
-      let words = polisher.preview(said, newest)
+      let words = polisher.preview(said, near.isReal ? newest : "")
       if flow?.words != words { flow?.words = words }
     }
     do {
@@ -392,32 +392,27 @@ extension Session {
       for await chunk in stream {
         guard !flowDropped.contains(id) else { break }
         seconds += Double(chunk.data.count / 4) / chunk.rate
-        let level = chunk.level
-        if flow?.id == id { flowLevel = level }
+        rate = chunk.rate
+        let heard = near.hear(chunk, talking: !newest.isEmpty)
+        if flow?.id == id { flowLevel = near.swing }
         // A tap by accident, or someone who walked away.
         if flow?.id == id, flow?.locked == true, seconds - spoke > (said.isEmpty && newest.isEmpty ? 10 : 60) {
           if said.isEmpty, newest.isEmpty { cancelFlow() } else { finishFlow() }
         }
-        if hush.isIdle(level, talking: !newest.isEmpty) {
-          recent = recent.suffix(5) + [chunk]
-          continue
-        }
-        for early in recent {
-          _ = try await voice.call(Request(op: "chunk", samples: early.data, rate: early.rate))
-        }
-        recent = []
-        talked += Double(chunk.data.count / 4) / chunk.rate
-        let part = try await voice.call(Request(op: "chunk", samples: chunk.data, rate: chunk.rate))
-        let text = part.text ?? ""
-        if text != newest { spoke = seconds }
-        newest = text
-        if part.ended == true {
+        for piece in heard {
+          talked += Double(piece.data.count / 4) / piece.rate
+          let part = try await voice.call(Request(op: "chunk", samples: piece.data, rate: piece.rate))
+          let text = part.text ?? ""
+          if text != newest, near.isReal { spoke = seconds }
+          newest = text
+          guard part.ended == true else { continue }
           let whole = try await voice.call(Request(op: "next")).text ?? newest
           newest = ""
-          if !whole.isEmpty {
+          if !whole.isEmpty, near.isReal {
             said.append(whole)
             polisher.ahead(said)
           }
+          near.next()
         }
         show()
       }
@@ -426,9 +421,14 @@ extension Session {
         flowDropped.remove(id)
         return
       }
+      // Whoever ends a dictation themselves said something, however quietly. One that nobody talked in
+      // was cancelled above.
+      let murmured = await near.finish(gently: said.isEmpty && newest.isEmpty, rate: rate)
+      for piece in murmured { _ = try await voice.call(Request(op: "chunk", samples: piece.data, rate: piece.rate)) }
       let last = try await voice.call(Request(op: "finish")).text ?? ""
       newest = ""
-      if !last.isEmpty { said.append(last) }
+      if !last.isEmpty, near.isReal { said.append(last) }
+      if !said.isEmpty { near.learn() }
       if flow?.id == id { flow?.cleaning = true }
       show()
       #if LAB

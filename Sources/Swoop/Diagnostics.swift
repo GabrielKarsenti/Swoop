@@ -394,7 +394,7 @@ enum Diagnostics {
           words: state == "flowtalk" || state.hasPrefix("flowwave") ? long : "") : nil
       panel.forcedWords = !state.hasPrefix("flowwave")
       panel.visiting = state.hasPrefix("flowwave")
-      session.flowLevel = state == "flowwaverest" ? 0.001 : 0.06
+      session.flowLevel = state == "flowwaverest" ? 0 : 0.5
       session.pasted = state.hasPrefix("image") ? Array(repeating: try fixture(), count: state == "images" ? 3 : 1) : []
       session.live = state == "live"
       session.share = state == "share"

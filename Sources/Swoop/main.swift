@@ -2,36 +2,6 @@ import AppKit
 import Combine
 import Policy
 
-final class SwoopPanel: NSPanel {
-  /// Where ⌘V goes, from the bar and from the answer under it.
-  weak var bar: PillView?
-  override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-      event.charactersIgnoringModifiers == "v", let bar
-    {
-      bar.paste()
-      return true
-    }
-    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-      let editor = firstResponder as? NSTextView
-    {
-      switch event.charactersIgnoringModifiers {
-      case "v": editor.pasteAsPlainText(nil)
-      case "c": editor.copy(nil)
-      case "x": editor.cut(nil)
-      case "a": editor.selectAll(nil)
-      case "z": editor.undoManager?.undo()
-      default: return super.performKeyEquivalent(with: event)
-      }
-      return true
-    }
-    return super.performKeyEquivalent(with: event)
-  }
-  // A click on the wave leaves the keyboard with the app the words are for.
-  override var canBecomeKey: Bool { bar?.waving != true }
-  override var canBecomeMain: Bool { false }
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var item: NSStatusItem!
@@ -47,12 +17,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var pressure: DispatchSourceMemoryPressure?
   lazy var pill = PillView(session: session)
   lazy var answerBox = AnswerBox(pill: pill)
-  /// The top left corner of the small pill, and where the pill was last put.
-  private(set) var home = NSPoint.zero
-  private var placed = NSRect.zero
+  /// The top left corner of the small pill.
+  var home = NSPoint.zero
+  /// Where the mouse holds the box right now, or it is sliding back onto the screen.
+  var held: NSPoint?
+  var dragging: Bool { held != nil }
+  var gliding = false
+  /// The report on screen that is about to go, and when.
+  var passing: String?
+  var farewell: Timer?
+  var noticeTime = Notice.time
+  /// The report is gone, and the box only stayed because it was being typed in.
+  var lingering = false
+  /// A switch is only being looked at, so it doesn't matter that a request is running.
+  var asking = false
   /// Words typed in the box before the mic came on.
-  private var unsent = ""
-  private let checking = CommandLine.arguments.contains("--check-shortcuts")
+  var unsent = ""
+  let checking = CommandLine.arguments.contains("--check-shortcuts")
   private var permissionRetry: Timer?
   /// Watches for the user going somewhere else while a typed request runs.
   private var elsewhere: Any?
@@ -92,7 +73,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // Hiding Swoop's window doesn't take the box along.
     panel.canHide = false
     panel.isMovable = true
-    panel.isMovableByWindowBackground = true
+    // It moves itself, so it can be taken hold of anywhere.
+    panel.isMovableByWindowBackground = false
+    panel.onDrag = { [weak self] in self?.drag($0) }
+    panel.hasLetters = { [weak self] in self?.pill.hasLetters(at: $0) == true }
+    answerBox.panel.onDrag = { [weak self] in self?.drag($0) }
+    answerBox.onClose = { [weak self] in self?.closeAnswer() }
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.isReleasedWhenClosed = false
     panel.isRestorable = false
@@ -122,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       self?.fit()
       self?.answerBox.update()
       self?.stayOpen()
+      self?.watchNotice()
     }
     pill.onEnter = { [weak self] in self?.follow() }
     hotkeys.onOpen = { [weak self] in self?.show() }
@@ -146,6 +133,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     session.onExplain = { [weak self] in self?.explainFlow() }
     session.onDictated = { [weak self] text in self?.pill.insert(text) == true || self?.hub?.insert(text) == true }
     session.onHub = { [weak self] page in self?.openHub(page) }
+    session.onSetting = { [weak self] setting, on in self?.change(setting, to: on) }
+    session.onReach = { [weak self] reach in self?.change(reach) }
     session.onYield = { [weak self] in self?.yieldKeyboard() }
     session.composing = { [weak self] in self?.pill.composing == true }
     session.waiting.onNews = { [weak self] text, then in
@@ -197,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func windowDidResignKey(_ notification: Notification) {
     hotkeys.resetPanel()
+    leaveIfIdle()
   }
   /// The user typed a request in the bar. Unless they click or type somewhere else meanwhile, the
   /// bar is ready for the next one when it is done.
@@ -237,33 +227,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     panel.orderFrontRegardless()
     pill.sync()
   }
-  // The box moves with the pill. Once a drag ends, keep it on screen.
-  func windowDidMove(_ notification: Notification) {
-    NSObject.cancelPreviousPerformRequests(
-      withTarget: self, selector: #selector(settleAnswer), object: nil)
-    perform(#selector(settleAnswer), with: nil, afterDelay: 0.15)
-  }
-  @objc private func settleAnswer() {
-    noteDrag()
-    answerBox.place()
-  }
-  /// The box is somewhere Swoop didn't put it, so the person did. It opens there from now on.
-  private func noteDrag() {
-    let now = panel.frame
-    guard panel.isVisible, now.origin != placed.origin || now.size != placed.size, let screen = panel.screen ?? NSScreen.main else { return }
-    home = PillLayout.home(dragged: now, in: screen.visibleFrame)
-    placed = now
-    spot = PillLayout.spot(home: home, in: screen.visibleFrame, screen: screen.name)
-  }
   /// Make the pill as big as its words need.
   func fit() {
-    guard panel.isVisible else { return }
-    // The user dragged it, so it grows from there.
-    noteDrag()
+    guard panel.isVisible, !dragging, !gliding else { return }
     let now = panel.frame
     let screen = (panel.screen ?? NSScreen.main)?.visibleFrame ?? now
     let next = PillLayout.frame(pill.wanted, home: home, in: screen)
-    placed = next
     guard next != now else { return }
     panel.setFrame(next, display: true)
     panel.invalidateShadow()
@@ -405,8 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private func putBox() {
     let area = boxArea
     home = PillLayout.home(spot, in: area)
-    placed = PillLayout.frame(pill.wanted, home: home, in: area)
-    panel.setFrame(placed, display: false)
+    panel.setFrame(PillLayout.frame(pill.wanted, home: home, in: area), display: false)
     panel.invalidateShadow()
   }
   /// Back to the bottom of the screen.
@@ -444,6 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       flowOnly = false
     }
     flowOnly = false
+    session.wake()
     session.isOpen = true
     pill.endEditing()
     pill.sync()
@@ -565,6 +534,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // Someone is at the Mac, so what the phone asked before doesn't stay in the way.
     if hosting, !panel.isVisible, !session.busy, session.proposal == nil, !session.recording { session.clear() }
     hosting = false
+    lingering = false
+    session.wake()
     trackingMenu?.cancelTracking()
     trackingMenu = nil
     session.refresh()

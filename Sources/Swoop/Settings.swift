@@ -39,8 +39,8 @@ enum Reach: String, CaseIterable, Identifiable {
 extension AppDelegate {
   var settings: [Setting] {
     let session = session
-    let idle = { !session.busy && session.proposal == nil }
-    let still = { !session.busy && session.proposal == nil && !session.recording }
+    let idle = { [weak self] in self?.asking == true || !session.busy && session.proposal == nil }
+    let still = { [weak self] in self?.asking == true || !session.busy && session.proposal == nil && !session.recording }
     func plain(
       _ id: String, _ group: Setting.Group, _ title: String, _ note: String, _ path: ReferenceWritableKeyPath<Session, Bool>,
       can: (() -> Bool)? = nil, then: @escaping () -> Void = {}
@@ -55,7 +55,7 @@ extension AppDelegate {
     return [
       Setting(
         id: "fn", group: .dictation, title: taken ? "Dictate with Fn (quit Wispr Flow first)" : "Dictate with Fn",
-        note: "Hold Fn and talk, or press it twice to keep going.", can: { idle() && !Session.fnTaken },
+        note: "Hold Fn and talk. Press it twice, or with Space, to keep going.", can: { idle() && !Session.fnTaken },
         isOn: { session.usesFn && !Session.fnTaken }, flip: { session.usesFn.toggle() }),
       plain(
         "words", .dictation, "Show my words while I dictate", "Off, there is only a small wave.", \.showsWords, can: { true },
@@ -66,7 +66,7 @@ extension AppDelegate {
         \.learnsNames),
       Setting(
         id: "journal", group: .dictation, title: "Keep my history",
-        note: "Off, Swoop counts words but doesn’t keep them. It never leaves this Mac.",
+        note: "What you say and what Swoop answers. Off, Swoop only counts. It never leaves this Mac.",
         isOn: { session.records.keepsText }, flip: { session.records.keepsText.toggle() }),
       plain("mic", .voice, "Keep the mic on until I turn it off", "For Swoop opened with the mic button.", \.continuous, can: still),
       plain("macMic", .voice, "Use the Mac’s mic with Bluetooth headphones", "It hears you better than most headphones do.", \.macMic, can: still),

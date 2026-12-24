@@ -38,6 +38,8 @@ final class AnswerBox {
   private let text = AnswerText(
     frame: NSRect(x: 0, y: 0, width: PillLayout.answerWidth, height: 60))
   private unowned let pill: PillView
+  let closeButton = PillCloseButton(frame: NSRect(x: 5, y: 27, width: 24, height: 24))
+  var onClose: (() -> Void)?
   private(set) var message = ""
   /// Which edge of the pill stays still.
   var side: () -> PillLayout.Side = { .left }
@@ -62,6 +64,9 @@ final class AnswerBox {
     panel.appearance = NSAppearance(named: .darkAqua)
     panel.contentView = surface
     panel.bar = pill
+    // Its close button leaves the keyboard where it is. Selecting words brings it here.
+    panel.becomesKeyOnlyIfNeeded = true
+    panel.hasLetters = { [weak self] in self?.text.hasLetters(at: $0) == true }
 
     text.isEditable = false
     text.isSelectable = true
@@ -83,7 +88,8 @@ final class AnswerBox {
       pill.window?.makeKey()
       pill.keyDown(with: event)
     }
-    scroll.frame = surface.bounds.insetBy(dx: 1, dy: 3)
+    scroll.frame = NSRect(
+      x: 1 + Self.lead, y: 3, width: surface.bounds.width - 2 - Self.lead, height: surface.bounds.height - 6)
     scroll.autoresizingMask = [.width, .height]
     scroll.drawsBackground = false
     scroll.borderType = .noBorder
@@ -92,7 +98,17 @@ final class AnswerBox {
     scroll.autohidesScrollers = true
     scroll.documentView = text
     surface.addSubview(scroll)
+    closeButton.title = ""
+    closeButton.isBordered = false
+    closeButton.focusRingType = .none
+    closeButton.setAccessibilityLabel("Close answer")
+    closeButton.autoresizingMask = [.minYMargin]
+    closeButton.target = self
+    closeButton.action = #selector(pressClose)
+    surface.addSubview(closeButton)
   }
+  @objc private func pressClose() { onClose?() }
+  func contains(_ place: NSPoint) -> Bool { panel.isVisible && panel.frame.contains(place) }
 
   /// Match the pill. Leaves an unchanged box alone, so reading and dragging are not disturbed.
   func update() {
@@ -133,8 +149,10 @@ final class AnswerBox {
     }
     return out
   }
+  /// Room for the close button, left of the text.
+  private static let lead: CGFloat = 18
   /// What the box adds on both sides of its text.
-  private static let sides: CGFloat = 2 + 14 * 2
+  private static let sides: CGFloat = 2 + lead + 14 * 2
   /// As narrow as its lines allow.
   func width(in room: CGFloat) -> CGFloat {
     guard let words = text.textStorage else { return PillLayout.answerWidth }
@@ -166,8 +184,16 @@ final class AnswerBox {
     let width = width(in: screen.visibleFrame.width)
     // The text wraps at the new width first, and then its height is known.
     if panel.frame.width != width { panel.setContentSize(NSSize(width: width, height: panel.frame.height)) }
-    panel.setFrame(
-      PillLayout.answer(height: height, width: width, by: host.frame, side: side(), in: screen.visibleFrame), display: true)
+    size = NSSize(width: width, height: height)
+    follow()
+  }
+  /// How big the words need it to be.
+  private var size = NSSize.zero
+  /// Next to the pill, on the side with room. Quick enough for every step of a drag.
+  func follow() {
+    guard let host = pill.window, !message.isEmpty, size.width > 0, let screen = host.screen ?? NSScreen.main else { return }
+    let next = PillLayout.answer(height: size.height, width: size.width, by: host.frame, side: side(), in: screen.visibleFrame)
+    if next != panel.frame { panel.setFrame(next, display: true) }
   }
 
   func close() {

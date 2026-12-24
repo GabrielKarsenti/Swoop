@@ -16,12 +16,15 @@ extension Session {
     let pictured = attach()
     keep(text)
     records.add(.request, text, app: target?.name ?? "")
+    replying = true
     if !pictured { recallImages() }
     if sealed { (sealed, earlier, missed) = (false, nil, nil) }
     showed = (result, answered)
     overheard = false
     result = ""
     answered = false
+    lasting = false
+    question = text
     Desktop.clear()
     if done.isEmpty { completed = [] }
     expectedWindow = nil
@@ -269,6 +272,7 @@ extension Session {
         expiry = Task { [weak self] in
           try? await Task.sleep(for: .seconds(45))
           guard let self, !Task.isCancelled, self.proposal?.id == request.id else { return }
+          self.closeReply("I waited for your yes, but it didn’t come.", failed: true)
           self.proposal = nil
           self.sequence = []
           self.endPursuit()
@@ -286,6 +290,7 @@ extension Session {
       (result, answered) = showed
       earlier = nil
       goal = ""
+      closeReply("Nothing. It didn’t sound like it was meant for me.")
       end("Ready on this Mac")
       return
     }

@@ -174,30 +174,16 @@ final class WaveView: NSView {
       self.timer = timer
     }
   }
-  override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  private var grabbed: NSPoint?
+  // The panel takes care of drags. Only a click that stays put gets here, and finishes the dictation.
   override func mouseDown(with event: NSEvent) {
-    if event.modifierFlags.contains(.control) { rightMouseDown(with: event) } else { grabbed = NSEvent.mouseLocation }
-  }
-  // The wave can be dragged like the box. Only a click that stays put finishes the dictation.
-  override func mouseDragged(with event: NSEvent) {
-    guard let start = grabbed else { return }
-    let now = NSEvent.mouseLocation
-    guard hypot(now.x - start.x, now.y - start.y) > 3 else { return }
-    grabbed = nil
-    window?.performDrag(with: event)
-  }
-  override func mouseUp(with event: NSEvent) {
-    guard grabbed != nil else { return }
-    grabbed = nil
-    onPress?()
+    if event.modifierFlags.contains(.control) { rightMouseDown(with: event) } else { onPress?() }
   }
   func tick() {
     clock += 1 / 30
-    let next = cleaning ? 0 : PillLayout.swing(level?() ?? 0)
-    // Up at once with the voice, and down slowly.
-    swing += (next - swing) * (next > swing ? 0.5 : 0.14)
+    let next = cleaning ? 0 : CGFloat(level?() ?? 0)
+    // Up with the voice, and down slowly, so it follows words and not every sound in them.
+    swing += (next - swing) * (next > swing ? 0.3 : 0.1)
     needsDisplay = true
   }
   override func draw(_ dirtyRect: NSRect) {
@@ -570,12 +556,7 @@ final class PillView: NSView, NSTextFieldDelegate {
       rightMouseDown(with: event)
       return
     }
-    if event.clickCount == 2 {
-      beginEditing()
-      return
-    }
     window?.makeFirstResponder(self)
-    window?.performDrag(with: event)
     // An answer stays up while the next request is typed, so one click is always enough.
     if window?.isVisible == true { beginEditing() }
   }
@@ -646,6 +627,18 @@ final class PillView: NSView, NSTextFieldDelegate {
     let gap = start.isEmpty || start.last?.isWhitespace == true ? "" : " "
     editor.insertText(gap + Polish.fit(text, after: start), replacementRange: editor.selectedRange())
     return true
+  }
+  /// The mouse is over typed words, so it selects them.
+  func hasLetters(at place: NSPoint) -> Bool {
+    guard editing, !input.stringValue.isEmpty, let editor = input.currentEditor() as? NSTextView else { return false }
+    return editor.hasLetters(at: place)
+  }
+  /// Takes the answer or report away. What is being typed stays.
+  func dismiss() {
+    asked = ""
+    if !editing { session.prompt = "" }
+    session.dismiss()
+    sync()
   }
   /// What is typed in the bar and not sent yet.
   var typed: String { editing ? input.stringValue : "" }

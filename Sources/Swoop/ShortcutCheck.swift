@@ -136,7 +136,7 @@ extension AppDelegate {
     // Put somewhere else, it opens there next time, for typing and for dictation.
     let initial = panel.frame.origin
     let moved = NSPoint(x: area.minX + 90, y: area.maxY - 200)
-    panel.setFrameOrigin(moved)
+    pull(CGSize(width: moved.x - initial.x, height: moved.y - initial.y))
     guard panel.frame.origin != initial else { return false }
     try? await Task.sleep(for: .milliseconds(260))
     hide()
@@ -157,7 +157,7 @@ extension AppDelegate {
       return false
     }
     // The wave can be moved too.
-    panel.setFrameOrigin(NSPoint(x: area.maxX - 300, y: area.midY + 60))
+    pull(CGSize(width: area.maxX - 300 - panel.frame.minX, height: area.midY + 60 - panel.frame.minY))
     let wave = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
     try? await Task.sleep(for: .milliseconds(260))
     session.flow = nil
@@ -173,6 +173,14 @@ extension AppDelegate {
     guard abs(panel.frame.minX - initial.x) < 1, abs(panel.frame.minY - initial.y) < 1 else { return false }
     voice = 0
     print("oneBox=pass rememberedPlace=pass")
+    guard await checkDragging() else {
+      print("Dragging failed")
+      return false
+    }
+    print("dragAnywhere=pass clicksStayClicks=pass answerComesAlong=pass")
+    show()
+    await settle()
+    voice = 0
     type(kVK_ANSI_S, "s")
     type(kVK_ANSI_E, "e")
     type(kVK_ANSI_E, "e")
@@ -249,6 +257,11 @@ extension AppDelegate {
       return false
     }
     print("answerBox=pass")
+    guard await checkNotices() else {
+      print("Notices failed")
+      return false
+    }
+    print("noticesLeave=pass answersStay=pass closeButton=pass ownSettings=pass")
     guard await checkFn() else {
       print("Fn dictation failed")
       return false
@@ -297,6 +310,149 @@ extension AppDelegate {
     }
     print("PASS")
     return true
+  }
+
+  /// Takes hold of the box, moves the mouse this far and lets go, through the real event handling.
+  private func pull(_ way: CGSize, on window: SwoopPanel? = nil, steps: Int = 8) {
+    let window = window ?? panel!
+    let start = NSPoint(x: window.frame.midX, y: window.frame.midY)
+    let top = NSScreen.screens[0].frame.maxY
+    func event(_ type: CGEventType, _ share: Double) -> NSEvent? {
+      let spot = CGPoint(x: start.x + way.width * share, y: top - start.y - way.height * share)
+      return CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: spot, mouseButton: .left).flatMap(NSEvent.init(cgEvent:))
+    }
+    guard let down = event(.leftMouseDown, 0), let up = event(.leftMouseUp, 1) else { return }
+    for i in 1...steps { if let move = event(.leftMouseDragged, Double(i) / Double(steps)) { NSApp.postEvent(move, atStart: false) } }
+    NSApp.postEvent(up, atStart: false)
+    window.sendEvent(down)
+  }
+  private func checkDragging() async -> Bool {
+    func settle() async { try? await Task.sleep(for: .milliseconds(320)) }
+    defer {
+      hide()
+      resetSpot()
+    }
+    show()
+    resetSpot()
+    guard let area = panel.screen?.visibleFrame else { return false }
+    pill.endEditing()
+    session.prompt = "Fixture question"
+    session.answered = true
+    session.result = String(repeating: "A fixture sentence for the box that needs a few lines. ", count: 6)
+    await settle()
+    // To every edge and corner, and back to the middle. It ends up whole on the screen each time.
+    for (x, y) in [(-1.0, 1.0), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (0, 0)] {
+      let goal = NSPoint(x: area.midX + x * area.width * 0.6, y: area.midY + y * area.height * 0.6)
+      pull(CGSize(width: goal.x - panel.frame.midX, height: goal.y - panel.frame.midY))
+      await settle()
+      let box = panel.frame, answer = answerBox.panel.frame
+      guard area.contains(box), area.contains(answer), !box.intersects(answer) else {
+        print("Dragged to \(x), \(y) it is at \(box) with the answer at \(answer)")
+        return false
+      }
+      let near = (x == 0 || abs((x < 0 ? box.minX - area.minX : area.maxX - box.maxX)) < 90) && (y == 0 || abs(y < 0 ? box.minY - area.minY : area.maxY - box.maxY) < 40)
+      guard near else {
+        print("Dragged to \(x), \(y) it stopped at \(box)")
+        return false
+      }
+    }
+    // The answer takes the box along.
+    let before = panel.frame.origin
+    pull(CGSize(width: 0, height: 90), on: answerBox.panel)
+    await settle()
+    guard abs(panel.frame.minY - before.y - 90) < 2 else {
+      print("The answer moved the box from \(before) to \(panel.frame.origin)")
+      return false
+    }
+    // Two points is a click. It doesn't move, and the box is ready for typing.
+    let still = panel.frame.origin
+    pull(CGSize(width: 1, height: 1))
+    await settle()
+    return panel.frame.origin == still
+  }
+  /// Reports leave by themselves, and what is for reading stays until it is closed.
+  private func checkNotices() async -> Bool {
+    func settle(_ ms: Int = 60) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    let normal = noticeTime
+    noticeTime = 0.3
+    defer {
+      noticeTime = normal
+      hide()
+    }
+    func open(_ result: String, answered: Bool, typing: Bool = false) async {
+      hide()
+      show()
+      if !typing { pill.endEditing() }
+      session.question = "Fixture request"
+      session.answered = answered
+      session.result = result
+      await settle()
+    }
+    for (text, answered) in [("Opened Messages", false), ("Sent the prompt.", true)] {
+      await open(text, answered: answered)
+      guard panel.isVisible, session.result == text else { return false }
+      await settle(500)
+      guard !panel.isVisible, !answerBox.panel.isVisible, session.result.isEmpty else {
+        print("“\(text)” stayed")
+        return false
+      }
+    }
+    // The box is being typed in: only the report goes.
+    await open("Opened Messages", answered: false, typing: true)
+    await settle(500)
+    guard panel.isVisible, session.result.isEmpty, pill.hasTypingFocus, lingering else {
+      print("The box left while it was typed in")
+      return false
+    }
+    for text in ["- Milk\n- Eggs\n- Bread", "Which one do you mean?", "144"] {
+      await open(text, answered: true)
+      await settle(500)
+      guard answerBox.panel.isVisible, session.result == text else {
+        print("“\(text)” went away")
+        return false
+      }
+    }
+    // The close button sits in the top left corner. It takes the box along, unless that is in use.
+    let button = answerBox.closeButton
+    guard button.frame.maxX < 34, button.frame.midY > answerBox.surface.bounds.height - 30, !button.isHidden else { return false }
+    button.performClick(nil)
+    await settle()
+    guard !answerBox.panel.isVisible, !panel.isVisible, session.result.isEmpty else {
+      print("The answer didn’t close")
+      return false
+    }
+    await open("- Milk\n- Eggs", answered: true, typing: true)
+    pill.write("and how much")
+    await settle()
+    button.performClick(nil)
+    await settle()
+    guard !answerBox.panel.isVisible, panel.isVisible, pill.typed == "and how much" else {
+      print("Closing the answer lost what was typed")
+      return false
+    }
+    // An alarm waits for the person.
+    hide()
+    explainFlow()
+    session.announce("Done with the oven.")
+    await settle(500)
+    guard panel.isVisible, session.result == "Done with the oven." else { return false }
+    // Every name Claude may use belongs to a real switch, and asking flips it.
+    let ids = Set(settings.map(\.id))
+    guard ids == Set(OwnSetting.allCases.map(\.rawValue)) else {
+      print("Switches without a name: \(ids.symmetricDifference(OwnSetting.allCases.map(\.rawValue)))")
+      return false
+    }
+    let words = session.showsWords
+    defer { session.showsWords = words }
+    hide()
+    show()
+    session.enter("turn \(words ? "off" : "on") show my words while I dictate")
+    for _ in 0..<40 where session.showsWords == words { await settle(50) }
+    guard session.showsWords != words, session.result.contains("Show my words") else {
+      print("Asking didn’t change the switch · \(session.status) · \(session.result)")
+      return false
+    }
+    return change(.words, to: !words).contains("already")
   }
 
   /// Drive the real pill and box with fixture text. No model runs.
@@ -527,7 +683,7 @@ extension AppDelegate {
       print("Fn step 5")
       return false
     }
-    await settle(500)
+    await settle(600)
     guard actions == [.start, .lock], fn(true), fn(false) else {
       print("Two taps gave \(actions)")
       return false
@@ -537,13 +693,36 @@ extension AppDelegate {
       print("The last tap gave \(actions)")
       return false
     }
+    // A third quick tap throws it away, and Space while Fn is held goes on without the key.
+    actions = []
+    guard fn(true), fn(false), fn(true), fn(false), fn(true), fn(false) else { return false }
+    await settle()
+    guard actions == [.start, .lock, .cancel] else {
+      print("Three quick taps gave \(actions)")
+      return false
+    }
+    actions = []
+    guard fn(true), key(kVK_Space), key(kVK_Space), key(kVK_Space, false), fn(false) else {
+      print("Fn with Space was typed")
+      return false
+    }
+    await settle(600)
+    guard actions == [.start, .lock], fn(true), key(kVK_Space), key(kVK_Space, false), fn(false) else {
+      print("Fn with Space gave \(actions)")
+      return false
+    }
+    await settle()
+    guard actions == [.start, .lock, .finish], !key(kVK_Space), !key(kVK_Space, false) else {
+      print("Fn with Space didn’t end it: \(actions)")
+      return false
+    }
     // One tap does nothing. The clock runs in the app here, not in the test.
     actions = []
     guard fn(true), fn(false) else {
       print("Fn step 6")
       return false
     }
-    await settle(520)
+    await settle(650)
     guard actions == [.start, .cancel] else {
       print("One tap gave \(actions)")
       return false
@@ -1013,7 +1192,7 @@ extension AppDelegate {
     sample.submit()
     await sample.job?.value
     guard hits == 1, sample.proposal == nil, !sample.busy, !sample.failed,
-      sample.result == "Mock launch"
+      sample.result == "Mock launch", sample.records.journal.entries.last?.reply?.text == "Mock launch"
     else {
       print("launch: hits=\(hits) busy=\(sample.busy) failed=\(sample.failed) · " + sample.status + " · " + sample.result)
       return false
@@ -1022,11 +1201,13 @@ extension AppDelegate {
     sample.prompt = "Open Google Chrome"
     sample.submit()
     await sample.job?.value
-    guard hits == 1, sample.proposal?.action == .open("com.google.Chrome"), !sample.busy else {
+    let asked = sample.records.journal.entries.last?.reply?.text
+    guard hits == 1, sample.proposal?.action == .open("com.google.Chrome"), !sample.busy, asked?.hasPrefix("I asked you first") == true else {
       print("review: hits=\(hits) busy=\(sample.busy) · " + sample.status + " · " + sample.result)
       return false
     }
     sample.stop()
+    guard sample.records.journal.entries.last?.reply?.text == "You stopped it." else { return false }
     sample.autoApprove = true
     sample.prompt = "Open Passwords"
     sample.submit()

@@ -118,9 +118,8 @@ extension Session {
     }
     var seconds = 0.0
     var said = false
-    var hush = Hush()
-    var voiced = Voiced()
-    var recent = [Microphone.Chunk]()
+    let near = NearVoice(microphone, preferences)
+    var rate = 48000.0
     var judged = ""
     var whole = false
     do {
@@ -128,23 +127,20 @@ extension Session {
       for await chunk in stream {
         guard utterance == token else { break }
         seconds += Double(chunk.data.count / 4) / chunk.rate
-        voiced.hear(chunk.level)
-        if hush.isIdle(chunk.level, talking: !heard.isEmpty) {
-          // Keep the last moments, so the first word isn't clipped when talking starts.
-          recent = recent.suffix(5) + [chunk]
-          continue
-        }
-        for early in recent {
+        rate = chunk.rate
+        // Nothing while nobody talks, so an open mic costs almost nothing.
+        let pieces = near.hear(chunk, talking: !heard.isEmpty)
+        guard let newest = pieces.last else { continue }
+        for early in pieces.dropLast() {
           _ = try await voice.call(Request(op: "chunk", samples: early.data, rate: early.rate))
         }
-        recent = []
         if heard != judged {
           judged = heard
           // While typing into a box, a short pause isn't the end of anything.
           whole = !ear.typing && Finished.command(heard, names: apps)
         }
         let part = try await voice.call(
-          Request(op: "chunk", samples: chunk.data, rate: chunk.rate, quick: whole))
+          Request(op: "chunk", samples: newest.data, rate: newest.rate, quick: whole))
         guard utterance == token else { break }
         var text = part.text ?? ""
         let ended = part.ended == true
@@ -171,10 +167,10 @@ extension Session {
         {
           ear.attend()
         }
-        let real = voiced.isReal
-        if ended { voiced.next() }
-        if far, !text.isEmpty, !real || onFar?(text, ended) == true {
-          // Made up from a quiet line, taken care of, or Swoop's own voice coming back.
+        let real = near.isReal
+        if ended { near.next() }
+        if !text.isEmpty, !real || far && onFar?(text, ended) == true {
+          // Made up from a noise, taken care of, or Swoop's own voice coming back.
           heard = ""
           if ended { _ = ear.hear("", at: seconds, ended: true) }
           continue
@@ -185,7 +181,10 @@ extension Session {
           // A pause has started, so look at the screen now rather than after it.
           peek(text)
         }
-        if ended, !text.isEmpty { lastSaid = text }
+        if ended, !text.isEmpty {
+          lastSaid = text
+          if far || once { near.learn() }
+        }
         let events = ear.hear(text, at: seconds, ended: ended && !text.isEmpty)
         #if LAB
           if ended, !text.isEmpty { Lab.sent.append(String(format: "heard %.1f s: ", seconds) + text) }
@@ -202,9 +201,10 @@ extension Session {
         if !recording { _ = try? await voice.call(Request(op: "cancel")) }
         return
       }
+      _ = await near.finish(gently: false, rate: rate)
       var last = try await voice.call(Request(op: "finish")).text ?? ""
       guard utterance == token else { return }
-      if far, !voiced.isReal { last = "" }
+      if !near.isReal { last = "" }
       if !last.isEmpty {
         said = true
         lastSaid = last
@@ -542,6 +542,7 @@ extension Session {
     answered = false
     learned = ""
     completed = []
+    replying = false
     finding = nil
     endPursuit()
     mind.refresh()
@@ -666,6 +667,7 @@ extension Session {
     let interrupted = busy
     if busy { unlearn() }
     let chat = pursuit?.chat?.log.tail(1500, apart: "\n\n", tidy: true) ?? ""
+    closeReply(chat.isEmpty ? "You stopped it." : chat)
     stops += 1
     counting = false
     run = UUID()

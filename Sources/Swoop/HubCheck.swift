@@ -25,6 +25,19 @@ enum HubCheck {
       }
       journal.add(.request, "Open the notes and find the packing list", app: "Mail", at: day.addingTimeInterval(-600))
     }
+    func ask(_ text: String, _ answer: String, steps: [String] = [], failed: Bool = false, minutes: Double) {
+      guard let id = journal.add(.request, text, app: "Notes", at: now.addingTimeInterval(-minutes * 60)) else { return }
+      journal.reply(id, answer, steps: steps, failed: failed)
+    }
+    ask("Open Messages", "Opened Messages", minutes: 9)
+    ask(
+      "What should I bring to the picnic?",
+      "Here’s a short list:\n\n1. A blanket\n2. The blue cooler\n3. Sandwiches\n4. Lemonade\n5. A hat\n6. Sunscreen\n7. A frisbee\n8. Paper cups", minutes: 7)
+    ask(
+      "Make a note called Garden and write the list of seeds in it", "Wrote the list in your new note, Garden.",
+      steps: ["Open Notes", "New Note", "Type in Notes"], minutes: 5)
+    ask("Play the second song in my library", "I couldn’t find a song list in Music. Open your library and ask again.", failed: true, minutes: 3)
+    ask("What is the code on the back of my card?", "The code is 123 456 789 012", minutes: 2)
     journal.add(.dictation, "one two three four", app: "Notes", at: now, keeps: false)
     return journal
   }

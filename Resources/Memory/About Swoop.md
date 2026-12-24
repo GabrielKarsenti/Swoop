@@ -13,7 +13,7 @@ This folder is Swoop’s memory. Swoop reads it before it acts, and rereads a no
 - **Swoop** · A voice assistant for this Mac. It lives in the menu bar and shows one small box, at the bottom of the screen until it is dragged somewhere else · also: you, yourself, this app
 - **What Swoop can do** · Open apps, sites and projects, click, type while you talk, press keys, scroll, use menus, search, look things up, answer questions about the screen or a pasted picture, draw on the screen, teach an app step by step, watch a window, set reminders, and carry out longer tasks one step at a time · also: what can you do, help, abilities
 - **Swoop’s app** · Installed in the Applications folder inside your home folder
-- **Swoop’s window** · Home with stats, History, Words, Shortcuts and Settings. Say open Swoop, open your settings, show me my history or show me my stats · also: your app, your settings, analytics, dashboard
+- **Swoop’s window** · Home with stats, History with what Swoop answered, Words, Shortcuts and Settings. Say open Swoop, open your settings, show me my history or show me my stats · also: your app, your settings, analytics, dashboard
 - **Swoop’s memory** · This folder of plain notes · also: your memory, your notes
 
 ## How Swoop thinks
@@ -37,11 +37,15 @@ This folder is Swoop’s memory. Swoop reads it before it acts, and rereads a no
 - **Talk to Swoop hands-free** · Press Fn twice, then Control twice. The mic stays on. Escape switches to typing, and Fn leaves
 - **Type to Swoop** · Press Fn twice, then Control once. Control twice switches to talking
 - **Start and stop listening** · Those shortcuts, or the microphone button in the box
-- **Dictate anywhere** · Hold Fn, talk and let go, or press Fn twice and once more when done. Swoop listens to everything first, takes out the ums, puts it in order and then types it at the cursor. It needs no Claude and nothing leaves the Mac. Only a small wave shows meanwhile. To see the words as you talk, turn on Show my words while I dictate under Controls. Phrases and styles are in [[Dictation]] · also: dictation, voice typing, Whisper Flow, Wispr Flow
+- **Dictate anywhere** · Hold Fn, talk and let go, or press Fn twice and once more when done. Fn and Space together also start and end hands-free. A quick third press of Fn, or Escape, throws it away. Swoop listens to everything first, takes out the ums, puts it in order and then types it at the cursor. It needs no Claude and nothing leaves the Mac. Only a small wave shows meanwhile. To see the words as you talk, turn on Show my words while I dictate under Controls. Phrases and styles are in [[Dictation]] · also: dictation, voice typing, Whisper Flow, Wispr Flow
 - **Tell Swoop what to do from anywhere** · Hold Fn and Control. With text selected, say how to change it. Otherwise say any request · also: edit by voice, rewrite
 - **New lines while dictating** · Say new line, new line twice, or two shift enters. They are always instructions, never typed
 - **Teach a word** · Say my last name is spelled, and the letters. Or say when I say this word, I mean that one. Or add it under Words in Swoop’s window · also: dictionary, vocabulary, spelling
-- **Move the box** · Drag it. It stays there. Put It Back is under Settings
+- **Move the box** · Drag it by any part, or by the answer attached to it, to anywhere on any screen. It stays there. Put It Back is under Settings
+- **Reports go away** · “Opened Messages” and the like leave after five seconds. Lists, answers, questions and problems stay until they are closed with the button in their top left corner
+- **Background noise** · Swoop learns how loud its person usually is at each microphone and leaves out fans, typing, music and people further away. Somebody just as loud beside the Mac is still heard · also: noise, sensitive, wave
+- **Change Swoop’s own settings** · Say turn off quick actions, turn on show my words while I dictate, or any other name in Settings. More access is confirmed in a window first · also: your settings, yourself, permissions
+- **Change Swoop itself** · Its code is the project Swoop in [[Projects]]. Say what should be different, and Swoop writes it as a prompt in Claude · also: edit yourself, your code
 - **Type the last dictation again** · Control Command V
 - **Stop** · Say stop, or press Escape
 - **Fix a mistake** · Say scratch that, or no, I meant and the right words

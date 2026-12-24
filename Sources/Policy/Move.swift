@@ -43,6 +43,9 @@ public enum Move: Equatable, Sendable {
   /// Keep an eye on the front window and speak up when this is true. Then maybe carry on.
   case watch(String, then: String?)
   case later(Later)
+  /// Flip one of Swoop's own switches, or change how much it does without asking.
+  case set(OwnSetting, Bool)
+  case reach(OwnReach)
 
   /// A numbered item, or a part of the picture: left, top, width and height from 0 to 1000.
   public enum Area: Equatable, Sendable {
@@ -151,6 +154,12 @@ public enum Move: Equatable, Sendable {
       let says = text.lowercased().hasPrefix("say ")
       let words = says ? text.dropFirst(4).trimmingCharacters(in: .whitespaces) : text
       return words.isEmpty || words.count > 400 ? nil : .later(Later(when, words, says: says))
+    case "set":
+      let words = rest.lowercased().split(separator: " ").map(String.init)
+      guard words.count == 2 else { return nil }
+      if words[0] == "access" { return OwnReach(rawValue: words[1]).map { .reach($0) } }
+      guard let setting = OwnSetting(name: words[0]), ["on", "off"].contains(words[1]) else { return nil }
+      return .set(setting, words[1] == "on")
     case "wait": return .wait
     case "send": return .send(Int(rest))
     case "delete": return .delete(Int(rest))

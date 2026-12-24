@@ -5,13 +5,6 @@ public enum PillLayout {
   public static let size = CGSize(width: 240, height: 36)
   /// Dictation without its words: only a wave, in the middle of where the small pill would be.
   public static let wave = CGSize(width: 72, height: 28)
-  /// How tall the wave gets, from 0 to 1, for a loudness. Quiet talking already shows, and a
-  /// silent room doesn't.
-  public static func swing(_ level: Float) -> CGFloat {
-    guard level > 0 else { return 0 }
-    return min(max((20 * CGFloat(log10(level)) + 50) / 26, 0), 1)
-  }
-
   /// The width once the words don't fit in the small pill.
   public static let wide: CGFloat = 380
   /// What sits beside the words: the close button, the mic and the space around them.

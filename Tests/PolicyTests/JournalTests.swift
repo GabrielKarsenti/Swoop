@@ -51,3 +51,52 @@ private func date(_ day: Int, _ hour: Int = 12, month: Int = 12) -> Date {
   for n in 0..<(Journal.most + 5) { journal.add(.dictation, "word \(n)", app: "Notes", at: date(1), calendar: calendar) }
   #expect(journal.entries.count == Journal.most && journal.entries.first?.text == "word 5")
 }
+
+@Test func journalKeepsWhatSwoopAnswered() throws {
+  var journal = Journal()
+  func ask(_ text: String, keeps: Bool = true) throws -> UUID {
+    let id = journal.add(.request, text, app: "Notes", at: date(23), keeps: keeps, calendar: calendar)
+    return try #require(id)
+  }
+  let list = try ask("what should I bring")
+  journal.reply(list, " A blanket\nThe blue cooler ")
+  #expect(journal.entries[0].reply == Journal.Reply(text: "A blanket\nThe blue cooler", steps: [], failed: false))
+  #expect(journal.found("cooler").map(\.id) == [list] && journal.found("cooler", kind: .dictation).isEmpty)
+  // A yes that was waited for is replaced by what came of it. One step says what the text says.
+  journal.reply(list, "Opened Notes", steps: ["Open Notes"])
+  #expect(journal.entries[0].reply == Journal.Reply(text: "Opened Notes", steps: [], failed: false))
+  let steps = try ask("make a note")
+  journal.reply(steps, "Done", steps: ["Open Notes", "Write in the chat", "Write in the chat", "Type in password box", "Press New"], failed: true)
+  #expect(journal.entries[1].reply == Journal.Reply(text: "Done", steps: ["Open Notes", "Write in the chat", "Press New"], failed: true))
+  #expect(journal.found("press new").map(\.id) == [steps])
+  // Private answers, answers to private requests, and nothing at all.
+  let secret = try ask("what does the note say")
+  journal.reply(secret, "The password is tulip-42")
+  #expect(journal.entries[2].reply == Journal.Reply(text: nil, steps: [], failed: false) && journal.found("tulip").isEmpty)
+  let hidden = try ask("something private", keeps: false)
+  journal.reply(hidden, "It is on the desk")
+  let empty = try ask("hmm okay")
+  journal.reply(empty, " ")
+  #expect(journal.entries[3].reply == nil && journal.entries[4].reply == nil)
+  let talk = journal.add(.dictation, "hello there", app: "Notes", at: date(23), calendar: calendar)
+  journal.reply(try #require(talk), "no")
+  #expect(journal.entries[5].reply == nil)
+  journal.reply(empty, String(repeating: "word ", count: 3000))
+  #expect(journal.entries[4].reply?.text?.count == Journal.longest + 1)
+  let copy = try JSONDecoder().decode(Journal.self, from: JSONEncoder().encode(journal))
+  #expect(copy == journal)
+  journal.hide(list)
+  #expect(journal.entries[0].reply == nil && journal.found("blanket").isEmpty)
+}
+
+@Test func journalReadsAnOlderFile() throws {
+  let old = #"{"entries":[{"id":"6F1C9A52-6D7E-4B0B-9A57-0B0D0C1E2F3A","at":0,"kind":"request","text":"open the notes","app":"Mail","words":3,"seconds":0}],"days":{}}"#
+  let journal = try JSONDecoder().decode(Journal.self, from: Data(old.utf8))
+  #expect(journal.entries.first?.text == "open the notes" && journal.entries.first?.reply == nil)
+}
+
+@Test(arguments: [
+  (true, "Opened Terminal"), (true, "open the command line"), (true, "Your day on 2026-12-24 10 starts late"), (true, "One\nTwo\tThree"),
+  (false, "my password is hunter2"), (false, "Terminal password: x"), (false, "123 456 789 012"), (false, "One\nThe PIN is 4411"),
+])
+func journalTellsWhatIsPrivate(_ keeps: Bool, _ text: String) { #expect(Journal.keeps(text) == keeps) }

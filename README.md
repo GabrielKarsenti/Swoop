@@ -1,4 +1,4 @@
-# Swoop 3.5
+# Swoop 3.6
 
 Swoop does two jobs in one free app. It is an assistant that works your Mac by voice, like Skydive, and a dictation tool that types what you say into any app, like Wispr Flow. It lives in `~/Applications/Swoop.app` and starts hidden behind the paper plane in the menu bar. Open Swoop again from the Dock, Finder or Spotlight, or say “open Swoop”, to see its window with your history, stats, words and settings. There is no login item, wake word or automatic screen sharing. **Fn types what you say. Fn + Control does what you say.** The mic is off until you turn it on, and then stays on until you turn it off. There is one box for everything: the wave while you dictate, typing to Swoop, and its answers. It starts at the bottom of the screen. Drag it anywhere and it stays there, also after a restart. It is 240 × 36 points and grows as needed, away from the nearest edge, so nothing you type or it says is cut off.
 
@@ -30,7 +30,8 @@ To build it yourself, clone the project, then run `Tools/setup` and `Tools/packa
 | Control | What it does |
 | --- | --- |
 | Hold Fn (🌐) | Dictate into any app. Let go and the cleaned-up text appears at the cursor. See **Dictation with Fn**. |
-| Fn twice | The same, hands-free. Press Fn to finish, or Escape to throw it away. |
+| Fn twice, or Fn + Space | The same, hands-free. Press Fn to finish, or Escape to throw it away. |
+| Fn three times, quickly | Never mind. Nothing is typed. |
 | Hold Fn + Control | Say what to do, from any app. With text selected, say how to change it. Otherwise it is a normal request. |
 | Fn twice, then Control twice | Talk to Swoop hands-free. The mic stays on for as many requests as you like. |
 | Fn twice, then Control once | Type to Swoop. |
@@ -48,6 +49,8 @@ To build it yourself, clone the project, then run `Tools/setup` and `Tools/packa
 | Return | Submit typed input |
 | Type while Swoop is working | The pill always takes typing. Return adds to the request or changes it, “stop” ends it, and an answer goes to whatever Swoop asked. Steps wait while you type. |
 | Read an answer | Answers drop down in a box below the pill, up to 320 points tall. It is as narrow as its lines allow and up to 560 points wide, so short lines stay whole. Scroll for more, or select text and press Command + C. Short action results stay in the pill. Longer results and errors use the box too. |
+| × at the top left of an answer | Close it. |
+| Drag the box, the wave or an answer | Move Swoop anywhere, on any screen. It follows the mouse and stays where you let go. **Put It Back** under **Settings** undoes it. |
 | Keep typing | When a typed request is done, the pill is ready for the next one, with the answer still showing. If you clicked or typed somewhere else meanwhile, Swoop leaves the keyboard there. The next request replaces the answer. |
 | Hide the pill | Remove the answer. Nothing is saved. |
 | Click the paper plane | Open or hide without the global shortcut |
@@ -122,7 +125,7 @@ Start in **Auto**. These are command examples. App support depends on the curren
 
 ## Dictation with Fn
 
-Hold Fn, talk and let go. Or press Fn twice, talk as long as you like and press it once more. Swoop listens to all of it first, puts it in order, and only then types it at the cursor in whatever app you are using. It is free, has no word limit and runs entirely on this Mac.
+Hold Fn, talk and let go. Or press Fn twice, or Fn + Space, talk as long as you like and press Fn once more. A third quick press throws it away. Swoop listens to all of it first, puts it in order, and only then types it at the cursor in whatever app you are using. It is free, has no word limit and runs entirely on this Mac.
 
 - **What you see.** Only a small wave, where you keep Swoop’s box, which moves with your voice. White means Swoop types, blue means it does what you say. Click it to finish. The words stay off the screen until they are at the cursor. To watch them as you talk, turn on **Show my words while I dictate** under **Controls**. The countdown before Return always shows.
 - **Cleanup.** Um, uh, yeah, “you know” and a filler “like” go, and so do repeated words and false starts. “Tuesday, no wait, Wednesday” becomes “Wednesday”. If you change the order while talking, the text comes out in the order you settled on. Say “comma” or “new paragraph” for layout. Days, numbers, names and layout go by rules. The rest goes to Apple’s on-device model, which needs macOS 26 with Apple Intelligence on. Without it you get the rules alone.
@@ -136,6 +139,7 @@ Hold Fn, talk and let go. Or press Fn twice, talk as long as you like and press 
 - **Names.** Swoop spells names the way they appear in the window you are typing in. If you correct a name after a dictation, it adds your spelling to the Words note. Names in the Words note are spelled your way. A misheard form that is also a real word, such as “claw”, is only corrected where a name has to be, as in “ask claw”.
 - **Where it types.** At the cursor, also in Terminal, where new lines are left out so nothing runs. Never in password tools or password fields. With no text box in front, the text is copied and shown in a box so you can paste it. It sends nothing unless you end with “press enter”. Then it counts down three seconds and presses Return, and Escape stops it.
 - **Other apps that use Fn.** While Wispr Flow is running, Swoop leaves Fn alone. Quit it and Swoop takes over. If the emoji window opens when you press Fn, choose **Do Nothing** for “Press 🌐 key to” in System Settings → Keyboard.
+- **Background noise.** Swoop listens for a voice close to the microphone and hears the rest of the room as silence: fans, keys, music, a TV, people further away. It learns how loud you usually are at each microphone, and only that number is kept. Whispering usually works too. It goes by loudness, not by whose voice it is, so somebody who is about as loud as you at the microphone is heard, and so is a loud TV while you are silent.
 - **Microphone.** With Bluetooth headphones, Swoop listens through the Mac’s own mic, which is clearer and keeps your music from dropping in quality.
 - **Privacy.** Dictation never leaves the Mac. What you dictated is kept in a history on this Mac, so you can find it again. See **Swoop’s window**.
 
@@ -149,12 +153,18 @@ Hold Fn, talk and let go. Or press Fn twice, talk as long as you like and press 
 Open it from the menu, by opening Swoop a second time, or by saying “open Swoop”, “open your settings”, “show me my dictation history” or “show me my stats”. The Dock icon is there while the window is open.
 
 - **Home** shows the words you dictated in the last seven days, your words a minute, your days in a row, the time saved, a chart of the last 14 days, the apps you dictate in and your latest dictations. Time saved compares your talking with typing at 40 words a minute.
-- **History** keeps the last 2,000 dictations and requests. Search it, copy or delete one, or delete everything. The numbers stay.
+- **History** keeps the last 2,000 dictations and requests, with what Swoop answered or did under each request, step by step. Search it, copy or delete one, or delete everything. The numbers stay. Requests from before version 3.6 have no answer, since it wasn’t saved then.
 - **Words** lists the names Swoop spells your way. Add or remove them here.
 - **Shortcuts** lists every key and spoken instruction.
 - **Settings** has every switch from the menu with a short explanation, how much Swoop does without asking, and **Put It Back** for the box.
 
-The history is one file, `journal.json` in the Swoop support folder, that only your user account can read. It is not in the memory folder, isn’t synced and is never sent to Claude. Text that looks like a password, code or long number is counted but not kept, and so is anything said while a password box is in front. Turn off **Keep my history** to keep only the numbers.
+The history is one file, `journal.json` in the Swoop support folder, that only your user account can read. It is not in the memory folder, isn’t synced and is never sent to Claude. Text that looks like a password, code or long number is counted but not kept, and so is anything said while a password box is in front. The same goes for answers, and a request that wasn’t kept has no answer either. Turn off **Keep my history** to keep only the numbers.
+
+## Notices and Swoop’s own settings
+
+A plain report such as “Opened Messages” goes away after five seconds, unless the mouse is on it. Lists, answers, questions and problems stay until you close them with the × at their top left, ask something else or hide Swoop.
+
+Swoop can open its own window and change its own switches: “open yourself”, “turn off quick actions”, “ask me before each step”. More access always comes up in a window first, for you to confirm. Swoop’s own code is a project like any other, so “change yourself so that …” writes that as a prompt in Claude.
 
 ## iPhone and iPad
 
@@ -304,7 +314,7 @@ Check the current copy of Swoop in System Settings → Privacy & Security. Leave
 - Local model files and runtime live under `~/Library/Application Support/Swoop`. The installed app does not depend on this source folder. Model manifests in Manifests contain the revisions and Hub file hashes used for verification. The installer used only the approved Hugging Face projects, GitHub Swift dependency and PyPI dependencies. `Tools/models.py parakeet-ultra` fetches or checks the larger speech model.
 - Harder requests use the Claude command-line tool with Claude Sonnet 5.6. It runs outside the worker sandbox, because it needs the network and your sign-in, with its tools, connectors, saved sessions and settings files turned off.
 - Workers use inherited pipes, offline Hugging Face settings and a macOS sandbox profile denying network access. The profile limits user-home reads and writes, allowing runtime files, scratch space and specific model caches. The Swift host owns user permissions. Its policy restricts actions independently of model responses. The profile is a defense in depth measure and relies on the macOS sandbox-exec tool. It does not sandbox the entire host or guarantee protection against a compromised OS.
-- Swoop does not intentionally save window images or action history to disk. What you dictate and ask is kept in `journal.json` unless you turn that off. See **Swoop’s window**. The other exceptions are timers, whose words are kept in `later.json` in the support folder until they are done, and what the memory and learning notes hold. Anthropic’s terms for your plan cover what is sent to Claude. The system may keep runtime caches. The setup report setup-check.json contains permission, shortcut, auto-approval, Access and startup visibility flags. The report refreshes after an upgrade and when checking permission or shortcut availability. Test logs in .local contain generated fixtures.
+- Swoop does not intentionally save window images or action history to disk. What you dictate and ask, and what Swoop answered, is kept in `journal.json` unless you turn that off. See **Swoop’s window**. The other exceptions are timers, whose words are kept in `later.json` in the support folder until they are done, and what the memory and learning notes hold. Anthropic’s terms for your plan cover what is sent to Claude. The system may keep runtime caches. The setup report setup-check.json contains permission, shortcut, auto-approval, Access and startup visibility flags. The report refreshes after an upgrade and when checking permission or shortcut availability. Test logs in .local contain generated fixtures.
 
 ## Verification and maintenance
 

@@ -291,7 +291,8 @@ extension Session {
     }
     if !plan.say.isEmpty {
       result = plan.say
-      answered = true
+      // “Sent the prompt.” is a report, not something to read.
+      answered = !Notice.passes(plan.say, written: true, asked: pursuit.said)
       shareable = true
     } else if completed.isEmpty, pursuit.drew {
       result = "It’s marked on your screen."
@@ -497,7 +498,9 @@ extension Session {
       // The words are already above. What can be pressed is still useful, such as quick answers.
       text += Self.controls(view)
     } else {
-      text += scene?.description ?? "FRONT: " + (target.map { $0.name + ". I can’t read or control this app." } ?? "nothing")
+      text += scene?.description ?? "FRONT: " + (target.map {
+        $0.bundle == Bundle.main.bundleIdentifier ? "your own window, Swoop. Use open Swoop and set for it." : $0.name + ". I can’t read or control this app."
+      } ?? "nothing")
     }
     pursuit.freshPage = false
     pursuit.log = []
@@ -608,6 +611,14 @@ extension Session {
     }
   }
 
+  /// Something Swoop did to itself, for Claude and for the person.
+  private func own(_ outcome: String?, _ pursuit: Pursuit) throws {
+    guard let outcome else { throw Problem("That setting can’t be changed here.") }
+    pursuit.trail = nil
+    pursuit.log.append("did: " + outcome)
+    completed.append(outcome.hasSuffix(".") ? String(outcome.dropLast()) : outcome)
+  }
+
   /// Turn one move into a checked step. Small ones run here and return nil.
   private func prepare(_ move: Move, _ pursuit: Pursuit, id: UUID) async throws -> Proposal? {
     let said = pursuit.words
@@ -696,7 +707,23 @@ extension Session {
       learned = "I’ll remember: " + text
       untold = nil
       return nil
+    case .set(let setting, let on):
+      // The screen can't talk Swoop into this. The request has to be about that switch.
+      guard setting.fits(said) else { throw Problem("Only change a setting the user asked for.") }
+      try own(onSetting?(setting, on), pursuit)
+      return nil
+    case .reach(let reach):
+      guard OwnReach.fits(said) else { throw Problem("Only change your access when the user asked for that.") }
+      try own(onReach?(reach), pursuit)
+      return nil
     case .open(let name):
+      if let page = Hub.parse("open " + Rules.normal(name)) {
+        onYield?()
+        onHub?(page)
+        pursuit.log.append("did: opened Swoop’s own window")
+        completed.append(page == .home ? "Opened Swoop" : "Opened Swoop’s " + page.rawValue)
+        return nil
+      }
       if let current, Rules.normal(name) == Rules.normal(current.name), !current.windowless { return nil }
       if let step = try await app(named: name, current: current) { return step }
       throw Problem("There’s no app called " + name + ".")

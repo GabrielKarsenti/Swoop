@@ -140,7 +140,8 @@ public enum ActionPolicy {
     "AXButton", "AXLink", "AXRadioButton", "AXCheckBox", "AXDisclosureTriangle",
     "AXPopUpButton", "AXMenuButton", "AXTab", "AXSwitch", "AXIncrementor",
   ]
-  /// Itself, the lock screen and macOS's own password prompts. No setting changes these.
+  /// The lock screen and macOS's own password prompts, which no setting changes. Swoop is here too,
+  /// because it can't press its own buttons: it opens its window and flips its switches directly.
   private static let excluded = [
     "local.swoop.assistant", "com.apple.loginwindow", "com.apple.securityagent", "com.apple.security.",
     "com.apple.authorization", "com.apple.coreauth",
@@ -160,7 +161,7 @@ public enum ActionPolicy {
     let id = bundle.lowercased()
     let normalized = " " + Rules.normal(name) + " "
     guard id.contains("."), !id.hasPrefix("."), !id.hasSuffix("."), !excluded.contains(where: id.hasPrefix),
-      !["securityagent", "swoop"].contains(where: { normalized.contains(" " + $0 + " ") })
+      !normalized.contains(" securityagent ")
     else { return false }
     return Access.allows(.passwordApps) || !holdsPasswords(bundle, name: name)
   }

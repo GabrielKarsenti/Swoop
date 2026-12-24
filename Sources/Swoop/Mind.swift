@@ -235,6 +235,7 @@ extension Session {
       onYield?()
       onHub?(page)
       return say(page == .home ? "Opened Swoop." : "Opened Swoop’s " + page.rawValue + ".")
+    case .own(let setting, let on): return say(onSetting?(setting, on) ?? "I can’t change that here.")
     case .study: return nil
     case .picture(let app):
       onYield?()

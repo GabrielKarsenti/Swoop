@@ -37,7 +37,8 @@ extension AppDelegate {
   /// Everything Fn and Control do, for the menu and the app window.
   static let keys = [
     ("Hold Fn", "Dictate at the cursor"),
-    ("Fn twice", "Dictate hands-free. Fn finishes, Esc throws it away"),
+    ("Fn twice, or Fn + Space", "Dictate hands-free. Fn finishes, Esc throws it away"),
+    ("Fn three times, quickly", "Never mind. Nothing is typed"),
     ("Hold Fn + Control", "Ask Swoop to do something"),
     ("Fn twice, then Control", "Swoop, to type to"),
     ("Fn twice, then Control twice", "Swoop, to talk to. The mic stays on"),

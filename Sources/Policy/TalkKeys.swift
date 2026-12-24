@@ -2,7 +2,8 @@ import Foundation
 
 /// Fn and Control as the only keys Swoop needs.
 ///
-/// - Hold Fn: dictate. Double tap Fn: the same, hands-free.
+/// - Hold Fn: dictate. Double tap Fn, or press Space while holding it: the same, hands-free.
+/// - Fn once more finishes. Within half a second of the double tap, a third tap throws it away.
 /// - Hold Fn and Control: ask Swoop for something.
 /// - Double tap Fn, then tap Control once: Swoop, to type to. Twice: Swoop, to talk to.
 /// - In the typed Swoop, a double tap of Control starts talking. In the spoken one, Escape goes
@@ -28,14 +29,18 @@ public struct TalkKeys: Sendable {
     case held(Double, asking: Bool, inside: Bool)
     /// One tap is over, and a second one may follow. `heard`: the mic is already on.
     case tapped(Double, heard: Bool)
-    case locked
+    /// Hands-free, and since when.
+    case locked(Double)
     /// Nothing more until the key comes up.
     case spent
   }
   /// A press shorter than this is a tap.
   public static let tap = 0.35
-  /// The second tap has to begin this soon after the first.
-  public static let pair = 0.4
+  /// The second tap of Fn has to begin this soon after the first. A third one this soon after the
+  /// second was a slip, or a change of mind.
+  public static let pair = 0.5
+  /// The same for Control, which waits this long before it opens Swoop to type.
+  public static let controlPair = 0.4
   private var state = State.idle
   // Control on its own.
   private var pressed: Double?
@@ -81,11 +86,11 @@ public struct TalkKeys: Sendable {
     case (.tapped(_, let heard), true):
       if others { state = .spent; return heard ? .cancel : .none }
       if control { state = .held(time, asking: true, inside: false); return .command }
-      state = .locked
+      state = .locked(time)
       return .lock
-    case (.locked, true):
+    case (.locked(let since), true):
       state = .spent
-      return .finish
+      return time - since < Self.pair ? .cancel : .finish
     case (.spent, false):
       state = .idle
       return .none
@@ -103,7 +108,7 @@ public struct TalkKeys: Sendable {
       return .none
     case .idle, .locked: break
     }
-    guard state == .locked || place == .typing else {
+    guard isLocked || place == .typing else {
       forgetTaps()
       return .none
     }
@@ -119,11 +124,27 @@ public struct TalkKeys: Sendable {
     }
     pressed = nil
     taps += 1
-    tapsEnd = time + Self.pair
+    tapsEnd = time + Self.controlPair
     guard taps == 2 else { return .none }
     forgetTaps()
-    if state == .locked { state = .idle }
+    if isLocked { state = .idle }
     return .talk
+  }
+  /// Space went down while Fn is held: the dictation goes on without the key. In Swoop itself, or
+  /// with Control, it is a key like any other.
+  public mutating func space(at time: Double) -> Action {
+    switch state {
+    case .held(_, asking: false, inside: false):
+      forgetTaps()
+      state = .locked(time)
+      return .lock
+    case .held: return otherKey(at: time)
+    default: return .none
+    }
+  }
+  private var isLocked: Bool {
+    if case .locked = state { return true }
+    return false
   }
   /// Time passed. Call it when `deadline` comes.
   public mutating func tick(at time: Double) -> Action {
@@ -137,7 +158,7 @@ public struct TalkKeys: Sendable {
       return heard ? .cancel : .none
     default:
       forgetTaps()
-      guard state == .locked else { return .none }
+      guard isLocked else { return .none }
       state = .idle
       return .type
     }
