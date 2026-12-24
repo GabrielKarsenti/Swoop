@@ -1,0 +1,134 @@
+import Foundation
+
+/// The version of what the phone and the Mac say to each other.
+public enum Link {
+  public static let version = 1
+  static let encoder = JSONEncoder()
+  static let decoder = JSONDecoder()
+}
+
+/// From the phone.
+public enum PhoneMessage: Codable, Equatable, Sendable {
+  /// A connection is for one thing, so pictures never hold up what is being said.
+  public enum Channel: String, Codable, Sendable { case talk, screen }
+  case hello(version: Int, device: Device, channel: Channel)
+  /// The secret that replaces the one in the code is in the phone’s keychain.
+  case kept
+  case say(String)
+  /// A call begins or ends.
+  case call(Bool)
+  /// Read answers out loud.
+  case aloud(Bool)
+  case stop
+  /// Yes or no to the question with this ID.
+  case answer(UUID, Bool)
+  /// Send the screen, this many pixels along its long side. No display means the one in use.
+  case watch(pixels: Int, display: UInt32?)
+  /// The phone can’t show the last picture, so the next one has to stand on its own.
+  case redraw
+  /// The person forgot this Mac on the phone, so the Mac forgets the phone.
+  case unpair
+}
+
+/// The iPhone or iPad that is asking.
+public struct Device: Codable, Equatable, Sendable {
+  /// Stays the same when the device is paired again, so it isn’t listed twice.
+  public var id: String
+  public var name: String
+  public init(id: String, name: String) { (self.id, self.name) = (id, name) }
+}
+
+/// From the Mac.
+public enum MacMessage: Codable, Equatable, Sendable {
+  case welcome(Welcome)
+  case state(MacState)
+  /// Stop playing what Swoop was saying.
+  case hush
+  /// The Mac ended the call.
+  case ended(String)
+  /// Something didn’t work, in words for the person.
+  case trouble(String)
+}
+
+public struct Welcome: Codable, Equatable, Sendable {
+  public struct Display: Codable, Equatable, Sendable, Identifiable {
+    public var id: UInt32
+    public var name: String
+    public init(id: UInt32, name: String) { (self.id, self.name) = (id, name) }
+  }
+  public var version: Int
+  public var mac: String
+  public var hosts: [String]
+  public var port: UInt16
+  public var displays: [Display]
+  /// Only after a code was used: what to connect with from now on.
+  public var renewed: Pairing?
+  public init(version: Int = Link.version, mac: String, hosts: [String], port: UInt16, displays: [Display], renewed: Pairing? = nil) {
+    (self.version, self.mac, self.hosts, self.port, self.displays, self.renewed) = (version, mac, hosts, port, displays, renewed)
+  }
+}
+
+/// Something Swoop needs before it goes on.
+public struct Question: Codable, Equatable, Sendable, Identifiable {
+  public var id: UUID
+  public var title: String
+  /// Exactly what will be sent, deleted or bought.
+  public var details: String
+  public var place: String
+  /// The word on the button that says yes. Empty when it needs an answer in words.
+  public var yes: String
+  public init(id: UUID, title: String, details: String = "", place: String = "", yes: String = "") {
+    (self.id, self.title, self.details, self.place, self.yes) = (id, title, details, place, yes)
+  }
+}
+
+/// What the phone shows of the Mac.
+public struct MacState: Codable, Equatable, Sendable {
+  /// “Opening Safari…”
+  public var status = ""
+  /// What is being said right now.
+  public var heard = ""
+  public var request = ""
+  public var answer = ""
+  public var busy = false
+  public var listening = false
+  public var failed = false
+  public var question: Question?
+  public var front = ""
+  public var locked = false
+  /// Screen Recording is allowed.
+  public var sees = false
+  public init() {}
+}
+
+extension Packet {
+  public init(_ message: PhoneMessage) throws {
+    self.init(.message, try Link.encoder.encode(message))
+  }
+  public init(_ message: MacMessage) throws {
+    self.init(.message, try Link.encoder.encode(message))
+  }
+  public var fromPhone: PhoneMessage? {
+    kind == .message ? try? Link.decoder.decode(PhoneMessage.self, from: body) : nil
+  }
+  public var fromMac: MacMessage? {
+    kind == .message ? try? Link.decoder.decode(MacMessage.self, from: body) : nil
+  }
+}
+
+/// How to read HEVC pictures.
+public struct PictureFormat: Codable, Equatable, Sendable {
+  public var sets: [Data]
+  public var width: Int
+  public var height: Int
+  public init(sets: [Data], width: Int, height: Int) {
+    (self.sets, self.width, self.height) = (sets, width, height)
+  }
+  public var packet: Packet? { (try? Link.encoder.encode(self)).map { Packet(.format, $0) } }
+  public init?(_ packet: Packet) {
+    guard packet.kind == .format, let format = try? Link.decoder.decode(Self.self, from: packet.body),
+      (3...8).contains(format.sets.count), format.width > 0, format.height > 0
+    else { return nil }
+    self = format
+  }
+}

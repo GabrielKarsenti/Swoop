@@ -1,0 +1,35 @@
+#!/bin/zsh
+# Build the iPhone and iPad app and put it on your own devices. Run it again to renew it: with a free
+# Apple account an app opens for seven days after it is installed.
+#
+# Needs an Apple account in Xcode (Settings > Accounts), iPhone/Local.xcconfig, and `.local/phones`
+# with the identifier of each device on its own line, from `xcrun devicectl list devices`.
+# Devices that aren't in that list are never touched.
+set -euo pipefail
+cd "${0:A:h:h}"
+[[ -s .local/phones ]] || { echo 'List your devices in .local/phones first.' >&2; exit 1; }
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+failed=0
+for id in $(<.local/phones); do
+  xcrun devicectl device info details --device "$id" --json-output "$work/device.json" >/dev/null 2>&1 || {
+    echo "Can't reach $id. Unlock it and keep it on this Wi-Fi." >&2
+    failed=1
+    continue
+  }
+  udid="$(plutil -extract result.hardwareProperties.udid raw "$work/device.json")"
+  kind="$(plutil -extract result.hardwareProperties.marketingName raw "$work/device.json")"
+  # Building for the device itself adds it to the account's list, which a general build doesn't.
+  if ! xcodebuild -project iPhone/Swoop.xcodeproj -scheme Swoop -configuration Release -destination "id=$udid" \
+    -derivedDataPath "$work/build" -allowProvisioningUpdates -allowProvisioningDeviceRegistration build >"$work/log" 2>&1; then
+    grep -E 'error:' "$work/log" | sort -u | sed 's/^.*error: //' >&2
+    exit 1
+  fi
+  if xcrun devicectl device install app --device "$id" "$work/build/Build/Products/Release-iphoneos/Swoop.app" >"$work/log" 2>&1; then
+    echo "Installed on $kind."
+  else
+    grep -iE 'error|reason|maximum' "$work/log" | head -4 >&2
+    failed=1
+  fi
+done
+exit $failed

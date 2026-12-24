@@ -59,6 +59,12 @@ extension AppDelegate {
       menu.command("Cancel action") { [weak self] in self?.session.stop() }
       menu.addItem(.separator())
     }
+    if let phone, phone.calling || phone.watching {
+      menu.command(phone.calling ? "End the call from your iPhone or iPad" : "Stop sharing the screen") { [weak self] in
+        self?.phone?.dismiss()
+      }
+      menu.addItem(.separator())
+    }
     menu.command("Open Swoop…") { [weak self] in self?.openHub(.home) }
     if panel.isVisible {
       menu.command("Hide and clear") { [weak self] in self?.hide() }

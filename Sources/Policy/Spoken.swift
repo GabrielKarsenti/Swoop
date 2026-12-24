@@ -71,3 +71,31 @@ public struct Hush: Sendable {
     return quiet > 14
   }
 }
+
+/// Whether someone spoke in the sentence being heard. The speech model can make up a word, often
+/// a “thank you” in some language, from the faint noise of a quiet phone line.
+public struct Voiced: Sendable {
+  private var floor: Float = 0.004
+  private var quiet = 0
+  private var loud = 0
+  private var earlier = 0
+  public init() {}
+  /// Two tenths of a second, less than the shortest “no”.
+  public var isReal: Bool { loud > 1 }
+  /// The sound in order, a tenth of a second at a time.
+  public mutating func hear(_ level: Float) {
+    floor = level < floor ? floor * 0.7 + level * 0.3 : min(floor * 1.004 + 0.000002, 0.05)
+    guard level > max(0.0012, floor * 1.8) else {
+      quiet += 1
+      return
+    }
+    if quiet > 3 { earlier = loud }
+    quiet = 0
+    loud += 1
+  }
+  /// The sentence is over. What was said after its last pause belongs to the next one.
+  public mutating func next() {
+    loud = quiet > 3 ? 0 : loud - earlier
+    earlier = 0
+  }
+}

@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreImage.CIFilterBuiltins
 import Observation
 import Policy
 
@@ -49,6 +50,23 @@ struct HubPermission: Equatable, Identifiable {
   let isOn: Bool
 }
 
+/// The paired iPhone and iPad, as the window shows them.
+struct HubPhone: Equatable {
+  struct Paired: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let isConnected: Bool
+  }
+  var devices = [Paired]()
+  var problem = ""
+}
+/// A code to pair with. The picture is made once.
+struct HubCode: Identifiable {
+  let link: URL
+  let picture: NSImage
+  var id: URL { link }
+}
+
 /// What Swoop's window shows. The app itself stays in `AppDelegate` and `Session`.
 @MainActor
 @Observable
@@ -75,6 +93,9 @@ final class HubModel {
   private(set) var permissions = [HubPermission]()
   private(set) var movedBox = false
   private(set) var problem = ""
+  private(set) var phone = HubPhone()
+  /// On screen while a phone may pair. Closing it ends that.
+  var code: HubCode? { didSet { if oldValue != nil, code == nil { app?.phone?.cancelCode() } } }
   var reach = Reach.standard {
     didSet {
       guard let app, reach != app.reachLevel else { return }
@@ -90,6 +111,7 @@ final class HubModel {
     self.app = app
     records = app.session.records
     refresh()
+    app.phone?.onChange = { [weak self] in self?.refresh() }
     // Switches wait while Swoop works, and a dictation shows up when it ends.
     following = app.session.objectWillChange.debounce(for: .milliseconds(150), scheduler: RunLoop.main).sink { [weak self] _ in
       MainActor.assumeIsolated {
@@ -121,6 +143,11 @@ final class HubModel {
     if reach != app.reachLevel { reach = app.reachLevel }
     if opener != app.opener { opener = app.opener }
     movedBox = app.spot != .start
+    let paired = HubPhone(
+      devices: app.phone.map { phone in phone.devices.map { .init(id: $0.id, name: $0.device.name, isConnected: phone.isConnected($0.id)) } } ?? [],
+      problem: app.phone?.problem ?? "")
+    if phone != paired { phone = paired }
+    if app.phone?.offer == nil, code != nil { code = nil }
     let session = app.session
     let now = [
       HubPermission(id: "access", title: "Accessibility", why: "To notice Fn, and to type and click for you", isOn: session.access),
@@ -188,6 +215,26 @@ final class HubModel {
     mind.refresh()
     if let note = mind.text(of: "Words.md"), let next = Vault.unlearn(word, in: note) { mind.write("Words.md", next) }
     refresh()
+  }
+  func pairPhone() {
+    guard let link = app?.phone?.makeCode().link, let picture = Self.square(link.absoluteString) else { return }
+    code = HubCode(link: link, picture: picture)
+  }
+  /// For pictures of the window.
+  func use(_ phone: HubPhone) { self.phone = phone }
+  func forgetPhone(_ id: String) {
+    app?.phone?.forget(id)
+    refresh()
+  }
+  /// A QR code, one pixel per dot.
+  private static func square(_ text: String) -> NSImage? {
+    let filter = CIFilter.qrCodeGenerator()
+    filter.message = Data(text.utf8)
+    filter.correctionLevel = "L"
+    guard let image = filter.outputImage else { return nil }
+    let picture = NSImage(size: image.extent.size)
+    picture.addRepresentation(NSCIImageRep(ciImage: image))
+    return picture
   }
   func resetBox() {
     app?.resetSpot()

@@ -22,6 +22,18 @@ final class Microphone {
   /// With Bluetooth headphones, listen with the Mac's own mic. Theirs makes speech muddy and
   /// turns music down to phone quality.
   var prefersMac = true
+  /// The sound comes from a phone, and this Mac's own microphone stays off.
+  private(set) var isFar = false
+  func far() -> AsyncStream<Chunk> {
+    stop()
+    let (stream, feed) = AsyncStream<Chunk>.makeStream(bufferingPolicy: .bufferingOldest(480))
+    continuation = feed
+    isFar = true
+    return stream
+  }
+  func add(_ chunk: Chunk) {
+    if isFar { continuation?.yield(chunk) }
+  }
   func start() throws -> AsyncStream<Chunk> {
     stop()
     guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
@@ -102,6 +114,7 @@ final class Microphone {
   }
   func stop() {
     close()
+    isFar = false
     continuation?.finish()
     continuation = nil
   }

@@ -389,7 +389,8 @@ final class PillView: NSView, NSTextFieldDelegate {
       } else if session.busy || session.failed || session.typist != nil {
         displayText = session.status
       } else {
-        displayText = session.result.isEmpty ? "Listening… Esc to type" : reply
+        displayText =
+          !session.result.isEmpty ? reply : session.microphone.isFar ? "On a call" : "Listening… Esc to type"
       }
     } else if let pending = session.proposal {
       state = .review

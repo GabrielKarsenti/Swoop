@@ -1,0 +1,36 @@
+#!/bin/zsh
+# Open a test copy of Swoop that an iPhone or the Simulator can pair with. It has its own pairing,
+# port and notes, and full access is off. `Tools/lab/phone stop` removes it.
+#   Tools/lab/phone [--skip-build]
+set -euo pipefail
+cd "${0:A:h:h:h}"
+lab="$HOME/Library/Application Support/Swoop/lab"
+app="$lab/Swoop.app"
+code="$lab/phone-code.txt"
+pkill -f "^$app/Contents/MacOS/Swoop" || true
+if [[ ${1:-} == stop ]]; then
+  sleep 1
+  security delete-generic-password -s 'Swoop iPhone' -a lab >/dev/null 2>&1 || true
+  rm -rf "$app" "$code" "$lab/heard.txt"
+  exit
+fi
+identity=-
+[[ -s .local/signing-identity ]] && identity="$(<.local/signing-identity)"
+if [[ ${1:-} != --skip-build ]]; then
+  swift build -c release --scratch-path .build-lab -Xswiftc -DLAB --disable-automatic-resolution --product Swoop -j 8 2>&1 | grep -E 'error|Build' | tail -3
+fi
+mkdir -p "$lab/notes"
+rm -rf "$lab/notes" "$code" "$app" "$lab/heard.txt"
+mkdir -p "$lab/notes"
+cp -R Resources/Memory "$lab/notes/Swoop Memory"
+ditto "$HOME/Applications/Swoop.app" "$app"
+install -m 755 .build-lab/release/Swoop "$app/Contents/MacOS/Swoop"
+install -m 755 .build/release/VoiceWorker "$app/Contents/MacOS/VoiceWorker"
+cp Resources/Info.plist "$app/Contents/"
+cp Resources/{infer.py,worker.sb} "$app/Contents/Resources/"
+codesign --force --sign "$identity" --identifier local.swoop.assistant.speech "$app/Contents/MacOS/VoiceWorker" 2>/dev/null
+codesign --force --sign "$identity" "$app" 2>/dev/null
+open -g -n "$app" --args --lab --phone
+for i in {1..60}; do [[ -s "$code" ]] && break; sleep 0.25; done
+[[ -s "$code" ]] || { echo 'The test copy did not open.' >&2; exit 1; }
+echo "Ready. The code is in $code"

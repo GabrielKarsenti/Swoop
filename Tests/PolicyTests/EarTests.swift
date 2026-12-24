@@ -679,3 +679,35 @@ private func ear() -> Ear {
   }
   #expect(try Router.route("write a prompt that says summarize my notes and send it") == [.write("summarize my notes", field: "prompt")])
 }
+
+@Test func wordsFromAQuietLineAreNotReal() {
+  var line = Voiced()
+  func hear(_ level: Float, _ count: Int) { for _ in 0..<count { line.hear(level) } }
+  hear(0.00035, 40)
+  #expect(!line.isReal)
+  // A short “no”, and it stays real through the pause that ends it.
+  hear(0.03, 3)
+  hear(0.0004, 9)
+  #expect(line.isReal)
+  line.next()
+  hear(0.0004, 20)
+  #expect(!line.isReal)
+  // Talking on before the first sentence was dealt with isn't lost.
+  hear(0.03, 6)
+  hear(0.0004, 8)
+  hear(0.03, 4)
+  line.next()
+  #expect(line.isReal)
+  // One click isn't a voice, and a fan isn't one for long.
+  line = Voiced()
+  hear(0.0004, 10)
+  hear(0.2, 1)
+  #expect(!line.isReal)
+  line = Voiced()
+  hear(0.006, 300)
+  line.next()
+  hear(0.006, 50)
+  #expect(!line.isReal)
+  hear(0.03, 5)
+  #expect(line.isReal)
+}

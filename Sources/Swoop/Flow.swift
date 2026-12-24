@@ -286,7 +286,8 @@ extension Session {
       requestAccess()
       return explain("Allow Accessibility to dictate")
     }
-    let resume = recording || flowResumes
+    // A call picks up again by itself when the phone sends more sound.
+    let resume = recording && !microphone.isFar || flowResumes
     finishTyping()
     let before = [hearing, flowJob, typist == nil ? nil : pumping].compactMap { $0 }
     // One microphone, one listener. Commands wait until the dictation is done.

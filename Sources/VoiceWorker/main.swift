@@ -41,14 +41,16 @@ func pcm(_ samples: Data?, rate: Double?) throws -> AVAudioPCMBuffer {
   return buffer
 }
 
-guard CommandLine.arguments.count == 2 else { exit(64) }
+guard (2...3).contains(CommandLine.arguments.count) else { exit(64) }
+/// This one is only here to speak, so it leaves the listening models alone.
+let speaksOnly = CommandLine.arguments.last == "speak"
 let models = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 /// After an update the Mac can spend minutes preparing the large model. The small one listens
 /// until it is ready, and the change happens between two sentences.
 var ears: Ears = Small(models)
 let better = OSAllocatedUnfairLock<Listener?>(uncheckedState: nil)
 let preparing = Task.detached(priority: .userInitiated) {
-  guard Listener.ready(models) else { return }
+  guard !speaksOnly, Listener.ready(models) else { return }
   let listener = Listener(models)
   try await listener.begin(names: [])
   better.withLockUnchecked { $0 = listener }

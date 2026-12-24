@@ -22,19 +22,20 @@ extension Session {
   }
 
   /// `keeping` leaves the mic on for one request after another, whatever the setting says.
-  func listen(keeping: Bool = false) {
+  /// With `far`, a phone does the listening and this Mac's microphone stays off.
+  func listen(keeping: Bool = false, far: Bool = false) {
     guard !recording else { return }
     // Turning the mic on in the middle of something leaves that alone.
     let working = busy || proposal != nil
     refresh()
-    guard mic else {
+    guard mic || far else {
       failed = true
       status = "Allow Microphone access"
       requestMic()
       return
     }
     do {
-      let stream = try microphone.start()
+      let stream = far ? microphone.far() : try microphone.start()
       let token = UUID()
       utterance = token
       recording = true
@@ -53,7 +54,7 @@ extension Session {
       speaking = false
       let once = !continuous && !keeping
       keeps = keeping
-      hearing = Task { await follow(stream, token, once: once) }
+      hearing = Task { await follow(stream, token, once: once, far: far) }
       if once {
         Task {
           try? await Task.sleep(for: .seconds(30))
@@ -106,7 +107,7 @@ extension Session {
     return words
   }
 
-  private func follow(_ stream: AsyncStream<Microphone.Chunk>, _ token: UUID, once: Bool) async {
+  private func follow(_ stream: AsyncStream<Microphone.Chunk>, _ token: UUID, once: Bool, far: Bool = false) async {
     let apps = await Task.detached { Set(AppInventory.installed().map { Rules.normal($0.name) }) }
       .value
     let vault = mind.vault
@@ -118,6 +119,7 @@ extension Session {
     var seconds = 0.0
     var said = false
     var hush = Hush()
+    var voiced = Voiced()
     var recent = [Microphone.Chunk]()
     var judged = ""
     var whole = false
@@ -126,6 +128,7 @@ extension Session {
       for await chunk in stream {
         guard utterance == token else { break }
         seconds += Double(chunk.data.count / 4) / chunk.rate
+        voiced.hear(chunk.level)
         if hush.isIdle(chunk.level, talking: !heard.isEmpty) {
           // Keep the last moments, so the first word isn't clipped when talking starts.
           recent = recent.suffix(5) + [chunk]
@@ -161,11 +164,20 @@ extension Session {
         }
         // Right after a request, or in the middle of one, the next words are for Swoop too.
         // A chat can go on for an hour, so there only what is clearly a request counts.
+        // Whoever calls is talking to Swoop.
         if !ear.typing,
-          pursuit != nil && (!chatting || pursuit?.question != nil) || proposal != nil
+          far || pursuit != nil && (!chatting || pursuit?.question != nil) || proposal != nil
             || !chatting && ProcessInfo.processInfo.systemUptime - lastDone < 8
         {
           ear.attend()
+        }
+        let real = voiced.isReal
+        if ended { voiced.next() }
+        if far, !text.isEmpty, !real || onFar?(text, ended) == true {
+          // Made up from a quiet line, taken care of, or Swoop's own voice coming back.
+          heard = ""
+          if ended { _ = ear.hear("", at: seconds, ended: true) }
+          continue
         }
         if heard != text {
           heard = text
@@ -190,8 +202,9 @@ extension Session {
         if !recording { _ = try? await voice.call(Request(op: "cancel")) }
         return
       }
-      let last = try await voice.call(Request(op: "finish")).text ?? ""
+      var last = try await voice.call(Request(op: "finish")).text ?? ""
       guard utterance == token else { return }
+      if far, !voiced.isReal { last = "" }
       if !last.isEmpty {
         said = true
         lastSaid = last
@@ -221,6 +234,7 @@ extension Session {
       switch event {
       case .stop: cancelAction(recording ? "Stopped. Still listening." : "Stopped")
       case .sleep:
+        onSleep?()
         release()
         if !busy {
           result = ""

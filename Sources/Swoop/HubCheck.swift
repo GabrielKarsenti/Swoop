@@ -46,6 +46,9 @@ enum HubCheck {
             HubWord(name: "Korsendi", also: ["korcendi", "corcendi", "corsendi", "korsendy", "corsendy", "korsandi", "cor sendi", "kor sendi"]),
           ])
         }
+        if page == .settings, !empty {
+          model.use(HubPhone(devices: [.init(id: "1", name: "iPhone", isConnected: true), .init(id: "2", name: "iPad", isConnected: false)]))
+        }
         try await Task.sleep(for: .milliseconds(500))
         // Content taller than the window means something doesn't scroll.
         if let split = hub.window.contentView?.subviews.first, split.frame.height > hub.window.frame.height + 1 {

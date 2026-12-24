@@ -64,6 +64,11 @@ final class Session: ObservableObject {
   var recent = [String]()
   /// The mic picked up words that weren't meant for Swoop.
   var overheard = false
+  /// Looks at words from a phone before anything else does, with whether they are complete. True
+  /// means they are taken care of.
+  var onFar: ((String, Bool) -> Bool)?
+  /// The user said to stop listening.
+  var onSleep: (() -> Void)?
   /// What was showing before the current request.
   var showed = (result: "", answered: false)
   var lastProject: String?

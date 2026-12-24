@@ -40,7 +40,11 @@ struct Reply: Decodable, Sendable {
 }
 
 final class Worker: @unchecked Sendable {
-  enum Kind { case model, voice }
+  enum Kind {
+    case model, voice
+    /// Only speaks, so a call can listen at the same time.
+    case speech
+  }
   let kind: Kind
   private let queue = DispatchQueue(label: "local.swoop.inference", qos: .userInitiated)
   private let lock = NSLock()
@@ -103,11 +107,12 @@ final class Worker: @unchecked Sendable {
     var args = params.flatMap { ["-D", $0.key + "=" + $0.value] }
     args += ["-f", resources.appendingPathComponent("worker.sb").path]
     switch kind {
-    case .voice:
+    case .voice, .speech:
       args += [
         executable.deletingLastPathComponent().appendingPathComponent("VoiceWorker").path,
         root + "/models",
       ]
+      if kind == .speech { args.append("speak") }
     case .model:
       args += [
         py.path, "-IB", resources.appendingPathComponent("infer.py").path, root + "/models/qwen",

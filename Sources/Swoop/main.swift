@@ -63,6 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private(set) var hub: HubWindow?
   private var news = [(text: String, then: String?)]()
   private var courier: Timer?
+  /// The phone brought Swoop up, and nobody at the Mac has used it since.
+  private(set) var hosting = false
+  /// Lets the paired iPhone in.
+  private(set) var phone: PhoneLink?
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
     Access.use(session.reach)
@@ -187,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         session.microphone.prefersMac = session.macMic
         // The first use after a start is slow, so get that out of the way.
         if session.usesFn, !Session.fnTaken { Polisher.warm() }
+        openPhone(PhoneStore(account: "paired"))
       #endif
     }
   }
@@ -270,7 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       hotkeys.refreshGlobal()
       if previous != hotkeys.available { updateSetupReport(force: true) }
     }
-    if panel.isVisible { session.refresh() }
+    if panel.isVisible || hosting { session.refresh() }
     hub?.model.refresh()
   }
   @objc func sleepNow() {
@@ -481,7 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if let then { request(then) }
     if !news.isEmpty { deliver() }
   }
-  private static var locked: Bool {
+  static var locked: Bool {
     let now = CGSessionCopyCurrentDictionary() as? [String: Any]
     return now?["CGSSessionScreenIsLocked"] as? Bool == true
   }
@@ -515,6 +520,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     self.hub = hub
     hub.open(page, quietly: checking)
   }
+  @discardableResult
+  func openPhone(_ store: PhoneStore, port: UInt16 = Pairing.port) -> PhoneLink {
+    let link = PhoneLink(self, store: store, port: port)
+    phone = link
+    link.start()
+    return link
+  }
   func hide() {
     trackingMenu?.cancelTracking()
     trackingMenu = nil
@@ -530,7 +542,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     answerBox.close()
     panel.orderOut(nil)
   }
+  /// Get ready for a request from the phone. Nothing shows on the Mac yet.
+  func host() {
+    if !panel.isVisible || flowOnly { hosting = true }
+    session.isOpen = true
+    session.failed = false
+    session.refresh()
+    session.prepareModels()
+  }
+  /// The bar shows what Swoop does for the phone, so it surprises nobody at the Mac. The keyboard
+  /// stays where it is.
+  func showHosted() {
+    if hosting { explainFlow() }
+  }
+  /// The phone's request is done. The bar goes, but what was said is still remembered.
+  func hideHosted() {
+    guard hosting, !pill.composing, !panel.isKeyWindow else { return }
+    answerBox.close()
+    panel.orderOut(nil)
+  }
   func show() {
+    // Someone is at the Mac, so what the phone asked before doesn't stay in the way.
+    if hosting, !panel.isVisible, !session.busy, session.proposal == nil, !session.recording { session.clear() }
+    hosting = false
     trackingMenu?.cancelTracking()
     trackingMenu = nil
     session.refresh()
@@ -578,6 +612,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     return false
   }
   func applicationWillTerminate(_ notification: Notification) {
+    phone?.shut()
     session.stop()
     session.records.finish()
   }

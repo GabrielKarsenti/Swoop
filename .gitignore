@@ -7,3 +7,6 @@ __pycache__/
 .DS_Store
 *.app/
 .build-lab/
+iPhone/Local.xcconfig
+iPhone/build/
+xcuserdata/

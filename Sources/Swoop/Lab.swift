@@ -122,6 +122,18 @@
       return nil
     }
     nonisolated(unsafe) static var sent = [String]()
+    /// What a test call heard and did, in `lab/heard.txt`.
+    static func note(_ line: String) {
+      let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Swoop/lab/heard.txt")
+      guard let data = (String(format: "%.3f ", Date().timeIntervalSince1970) + line + "\n").data(using: .utf8) else { return }
+      if let handle = try? FileHandle(forWritingTo: file) {
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: data)
+        try? handle.close()
+      } else {
+        try? data.write(to: file)
+      }
+    }
     /// Puts the clipboard back after a dictation step, also when the lab is cut short.
     @MainActor static var putBack: (() -> Void)?
     static func samples(_ step: Step) throws -> [Float] {
@@ -141,7 +153,29 @@
       guard let target, let window = target.app.element("AXFocusedWindow") else { return ("", "") }
       return (window.text("AXTitle"), String((target.app.element("AXFocusedUIElement")?.text("AXValue") ?? "").prefix(2000)))
     }
+    /// A Swoop to try the iPhone app with. It has its own pairing and port, and full access is off.
+    func runLabPhone() async {
+      session.reach = []
+      session.autoApprove = false
+      session.quick = false
+      session.refreshPermissions()
+      let store = PhoneStore(account: "lab")
+      if !CommandLine.arguments.contains("--keep") { store.save([]) }
+      let link = openPhone(store, port: 47_624)
+      let file = Lab.folder.appendingPathComponent("phone-code.txt")
+      // A new code each time one was used, so several devices can be tried.
+      for _ in 0..<1500 {
+        if link.offer == nil {
+          let code = link.makeCode().link?.absoluteString ?? ""
+          FileManager.default.createFile(atPath: file.path, contents: Data(code.utf8), attributes: [.posixPermissions: 0o600])
+        }
+        try? await Task.sleep(for: .seconds(1))
+      }
+      link.devices.forEach { link.forget($0.id) }
+      NSApp.terminate(nil)
+    }
     func runLab() async {
+      if CommandLine.arguments.contains("--phone") { return await runLabPhone() }
       let done = Lab.folder.appendingPathComponent("done.json")
       try? FileManager.default.removeItem(at: done)
       var entries = [Lab.Entry]()

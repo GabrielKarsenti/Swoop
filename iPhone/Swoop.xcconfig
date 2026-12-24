@@ -1,0 +1,5 @@
+// To run it on your own iPhone, make a file named Local.xcconfig beside this one with your
+// DEVELOPMENT_TEAM and a PRODUCT_BUNDLE_IDENTIFIER of your own. Git leaves it out.
+PRODUCT_BUNDLE_IDENTIFIER = local.swoop.phone
+DEVELOPMENT_TEAM =
+#include? "Local.xcconfig"

@@ -51,6 +51,7 @@ extension AppDelegate {
       }
     }
     let taken = Session.fnTaken
+    let phone = phone
     return [
       Setting(
         id: "fn", group: .dictation, title: taken ? "Dictate with Fn (quit Wispr Flow first)" : "Dictate with Fn",
@@ -94,6 +95,9 @@ extension AppDelegate {
       plain(
         "warm", .mac, "Keep models warm for 10 minutes", "Answers come faster and more memory stays in use.", \.keepWarm,
         then: { if session.keepWarm { session.prepareModels() } else { session.unloadModels() } }),
+      Setting(
+        id: "phone", group: .mac, title: "Let my iPhone and iPad reach this Mac", note: "Calls, requests and the screen. Only devices you paired get in.",
+        can: { phone?.devices.isEmpty == false }, isOn: { phone?.devices.isEmpty == false && phone?.allowed == true }, flip: { phone?.allowed.toggle() }),
     ]
   }
   var reachLevel: Reach {

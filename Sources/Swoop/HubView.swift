@@ -439,6 +439,7 @@ private struct SettingsPage: View {
           Text("Drag it anywhere, and it stays there. It starts at the bottom of the screen.")
         }
       }
+      PhoneSection(phone: model.phone, pair: model.pairPhone, forget: model.forgetPhone)
       ForEach(model.groups, id: \.group) { entry in
         Section(entry.group.rawValue) {
           ForEach(entry.switches) { SwitchRow(item: $0) }
@@ -463,6 +464,70 @@ private struct SettingsPage: View {
       }
     }
     .formStyle(.grouped)
+    .sheet(item: $model.code) { PairSheet(code: $0, copy: model.copy) }
+  }
+}
+private struct PhoneSection: View {
+  let phone: HubPhone
+  let pair: () -> Void
+  let forget: (String) -> Void
+  var body: some View {
+    Section("iPhone and iPad") {
+      ForEach(phone.devices) { DeviceRow(device: $0, forget: forget) }
+      LabeledContent {
+        Button(phone.devices.isEmpty ? "Pair…" : "Pair Another…", action: pair)
+      } label: {
+        Text("Call your Mac from your iPhone or iPad")
+        Text(phone.problem.isEmpty ? "Talk to Swoop, have it do things here, and watch the screen." : phone.problem)
+      }
+    }
+  }
+}
+private struct DeviceRow: View {
+  let device: HubPhone.Paired
+  let forget: (String) -> Void
+  @State private var isAsking = false
+  var body: some View {
+    LabeledContent {
+      Button("Forget…") { isAsking = true }
+    } label: {
+      Text(device.name)
+      Text(device.isConnected ? "Connected" : "Paired")
+    }
+    .confirmationDialog("Forget your \(device.name)?", isPresented: $isAsking) {
+      Button("Forget", role: .destructive) { forget(device.id) }
+    } message: {
+      Text("It can’t reach this Mac until you pair it again.")
+    }
+  }
+}
+private struct PairSheet: View {
+  let code: HubCode
+  let copy: (String) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var hasCopied = false
+  var body: some View {
+    VStack(spacing: 20) {
+      Text("Pair your iPhone or iPad").font(.title2.bold())
+      Image(nsImage: code.picture)
+        .interpolation(.none).resizable().scaledToFit().frame(width: 260, height: 260)
+        .padding(14).background(.white, in: .rect(cornerRadius: 14))
+        .accessibilityLabel("Pairing code")
+      Text("Open the Camera app on it, point it at this code and tap “Open in Swoop”.")
+        .multilineTextAlignment(.center)
+      Text("Whoever scans this can control your Mac. It works once, for ten minutes.")
+        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+      HStack {
+        Button(hasCopied ? "Copied" : "Copy Code") {
+          copy(code.link.absoluteString)
+          hasCopied = true
+        }
+        .help("Paste it in Swoop on your iPhone or iPad")
+        Spacer()
+        Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+      }
+    }
+    .padding(24).frame(width: 380)
   }
 }
 private struct SwitchRow: View {

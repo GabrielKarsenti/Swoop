@@ -1,4 +1,4 @@
-# Swoop 3.4
+# Swoop 3.5
 
 Swoop does two jobs in one free app. It is an assistant that works your Mac by voice, like Skydive, and a dictation tool that types what you say into any app, like Wispr Flow. It lives in `~/Applications/Swoop.app` and starts hidden behind the paper plane in the menu bar. Open Swoop again from the Dock, Finder or Spotlight, or say “open Swoop”, to see its window with your history, stats, words and settings. There is no login item, wake word or automatic screen sharing. **Fn types what you say. Fn + Control does what you say.** The mic is off until you turn it on, and then stays on until you turn it off. There is one box for everything: the wave while you dictate, typing to Swoop, and its answers. It starts at the bottom of the screen. Drag it anywhere and it stays there, also after a restart. It is 240 × 36 points and grows as needed, away from the nearest edge, so nothing you type or it says is cut off.
 
@@ -10,7 +10,7 @@ Most commands run entirely on this Mac. Harder requests go to Claude through the
 
 You need a Mac with Apple silicon, macOS 14 or later, about 12 GB of free space and [uv](https://docs.astral.sh/uv/). The `claude` command-line tool is optional and handles the harder requests.
 
-1. Download `Swoop-3.4.0.zip` from Releases and open it.
+1. Download the newest `Swoop` zip from Releases and open it.
 2. Open **Set Up Swoop.command**. Apple hasn’t checked Swoop, so macOS blocks it the first time. Go to System Settings → Privacy & Security, scroll to Security and click **Open Anyway**. It says what it will download, about 8 GB, and asks first.
 3. Open Swoop from the Applications folder inside your home folder, and allow it the same way.
 4. Click the paper plane and allow Accessibility and the microphone. For the first minute or so it hears you with a smaller speech model, while macOS prepares the large one.
@@ -155,6 +155,24 @@ Open it from the menu, by opening Swoop a second time, or by saying “open Swoo
 - **Settings** has every switch from the menu with a short explanation, how much Swoop does without asking, and **Put It Back** for the box.
 
 The history is one file, `journal.json` in the Swoop support folder, that only your user account can read. It is not in the memory folder, isn’t synced and is never sent to Claude. Text that looks like a password, code or long number is counted but not kept, and so is anything said while a password box is in front. Turn off **Keep my history** to keep only the numbers.
+
+## iPhone and iPad
+
+Swoop for iPhone and iPad lets you call your Mac: talk to Swoop, have it do things there, and watch the Mac’s screen. It is one app with its own layout on each. It needs iOS or iPadOS 26.
+
+**Pair.** On the Mac, open Swoop, go to **Settings** and click **Pair** under **iPhone and iPad**. Point the Camera app at the code and tap **Open in Swoop**. A code works once, for ten minutes. Each device gets its own key, kept in its keychain and in the Mac’s.
+
+**Call.** Tap the green button, say “Call Swoop” to Siri, or put **Call Mac** on the Action button. On an iPhone it is a real call, with the Dynamic Island and the lock screen. Say “stop” to interrupt, and “goodbye” to hang up. You can also type. If you call from the other device, the call moves there.
+
+**Watch.** Tap **Show Mac Screen**. Turn the iPhone sideways for a full screen and pinch to zoom. The picture needs Screen Recording to be on for Swoop on the Mac. You can watch, not click. Ask Swoop for that.
+
+- **The same rules.** What Swoop may do from a phone is what **Access** allows on the Mac. Where it would ask on the Mac, it asks on the phone, and you answer by voice or button. With **Act without asking or counting down** on, it doesn’t ask there either.
+- **Where it works.** On the same Wi-Fi by itself. Anywhere else, both sides need Tailscale, signed in to the same account. The Mac has to be awake.
+- **Private.** The sound and picture go straight between your devices, encrypted with the key from pairing, and nothing is recorded. Your words are turned into text on the Mac. No server is involved.
+- **The Mac shows it.** The menu bar icon changes while a device is on a call or watching, and the menu can end either.
+- **Lost a device?** Click **Forget** beside it in the Mac’s Settings. It can’t connect after that.
+
+To put it on your own devices, sign in to Xcode with your Apple account under Settings → Accounts, copy the two settings named in `iPhone/Swoop.xcconfig` into `iPhone/Local.xcconfig`, list your devices in `.local/phones` and run `Tools/phone`. With a free Apple account the app opens for seven days, then `Tools/phone` renews it, and a device can hold three such apps at a time.
 
 ## Pictures you paste
 
@@ -309,6 +327,8 @@ open -W -n ~/Applications/Swoop.app --args --check-live
 ```
 
 `Tools/lab/run` tests longer tasks. It builds a test copy of Swoop with its own settings, opens stand-in Claude and Chrome apps with made-up pages, runs a list of requests from a JSON file and removes the test copy. Nothing in it reaches the released app.
+
+`Tools/lab/phone` opens a test copy that the iOS Simulator can pair with, with its own pairing and full access off. A debug build of the phone app in the Simulator plays recordings from the folder in `SWOOP_TEST_SOUNDS` instead of using a microphone. `Tools/lab/phone stop` removes the copy.
 
 `--check-browser` does the same in your own Chrome: Gmail, its Starred list, a question about the page, and your Claude usage. It saves only pass or fail for private pages, in `browser-check.json`. `--check-spotlight` opens TextEdit through Spotlight and records how long it took.
 
