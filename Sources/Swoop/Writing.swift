@@ -7,15 +7,20 @@ extension Session {
   func box(_ field: String?, words: String, current: Target, id: UUID) async throws -> Proposal {
     // The brain can see for itself when there is no box.
     let limit = ProcessInfo.processInfo.systemUptime + (pursuit == nil ? 7 : 1)
-    let name = field ?? "text box"
+    let secret = field == Access.box
+    let name = secret ? "password box" : field ?? "text box"
+    if secret { sealed = true }
+    guard !secret || Access.allows(.passwordBoxes) else {
+      throw Problem("I don’t fill in password boxes. You can turn that on under Access in my menu.")
+    }
     status = "Finding the " + name + "…"
     func proposal(_ item: Found, _ view: ViewState) -> Proposal {
       Proposal(
         action: .dictate, state: view, title: "Type in " + current.name, quick: quick,
-        details: "Box · " + item.info.label + (words.isEmpty ? "" : "\n\n" + words),
+        details: "Box · " + item.info.label + shown(words, in: item),
         box: item, words: words, said: name)
     }
-    if field != nil, let (item, view) = remembered(name, current: current) {
+    if field != nil, let (item, view) = remembered(name, current: current), !secret || item.element.protectedField {
       return proposal(item, view)
     }
     var problem: Error?
@@ -25,7 +30,14 @@ extension Session {
         try check(id)
         absorb(view)
         let focus = current.app.element("AXFocusedUIElement")
-        let best = view.entries.filter { ActionPolicy.fields.contains($0.info.role) }.map { item in
+        let boxes = view.entries.filter {
+          ActionPolicy.fields.contains($0.info.role) && (!secret || $0.element.protectedField)
+        }
+        if secret, let only = boxes.first {
+          guard boxes.count == 1 else { throw Problem("There is more than one password box here. Click into the right one first.") }
+          return proposal(only, view)
+        }
+        let best = boxes.map { item in
           (
             item,
             Layouts.score(
@@ -44,6 +56,12 @@ extension Session {
       try await Task.sleep(for: .milliseconds(300))
       try check(id)
     }
+  }
+
+  /// The words as the review shows them. A password is only dots.
+  func shown(_ words: String, in box: Found) -> String {
+    guard !words.isEmpty else { return "" }
+    return "\n\n" + (box.element.protectedField ? String(repeating: "•", count: words.count) : words)
   }
 
   /// Come up with the words, then type them.
@@ -71,7 +89,7 @@ extension Desktop {
       var parent = current.element("AXParent")
       for _ in 0..<6 {
         guard let el = parent else { return false }
-        if CFEqual(el, item.element) { return !current.protectedField }
+        if CFEqual(el, item.element) { return !current.offHands }
         parent = el.element("AXParent")
       }
       return false

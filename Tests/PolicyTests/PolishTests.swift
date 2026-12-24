@@ -159,6 +159,16 @@ import Testing
 }
 
 @Test func dictationFitsTheBox() {
+  #expect(Polish.follow("my name", after: "w") == " my name")
+  #expect(Polish.follow("Next", after: ".") == " Next")
+  #expect(Polish.follow("5", after: "m") == " 5")
+  for last: Character? in [nil, " ", "\n", "/", "@", "-", "_", "#", "(", "“"] {
+    #expect(Polish.follow("my name", after: last) == "my name")
+  }
+  #expect(Polish.follow("5", after: "2") == "5")
+  #expect(Polish.follow("5", after: ".") == "5")
+  #expect(Polish.follow(".com", after: "e") == ".com")
+  #expect(Polish.follow(" x", after: "e") == " x")
   #expect(Polish.fit("And then we leave.", after: "I called her") == "and then we leave.")
   #expect(Polish.fit("Claude said so.", after: "I know that") == "Claude said so.")
   #expect(Polish.fit("The door.", after: "Done. ") == "The door.")

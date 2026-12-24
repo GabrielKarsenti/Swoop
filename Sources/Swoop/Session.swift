@@ -51,6 +51,8 @@ final class Session: ObservableObject {
   var notice = ""
   /// The last answer came from the brain, so it may be mentioned to it again.
   var shareable = false
+  /// This request typed a password, so its words are dropped at the end.
+  var sealed = false
   var lastDone = -100.0
   // Dictation with Fn.
   @Published var flow: FlowState?
@@ -173,6 +175,16 @@ final class Session: ObservableObject {
   var autoApprove: Bool {
     get { preferences.bool(forKey: "autoApproveSupported") }
     set { preferences.set(newValue, forKey: "autoApproveSupported") }
+  }
+  /// What the user turned on under Access. Claude is told on its next start.
+  var reach: Access {
+    get { Access(rawValue: preferences.integer(forKey: "access")) }
+    set {
+      preferences.set(newValue.rawValue, forKey: "access")
+      Access.use(newValue)
+      brain.cancel()
+      if canThink { brain.warm() }
+    }
   }
   /// Take a picture of the front window when a request needs one. Kept in memory only.
   var looks: Bool {

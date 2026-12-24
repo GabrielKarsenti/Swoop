@@ -117,7 +117,7 @@ public enum Chats {
 
   /// Hide a code or account number that the other side writes, but keep the words around it.
   public static func redact(_ line: String) -> String {
-    guard ActionPolicy.sensitive(line) || line.lowercased().contains("code"),
+    guard !Access.allows(.secrets), ActionPolicy.sensitive(line) || line.lowercased().contains("code"),
       numbers(line).contains(where: { $0.count >= 4 })
     else { return line }
     return String(line.map { $0.isNumber ? "•" : $0 })

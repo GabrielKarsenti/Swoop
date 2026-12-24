@@ -239,6 +239,7 @@ enum Desktop {
       acted = true
       guard AXUIElementPerformAction(item.element, kAXPressAction as CFString) == .success
       else { throw Problem("The app didn’t confirm that press. Look before pressing it again.") }
+      if state.target.behind { return await seen(item, in: state) }
       return Outcome("Sent a press to “" + item.info.label + "”.")
     case .dictate:
       guard let box = request.box else { throw Problem("Missing text box.") }

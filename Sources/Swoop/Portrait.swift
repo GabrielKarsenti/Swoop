@@ -56,7 +56,7 @@ struct Portrait {
 
   /// The window to look at. It doesn't have to be in front.
   static func window(of target: Target) throws -> (AXUIElement, CGRect) {
-    guard target.eligible else { throw Problem(target.name + " is off limits for me.") }
+    guard target.teaches else { throw Problem(target.name + " is off limits for me.") }
     guard AXIsProcessTrusted() else { throw Problem("Enable Accessibility in Permissions.") }
     let app = target.app
     guard app.element("AXFocusedUIElement")?.protectedField != true else {
@@ -539,7 +539,7 @@ extension Session {
   }
   /// “Learn this screen.”
   func study(_ current: Target?, id: UUID) async throws -> Proposal? {
-    guard let current, current.eligible else { throw Problem("Open the app you want me to learn first.") }
+    guard let current, current.teaches else { throw Problem("Open the app you want me to learn first.") }
     status = "Learning what " + current.name + " looks like…"
     let names = try await portray(current, sites: true)
     try check(id)
@@ -568,7 +568,7 @@ extension Session {
   /// and never holds up the next request.
   func portrayLater() {
     guard pictures, looks, screen, access, !live, !share, ownsMemory, picturing == nil,
-      let front = Target(NSWorkspace.shared.frontmostApplication), front.eligible, front.valid,
+      let front = Target(NSWorkspace.shared.frontmostApplication), front.teaches, front.valid,
       mind.age(ofPicture: front.name).map({ $0 > 30 }) ?? true, !pictured.contains(front.bundle)
     else { return }
     picturing = Task {

@@ -258,7 +258,7 @@ public struct Lessons: Equatable, Sendable {
     guard command.count <= 200, let steps = try? Router.route(command) else { return false }
     return steps.allSatisfy {
       switch $0 {
-      case .app, .press, .within, .focus, .guide, .readWindow: return true
+      case .app, .press, .within, .focus, .guide, .readWindow, .backstage: return true
       case .action(let action):
         if case .insert = action { return false }
         return true

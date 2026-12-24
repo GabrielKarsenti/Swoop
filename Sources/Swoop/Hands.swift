@@ -67,8 +67,8 @@ extension Desktop {
   /// Press a key in one app only.
   static func press(_ key: Key, in target: Target) throws {
     guard let code = codes[key.name] else { throw Problem("I don’t know that key.") }
-    guard !IsSecureEventInputEnabled(),
-      target.app.element("AXFocusedUIElement")?.protectedField != true
+    guard Access.allows(.passwordBoxes)
+      || (!IsSecureEventInputEnabled() && target.app.element("AXFocusedUIElement")?.protectedField != true)
     else { throw Problem("A password field is in use, so I stopped.") }
     var flags = CGEventFlags()
     if key.command { flags.insert(.maskCommand) }
@@ -142,7 +142,7 @@ extension Desktop {
     if shell(field, in: target) {
       // A terminal's box holds everything it ever printed. Return runs its last line.
       let line = lastLine(field)
-      return asksPassword(line) ? nil : (field, field.label, line)
+      return asksPassword(line) && !Access.allows(.passwordBoxes) ? nil : (field, field.label, line)
     }
     return (field, field.label, field.text("AXValue").trimmingCharacters(in: .whitespacesAndNewlines))
   }
@@ -225,7 +225,7 @@ extension Desktop {
       guard let top = AXUIElementCreateSystemWide().element(at: spot), top.process == target.pid else {
         throw Problem("Something is covering that spot.")
       }
-      guard !top.protectedField else { throw Problem("That’s a password box. You have to fill it in yourself.") }
+      guard !top.offHands else { throw Problem("That’s a password box. You have to fill it in yourself.") }
       if let real = control(at: spot, in: target), !real.label.isEmpty,
         ActionPolicy.care(label: real.label).rawValue > ActionPolicy.care(label: label).rawValue
       {

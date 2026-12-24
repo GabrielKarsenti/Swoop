@@ -24,6 +24,8 @@ public enum Intent: Equatable, Sendable {
   /// Work it out step by step, looking at the screen in between.
   case pursue(String)
   case insight(Insight)
+  /// Press something in an app without bringing it forward.
+  case backstage(Backstage)
 }
 
 public struct RoutingError: LocalizedError {
@@ -46,7 +48,7 @@ public enum Router {
   private static let spokenChain = try! NSRegularExpression(
     pattern: #"(?i)(?:,\s*|\s+)(?:and\s+then|then|than|and)\s+"#)
   // Commands that name a control rather than ask something.
-  private static let controls: Set<String> = [
+  static let controls: Set<String> = [
     "compose", "select", "choose", "toggle", "expand", "collapse", "play", "pause", "mute",
     "unmute", "archive", "star", "unstar", "mark", "check", "uncheck", "start", "turn", "sort",
     "filter", "view", "create", "add",
@@ -200,7 +202,11 @@ public enum Router {
       throw RoutingError("Use 1 to 4,000 characters.")
     }
     if let layout = try layout(text) { return layout }
+    if !consumesTail(text), let quiet = Backstage.parse(text) { return [.backstage(quiet)] }
     if let bookmark = bookmark(text) { return [bookmark] }
+    if let fill = Access.fill(text) {
+      return [.write(fill.words, field: Access.box)] + (fill.rest.isEmpty ? [] : try route(fill.rest, spoken: spoken))
+    }
     if let typed = try dictated(text, spoken: spoken) { return typed }
     var intents: [Intent] = []
     while !consumesTail(text) {

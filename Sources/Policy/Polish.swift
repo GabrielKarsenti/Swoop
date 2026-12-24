@@ -615,6 +615,15 @@ public enum Polish {
     "to", "for", "with", "in", "on", "at", "of", "because", "that", "this", "is", "are", "was", "can", "also", "which",
     "who", "my", "your", "our", "not", "just", "please", "do", "don't", "let's", "there", "what", "how", "why",
   ]
+  /// “Type …” puts a space after a word or a sentence. Links, paths, codes and numbers stay whole.
+  public static func follow(_ text: String, after last: Character?) -> String {
+    guard let last, let first = text.first else { return text }
+    let ending = "?!;:…)”".contains(last)
+    let spaced =
+      first.isLetter ? last.isLetter || last.isNumber || ending || ",.".contains(last)
+      : first.isNumber && (last.isLetter || ending)
+    return spaced ? " " + text : text
+  }
   /// Fits the text to what is already in the box. In the middle of a sentence it goes on in small
   /// letters, and a search box gets no period.
   public static func fit(_ text: String, after before: String?, search: Bool = false) -> String {

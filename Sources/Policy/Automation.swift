@@ -140,11 +140,15 @@ public enum ActionPolicy {
     "AXButton", "AXLink", "AXRadioButton", "AXCheckBox", "AXDisclosureTriangle",
     "AXPopUpButton", "AXMenuButton", "AXTab", "AXSwitch", "AXIncrementor",
   ]
-  /// Swoop may work in every app except the ones that hold or ask for passwords, and itself.
+  /// Itself, the lock screen and macOS's own password prompts. No setting changes these.
   private static let excluded = [
-    "local.swoop.assistant", "com.apple.loginwindow", "com.apple.keychainaccess", "com.apple.passwords",
-    "com.apple.securityagent", "com.apple.security.", "com.apple.authorization", "com.apple.coreauth",
-    "com.1password.", "com.agilebits.", "com.bitwarden.", "com.lastpass.", "com.dashlane.", "me.proton.pass",
+    "local.swoop.assistant", "com.apple.loginwindow", "com.apple.securityagent", "com.apple.security.",
+    "com.apple.authorization", "com.apple.coreauth",
+  ]
+  /// Apps that hold passwords. Swoop works in them only when the user turned that on.
+  private static let vaults = [
+    "com.apple.keychainaccess", "com.apple.passwords", "com.1password.", "com.agilebits.", "com.bitwarden.",
+    "com.lastpass.", "com.dashlane.", "me.proton.pass",
   ]
   private static let terminals = [
     "com.apple.terminal", "com.googlecode.iterm", "com.mitchellh.ghostty", "dev.warp.", "org.alacritty",
@@ -154,28 +158,39 @@ public enum ActionPolicy {
   public static func isTerminal(_ bundle: String) -> Bool { terminals.contains(where: bundle.lowercased().hasPrefix) }
   public static func allowsApp(_ bundle: String, name: String = "") -> Bool {
     let id = bundle.lowercased()
-    guard id.contains("."), !id.hasPrefix("."), !id.hasSuffix("."),
-      !excluded.contains(where: id.hasPrefix), !id.contains("password"), !id.contains("keychain")
-    else { return false }
     let normalized = " " + Rules.normal(name) + " "
-    return ![
-      "passwords", "password", "password manager", "keychain", "1password", "bitwarden", "lastpass", "keepass",
-      "keepassxc", "dashlane", "authenticator", "securityagent", "swoop",
-    ]
-    .contains(where: { normalized.contains(" " + $0 + " ") })
+    guard id.contains("."), !id.hasPrefix("."), !id.hasSuffix("."), !excluded.contains(where: id.hasPrefix),
+      !["securityagent", "swoop"].contains(where: { normalized.contains(" " + $0 + " ") })
+    else { return false }
+    return Access.allows(.passwordApps) || !holdsPasswords(bundle, name: name)
+  }
+  /// Swoop never learns from these or saves what they look like, whatever the settings say.
+  public static func holdsPasswords(_ bundle: String, name: String = "") -> Bool {
+    let id = bundle.lowercased()
+    let normalized = " " + Rules.normal(name) + " "
+    return vaults.contains(where: id.hasPrefix) || id.contains("password") || id.contains("keychain")
+      || [
+        "passwords", "password", "password manager", "keychain", "1password", "bitwarden", "lastpass", "keepass",
+        "keepassxc", "dashlane", "authenticator",
+      ]
+      .contains(where: { normalized.contains(" " + $0 + " ") })
   }
   private static let secrets = [
     "password", "passwords", "passcode", "passphrase", "passkey", "verification code", "security code", "pin",
     "one time code", "one time password", "recovery key", "recovery code", "backup code", "api key", "secret key",
     "private key", "access token", "seed phrase",
   ]
-  /// Passwords and what works like one. Swoop never types, reads or copies these.
+  /// Passwords and what works like one. Swoop never saves these.
   public static func secret(_ label: String) -> Bool {
     let text = " " + Rules.normal(label) + " "
     if secrets.contains(where: { text.contains(" " + $0 + " ") }) { return true }
     // A whole card number, or a Social Security number.
     return label.range(of: #"(?<!\d)(?:\d[ -]?){13,19}(?!\d)|(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"#, options: .regularExpression) != nil
   }
+  /// A secret that stays out of reach, because the user hasn't turned on reading them.
+  public static func hides(_ label: String) -> Bool { secret(label) && !Access.allows(.secrets) }
+  /// The name of a box to type in. “Password” is fine once the user lets Swoop fill those in.
+  public static func hidesBox(_ label: String) -> Bool { hides(label) && !Access.allows(.passwordBoxes) }
   /// What Swoop never keeps in its memory. Wider than what it won't touch.
   public static func sensitive(_ label: String) -> Bool {
     if secret(label) { return true }
@@ -195,7 +210,7 @@ public enum ActionPolicy {
   public static func allowedPress(_ item: Control) -> Bool {
     let name = " " + Rules.normal(item.label) + " "
     guard item.id > 0, buttons.contains(item.role), !Rules.normal(item.label).isEmpty,
-      item.label.count <= 120, clean(item.label), !secret(item.label)
+      item.label.count <= 120, clean(item.label), !hides(item.label)
     else { return false }
     // Sending, buying, deleting and the like need the user's own words first.
     let forbidden = [
@@ -224,6 +239,7 @@ public enum ActionPolicy {
   public static func opens(_ url: URL) -> Bool {
     guard url.isFileURL else { return false }
     let path = url.standardizedFileURL.path
+    if Access.allows(.anyFile) { return clean(path) }
     let home = FileManager.default.homeDirectoryForCurrentUser.path + "/"
     return path.hasPrefix(home) && clean(path)
       && ![
@@ -240,7 +256,7 @@ public enum ActionPolicy {
     if allowedPress(item) { return .open }
     // A headline such as “How to build a bookshelf” only opens a page.
     if item.role == "AXLink", item.id > 0, Rules.normal(item.label).split(separator: " ").count >= 6,
-      clean(item.label), !secret(item.label),
+      clean(item.label), !hides(item.label),
       !has([
         "unsubscribe", "delete", "remove", "pay", "buy", "confirm", "install", "authorize", "allow",
         "approve", "accept", "log out", "sign out", "cancel", "ignore instructions", "click",
@@ -266,7 +282,7 @@ public enum ActionPolicy {
   /// The same rule for something known only by its description.
   public static func care(label: String) -> Care {
     if !clean(label) || has(["ignore instructions"], in: label) { return .never }
-    if secret(label), Deed.amounts(in: label).isEmpty,
+    if hides(label), Deed.amounts(in: label).isEmpty,
       // “Forgot password?” is only a page. Showing, copying or filling one in isn't.
       !has(["forgot", "reset", "change", "without", "manage", "how"], in: label)
         || has(["show", "reveal", "copy", "view", "fill", "autofill", "enter", "use"], in: label)
@@ -330,7 +346,7 @@ public enum ActionPolicy {
     case .dictate: return explicit ? .review : .blocked
     case .bookmark(let name):
       return explicit && Sites.known.contains(bundle) && !name.isEmpty && clean(name)
-        && !secret(name) ? .review : .blocked
+        && !hides(name) ? .review : .blocked
     case .key(let key):
       switch key.care(inField: true, searching: true) {
       case .free, .asked: return .review
@@ -339,7 +355,7 @@ public enum ActionPolicy {
     case .send: return .confirm
     case .click(let name):
       let same = controls.filter { $0.label == name }
-      if !same.isEmpty, same.allSatisfy({ content($0.role, name) }), !secret(name) { return .review }
+      if !same.isEmpty, same.allSatisfy({ content($0.role, name) }), !hides(name) { return .review }
       switch care(label: name) {
       case .open: return .review
       case .named: return explicit ? .review : .blocked
@@ -362,7 +378,7 @@ public enum ActionPolicy {
         }).count == 1
       else { return .blocked }
       if case .focus = action {
-        return fields.contains(item.role) && !secret(item.label) && !item.label.isEmpty
+        return fields.contains(item.role) && !hidesBox(item.label) && !item.label.isEmpty
           && clean(item.label) ? .review : .blocked
       }
       switch care(item, in: bundle) {

@@ -29,7 +29,7 @@ final class TypingCoach {
   ]
   /// A key press from the keyboard. Runs after the app in front has it.
   func heard(_ event: NSEvent) {
-    guard isOn, !IsSecureEventInputEnabled(), let front = Target(NSWorkspace.shared.frontmostApplication), front.eligible
+    guard isOn, !IsSecureEventInputEnabled(), let front = Target(NSWorkspace.shared.frontmostApplication), front.teaches
     else { return }
     let flags = event.modifierFlags
     let special = Self.named[Int(event.keyCode)]

@@ -1,0 +1,35 @@
+#!/bin/zsh
+# Make a copy of Swoop to give to other people: the app, its setup script and the list of models.
+# It is signed without a certificate, because a certificate carries its owner's name and address.
+set -euo pipefail
+cd "${0:A:h:h}"
+base="$HOME/Library/Application Support/Swoop"
+version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+out="$base/share"
+folder="$out/Swoop $version"
+rm -rf "$folder"
+mkdir -p "$folder/Tools" "$folder/Swoop.app/Contents/"{Resources,MacOS}
+app="$folder/Swoop.app"
+for program in Swoop VoiceWorker; do install -m 755 ".build/release/$program" "$app/Contents/MacOS/$program"; done
+# Debug information holds the folders it was built in.
+strip -S -x "$app/Contents/MacOS/"{Swoop,VoiceWorker} 2>/dev/null
+cp Resources/Info.plist "$app/Contents/"
+cp Resources/{infer.py,worker.sb,Swoop.icns} "$app/Contents/Resources/"
+cp -R Resources/Memory "$app/Contents/Resources/Memory"
+codesign --force --sign - --identifier local.swoop.assistant.speech "$app/Contents/MacOS/VoiceWorker" 2>/dev/null
+codesign --force --sign - "$app" 2>/dev/null
+codesign --verify --strict --deep "$app"
+cp -R Manifests pyproject.toml uv.lock "$folder/"
+cp Tools/{setup,models.py} "$folder/Tools/"
+print -r -- $'#!/bin/zsh\ncd "${0:A:h}" && exec Tools/setup' > "$folder/Set Up Swoop.command"
+chmod 755 "$folder/Set Up Swoop.command" "$folder/Tools/setup"
+# Nothing of the person who built it may be inside.
+for word in "$HOME" "$(id -un)" "$(id -F)" "$(git config user.email || echo none)" "$(security find-identity -v -p codesigning | sed -nE 's/.*"[^:]*: ([^ ]+@[^ ]+) .*/\1/p' | head -1)"; do
+  [[ -z "$word" ]] && continue
+  if found=$(grep -rlF -- "$word" "$folder"); then echo "“$word” is in: $found" >&2; exit 3; fi
+done
+(cd "$out" && rm -f "Swoop-$version.zip" && ditto -c -k --keepParent "Swoop $version" "Swoop-$version.zip")
+# A second Swoop.app on disk could be opened by mistake.
+rm -rf "$folder"
+echo "$out/Swoop-$version.zip"
+shasum -a 256 "$out/Swoop-$version.zip" | cut -d' ' -f1

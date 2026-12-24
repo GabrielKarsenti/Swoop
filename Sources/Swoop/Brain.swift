@@ -57,7 +57,7 @@ final class Brain: @unchecked Sendable {
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--include-partial-messages", "--model", Self.model, "--effort", "low", "--tools", "",
       "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
-      "--no-session-persistence", "--system-prompt", Thinking.rules,
+      "--no-session-persistence", "--system-prompt", Thinking.rules(Access.now),
     ]
     let incoming = Pipe()
     let outgoing = Pipe()

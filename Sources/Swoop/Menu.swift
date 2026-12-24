@@ -190,6 +190,7 @@ extension AppDelegate {
     ) {
       [weak self] in self?.session.unloadModels()
     }
+    reachMenu(menu.submenu("Access"), idle: idle)
     let permissions = menu.submenu("Permissions")
     permissions.command("Accessibility", checked: session.access) { [weak self] in
       if self?.session.access == true {
@@ -243,5 +244,44 @@ extension AppDelegate {
     menu.addItem(.separator())
     menu.command("Quit Swoop") { NSApp.terminate(nil) }
     return menu
+  }
+  /// How much Swoop may do: three presets, or any mix of switches.
+  private func reachMenu(_ menu: NSMenu, idle: Bool) {
+    let reach = session.reach
+    func set(_ new: Access, asks: Bool? = nil) {
+      let more = new.subtracting(reach)
+      guard more.isEmpty || agrees(to: more, full: new == .full) else { return }
+      if let asks { session.autoApprove = !asks }
+      session.reach = new
+      updateSetupReport(force: true)
+    }
+    menu.command("Careful · asks before each step", checked: reach.isEmpty && !session.autoApprove, enabled: idle) {
+      set([], asks: true)
+    }
+    menu.command("Standard · asks before steps that are hard to undo", checked: reach.isEmpty && session.autoApprove, enabled: idle) {
+      set([], asks: false)
+    }
+    menu.command("Full access · does it without asking", checked: reach == .full && session.autoApprove, enabled: idle) {
+      set(.full, asks: false)
+    }
+    menu.addItem(.separator())
+    for option in Access.switches {
+      menu.command(option.title, checked: reach.contains(option.access), enabled: idle) {
+        set(reach.symmetricDifference(option.access))
+      }
+    }
+  }
+  /// Say what each new switch exposes before turning it on.
+  private func agrees(to more: Access, full: Bool) -> Bool {
+    let options = Access.switches.filter { more.contains($0.access) }
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = full ? "Give Swoop full access?" : "Turn on “" + (options.first?.title ?? "") + "”?"
+    alert.informativeText = options.map { (options.count > 1 ? "• " : "") + $0.risk }.joined(separator: "\n")
+      + "\n\nYou can turn this off here at any time."
+    alert.addButton(withTitle: "Cancel")
+    alert.addButton(withTitle: "Turn On")
+    NSApp.activate(ignoringOtherApps: true)
+    return alert.runModal() == .alertSecondButtonReturn
   }
 }

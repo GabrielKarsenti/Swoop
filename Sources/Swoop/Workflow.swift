@@ -12,6 +12,7 @@ extension Session {
       return
     }
     refresh()
+    if sealed { (sealed, earlier, missed) = (false, nil, nil) }
     showed = (result, answered)
     overheard = false
     result = ""
@@ -130,12 +131,14 @@ extension Session {
   /// The built-in rules got stuck, so let the brain take the whole request from here.
   private func escalates(_ error: Error, _ step: Intent) -> Bool {
     if case .insight = step, (error as? Problem)?.gap != true { return false }
+    // The request has a password in it, and Claude only gets those when the user turned that on.
+    if sealed, !Access.allows(.secrets) { return false }
     return canThink && pursuit == nil && !goal.isEmpty && !live && !share
       && [.auto, .assist, .steps].contains(mode)
       && ((error as? Problem)?.gap == true || error is RoutingError)
   }
   func snapshot(_ target: Target, _ scan: Bool, budget: Double = 3.2) async throws -> ViewState {
-    if let expectedPID, expectedPID != target.pid {
+    if !target.behind, let expectedPID, expectedPID != target.pid {
       throw Problem("The active app changed. Ask again.")
     }
     for _ in 0..<30 where target.starting { try await Task.sleep(for: .milliseconds(100)) }
@@ -149,7 +152,7 @@ extension Session {
     }
     try Task.checkCancellation()
     guard target.valid else { throw Problem("The active app changed. Ask again.") }
-    if let expectedWindow, !CFEqual(expectedWindow, state.window) {
+    if !target.behind, let expectedWindow, !CFEqual(expectedWindow, state.window) {
       throw Problem("The active window changed. The sequence stopped.")
     }
     return state
@@ -194,11 +197,13 @@ extension Session {
       guard let request else { continue }
       if pursuit != nil { sequence = [next] }
       if case .plan = next, completed.count + 1 < Router.limit { sequence.append(next) }
-      var disposition = request.decision.disposition(autoApprove: autoApprove && !request.guess)
+      // With questions turned off, only the user's own “not yet” or “tomorrow” still holds a step.
+      let free = Access.allows(.freely) && !Consent.waits(pursuit?.words ?? goal)
+      var disposition = request.decision.disposition(autoApprove: free || autoApprove && !request.guess)
       if request.yes != nil, disposition != .blocked {
         // The user asked Swoop to hold this chat, which covers the messages in it.
         disposition = request.agreed && autoApprove ? .run(approved: true) : .review
-        if disposition == .review, autoApprove, preapproved(request) {
+        if disposition == .review, free || (autoApprove && preapproved(request)) {
           let again = didOnRequest.last.map { $0.deed == request.deed } ?? false
           let before = (sentOnRequest, didOnRequest)
           tally(request)
@@ -214,6 +219,8 @@ extension Session {
           }
           continue
         }
+      } else if free, disposition == .review {
+        disposition = .run(approved: true)
       }
       switch disposition {
       case .blocked: throw Problem("I can’t do that one. You have to do it yourself.")
@@ -279,9 +286,10 @@ extension Session {
     if !goal.isEmpty {
       // Private text read on this Mac is never repeated here.
       let outcome = !completed.isEmpty ? completed.joined(separator: ", ") : shareable ? result : "answered"
-      recent = Array((recent + [goal + " → " + outcome.prefix(300)]).suffix(4))
+      recent = Array((recent + [(sealed ? "Something with a password" : goal) + " → " + outcome.prefix(300)]).suffix(4))
     }
     shareable = false
+    if sealed { (sealed, earlier, missed) = (false, nil, nil) }
     if share {
       share = false
       singleWindow = nil
@@ -390,7 +398,8 @@ extension Session {
     try check(id)
     guard !request.expired else { throw Problem("Approval expired. Ask again.") }
     if let state = request.state {
-      guard expectedPID == state.target.pid, target?.pid == expectedPID, state.target.valid else {
+      guard state.target.valid, state.target.behind || (expectedPID == state.target.pid && target?.pid == expectedPID)
+      else {
         throw Problem("App changed. Ask again.")
       }
     }
@@ -425,9 +434,17 @@ extension Session {
         openBox = false
         if request.replaces { try await typist.overwrite(request.words) } else { try await typist.type(request.words) }
         guard !typist.waiting else { throw Problem("The text box lost focus. Ask again.") }
-        outcome = Outcome(typist.summary)
-        lastTyped = (state.target.pid, typist.total)
-        pursuit?.pen = typist
+        if box.element.protectedField {
+          // A password isn't shown, kept for “send it” or repeated to Claude later.
+          sealed = true
+          outcome = Outcome("Filled in the password box.")
+          lastTyped = nil
+          pursuit?.pen = nil
+        } else {
+          outcome = Outcome(typist.summary)
+          lastTyped = (state.target.pid, typist.total)
+          pursuit?.pen = typist
+        }
       }
     }
     if case .dictate = request.action {} else { pursuit?.pen = nil }
@@ -450,7 +467,7 @@ extension Session {
           throw Problem("Couldn’t verify the next app. Sequence stopped.")
         }
       }
-    } else {
+    } else if request.state?.target.behind != true {
       expectedWindow = pursuit == nil ? request.state?.window : nil
       if case .menu(.newWindow) = request.action { expectedWindow = nil }
     }
@@ -646,6 +663,7 @@ extension Session {
       }
       return try await study(current, id: id)
     case .insight(let insight): return try recall(insight, current: current)
+    case .backstage(let wish): return try await backstage(wish, id: id)
     default: break
     }
     guard let current, current.valid, current.eligible else {
@@ -659,7 +677,8 @@ extension Session {
         guard !current.web, let selection = try? TextSelection(state, writable: true) else {
           return try await box(nil, words: text, current: current, id: id)
         }
-        return try edit(text, in: state, selection: selection)
+        let words = selection.replacing ? text : Polish.follow(text, after: selection.field.before(1)?.last)
+        return try edit(words, in: state, selection: selection)
       }
       if case .menu(let operation) = action {
         return try nativeMenu(operation, in: state)

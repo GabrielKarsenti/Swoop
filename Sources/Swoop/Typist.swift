@@ -50,13 +50,13 @@ final class Typist {
 
   /// True when typing would land in the user's box. False means another app or window is in front.
   private func ready() throws -> Bool {
-    guard !IsSecureEventInputEnabled() else {
+    guard !IsSecureEventInputEnabled() || (!dictated && Access.allows(.passwordBoxes)) else {
       throw Problem("A password field is in use, so I stopped typing.")
     }
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
       let focus = target.app.element("AXFocusedUIElement"), focus.process == target.pid
     else { return false }
-    guard !(dictated ? Self.secret(focus) : focus.protectedField) else {
+    guard !(dictated ? Self.secret(focus) : focus.offHands) else {
       throw Problem("I don’t type into protected fields.")
     }
     if CFEqual(focus, field) { return true }

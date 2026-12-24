@@ -5,6 +5,10 @@ import Policy
 extension AppDelegate {
   /// Refresh an existing setup report once after an upgrade, without asking for access.
   func updateSetupReport(force: Bool = false) {
+    #if LAB
+      // The report is about the installed app, and Tools/update compares permissions with it.
+      if Lab.isOn { return }
+    #endif
     let url = Worker.root.appendingPathComponent("setup-check.json")
     if !force && !CommandLine.arguments.contains("--setup") {
       guard let executable = Bundle.main.executableURL,
@@ -20,7 +24,7 @@ extension AppDelegate {
       "microphone": session.mic, "screen": session.screen, "accessibility": session.access,
       "inputMonitoring": session.input, "fullDisk": session.fullDisk,
       "hotkeys": hotkeys.available, "hidden": !panel.isVisible,
-      "autoApprove": session.autoApprove,
+      "autoApprove": session.autoApprove, "access": Access.switches.filter { session.reach.contains($0.access) }.map(\.title),
       "menu": item.isVisible, "tooltip": item.button?.toolTip != nil,
       "claude": Brain.tool != nil, "memoryNotes": session.mind.vault.notes.count,
       "memoryFolder": session.mind.folder.path,

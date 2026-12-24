@@ -596,7 +596,7 @@ extension Session {
       let words = Session.lines(text)
       guard ActionPolicy.clean(words.replacingOccurrences(of: "\n", with: " ")), words.count <= 4000 else { throw Problem("I can’t type that text.") }
       if let focus = current.app.element("AXFocusedUIElement"), Desktop.shell(focus, in: current) {
-        guard !Desktop.asksPassword(Desktop.lastLine(focus)) else {
+        guard Access.allows(.passwordBoxes) || !Desktop.asksPassword(Desktop.lastLine(focus)) else {
           throw Problem("The terminal is asking for a password. The user has to type it.")
         }
         guard !words.contains("\n") else { throw Problem("In a terminal, type one command at a time, then use send to run it.") }
@@ -707,7 +707,7 @@ extension Session {
   private func typing(_ words: String, in found: Found, _ view: ViewState, _ current: Target) -> Proposal {
     Proposal(
       action: .dictate, state: view, title: "Type in " + current.name, quick: quick,
-      details: "Box · " + found.info.label + (words.isEmpty ? "" : "\n\n" + words), box: found, words: words)
+      details: "Box · " + found.info.label + shown(words, in: found), box: found, words: words)
   }
   /// Press a listed item. Rows and text are clicked, since many apps give them no press action.
   func step(on found: Found, in view: ViewState, said: String) throws -> Proposal {
@@ -904,6 +904,7 @@ extension Session {
       var line = "\(entry.info.id) \(kind) \(label) · \(zone)"
       guard seen.insert(line.drop { $0 != " " }.description).inserted else { continue }
       if kind == "box" {
+        if Access.allows(.passwordBoxes), entry.element.protectedField { line += " · password box" }
         if let focus, CFEqual(focus, entry.element) { line += " · cursor is here" }
         if let length = entry.element.length { 
           // An empty box in a web page often holds one line break.
@@ -915,9 +916,9 @@ extension Session {
     text += Thinking.fit(controls: controls, texts: texts).map { $0 + "\n" }.joined()
     // What the user is writing, so “make this shorter” has something to work with.
     if let focus, let box = Desktop.pending(in: current), CFEqual(box.field, focus), !Desktop.shell(focus, in: current),
-      !Desktop.outsidePage(focus, in: current), box.text.count > 1, !ActionPolicy.secret(box.label)
+      !Desktop.outsidePage(focus, in: current), box.text.count > 1, !ActionPolicy.hides(box.label)
     {
-      let lines = box.text.prefix(3000).components(separatedBy: "\n").map { ActionPolicy.secret($0) ? "[hidden]" : $0 }
+      let lines = box.text.prefix(3000).components(separatedBy: "\n").map { ActionPolicy.hides($0) ? "[hidden]" : $0 }
       text += "TEXT IN THE BOX with the cursor:\n" + lines.joined(separator: "\n") + (box.text.count > 3000 ? " [cut]" : "") + "\n"
     }
     let more = Thinking.further(view.below)

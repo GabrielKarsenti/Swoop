@@ -136,6 +136,8 @@ extension AXUIElement {
     return AXUIElementCopyActionNames(self, &actions) == .success
       && (actions as? [String])?.contains(kAXPressAction as String) == true
   }
+  /// A password box Swoop has to leave alone.
+  var offHands: Bool { !Access.allows(.passwordBoxes) && protectedField }
   var protectedField: Bool {
     let role = text("AXRole")
     let detail = text("AXSubrole").lowercased()
@@ -195,6 +197,8 @@ struct Target {
   let bundle: String
   let name: String
   let regular: Bool
+  /// It stays behind the front app. Only direct presses work there, since keys and clicks go to the front.
+  var behind = false
   init?(_ app: NSRunningApplication?) {
     guard let app, let id = app.bundleIdentifier, app.processIdentifier != getpid(),
       !app.isTerminated
@@ -209,10 +213,13 @@ struct Target {
     regular = app.activationPolicy == .regular
   }
   var eligible: Bool { regular && ActionPolicy.allowsApp(bundle, name: name) }
+  /// Whether Swoop may learn names, habits and layouts here. Never in password apps.
+  var teaches: Bool { eligible && !ActionPolicy.holdsPasswords(bundle, name: name) }
   var valid: Bool {
     guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
       Target(app)?.bundle == bundle
     else { return false }
+    if behind { return true }
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
     return front == pid || front == getpid()
   }
@@ -269,7 +276,7 @@ struct Target {
     guard eligible, valid else { throw Problem("Select a supported app window first.") }
     guard AXIsProcessTrusted() else { throw Problem("Enable Accessibility in Permissions.") }
     let ax = app
-    if ax.element("AXFocusedUIElement")?.protectedField == true {
+    if ax.element("AXFocusedUIElement")?.offHands == true {
       throw Problem("A password box has the cursor. Fill it in yourself, then ask me to go on.")
     }
     guard let win = ax.element("AXFocusedWindow") ?? ax.element("AXMainWindow"),
@@ -342,7 +349,7 @@ struct ViewState {
     let own = el.label
     let name = own.isEmpty ? known ?? (field ? Self.unnamed : "") : own
     guard field || ActionPolicy.buttons.contains(role), !name.isEmpty, ActionPolicy.clean(name),
-      !ActionPolicy.secret(name), !el.protectedField
+      ActionPolicy.fields.contains(role) ? !ActionPolicy.hidesBox(name) : !ActionPolicy.hides(name), !el.offHands
     else { throw Problem("That control changed.") }
     let item = Found(
       info: Control(1, role, name), element: el, rect: bounds,
@@ -380,7 +387,7 @@ struct ViewState {
         let node = Glimpse(el)
         let role = node.role
         let field = ActionPolicy.fields.contains(role)
-        if role == "AXSecureTextField" || field && el.protectedField {
+        if role == "AXSecureTextField" || field && el.offHands {
           // That there is one, and whether it is filled in. Never what is in it.
           if let bounds = node.bounds, rect.intersects(bounds), !node.hidden, labels.count < 320 {
             let note = "Password box, " + ((el.length ?? 0) > 0 ? "filled in" : "empty") + ". Only the user can fill it in"
@@ -417,14 +424,14 @@ struct ViewState {
             }
             if name.isEmpty, field { name = Self.unnamed }
           }
-          if !name.isEmpty, ActionPolicy.clean(name), active && !field ? ActionPolicy.care(label: name) != .never : !ActionPolicy.secret(name),
+          if !name.isEmpty, ActionPolicy.clean(name), field ? !ActionPolicy.hidesBox(name) : active ? ActionPolicy.care(label: name) != .never : !ActionPolicy.hides(name),
             let bounds = node.bounds, rect.intersects(bounds), !node.hidden
           {
             let link = role == "AXLink" ? node.url : nil
             let entry = Found(info: Control(0, role, name), element: el, rect: bounds, link: link, borrowed: borrowed)
             if active { interactive.append(entry) } else { labels.append(entry) }
           } else if page != nil, ["AXStaticText", "AXHeading"].contains(role), below.count < 160,
-            name.count > 2, ActionPolicy.clean(name), !ActionPolicy.secret(name), !node.hidden,
+            name.count > 2, ActionPolicy.clean(name), !ActionPolicy.hides(name), !node.hidden,
             let bounds = node.bounds, bounds.minY >= rect.maxY, bounds.midX > rect.minX, bounds.midX < rect.maxX
           {
             below.append(name)
@@ -456,7 +463,7 @@ struct ViewState {
       guard item.element.process == target.pid, item.element.text("AXRole") == item.info.role,
         item.element.label == item.info.label
           || ((item.info.label == Self.unnamed || item.borrowed) && item.element.label.isEmpty), item.element.belongs(to: window),
-        !item.element.protectedField,
+        !item.element.offHands,
         item.element.bounds == item.rect, item.element.attr("AXEnabled") as? Bool != false,
         item.element.attr("AXHidden") as? Bool != true, frame.intersects(item.rect),
         item.info.role != "AXLink" || (item.element.attr("AXURL") as? URL) == item.link
@@ -511,7 +518,7 @@ struct TextSelection {
     try state.validate()
     guard let field = state.target.app.element("AXFocusedUIElement"),
       field.process == state.target.pid,
-      field.belongs(to: state.window), !field.protectedField,
+      field.belongs(to: state.window), !field.offHands,
       ActionPolicy.fields.contains(field.text("AXRole")), field.attr("AXEnabled") as? Bool != false,
       !writable || field.settable("AXSelectedText"),
       let range = field.value("AXSelectedTextRange", .cfRange, CFRange()),

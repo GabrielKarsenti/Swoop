@@ -1,0 +1,42 @@
+#!/bin/zsh
+# Set up Swoop on this Mac: its speech and answer models, the Python runtime they use, and the app.
+# Says what it will download and asks first. Run it again to pick up where it stopped.
+set -euo pipefail
+cd "${0:A:h:h}"
+base="$HOME/Library/Application Support/Swoop"
+stop() { echo "$1" >&2; exit 1; }
+[[ "$(uname -m)" == arm64 ]] || stop 'Swoop needs a Mac with Apple silicon (M1 or later).'
+(( $(sw_vers -productVersion | cut -d. -f1) >= 14 )) || stop 'Swoop needs macOS 14 or later.'
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+command -v uv >/dev/null || stop 'Swoop uses uv to set up Python. Install it from https://docs.astral.sh/uv/ and run this again.'
+free=$(df -g "$HOME" | awk 'NR==2 {print $4}')
+cat <<T
+This sets up Swoop in your home folder:
+  • about 7 GB of speech and answer models from huggingface.co
+  • about 1 GB of Python packages from pypi.org
+  • Swoop itself, in the Applications folder inside your home folder
+You have $free GB free. Nothing is sent anywhere, and every model is checked after it arrives.
+T
+if [[ ${1:-} != --yes ]]; then
+  read -q 'go?Go ahead? (y/n) ' || { echo; stop 'Nothing was changed.'; }
+  echo
+fi
+(( free >= 12 )) || [[ -d "$base/models/qwen" ]] || stop 'Free up 12 GB first.'
+mkdir -p "$base" && chmod 700 "$base"
+UV_PROJECT_ENVIRONMENT="$base/runtime" uv sync --frozen --no-dev --no-install-project
+for model in parakeet-ultra eou kokoro qwen; do
+  "$base/runtime/bin/python" -I Tools/models.py "$model"
+done
+if [[ -d Swoop.app ]]; then
+  app="$HOME/Applications/Swoop.app"
+  if [[ -e "$app" ]]; then
+    mkdir -p "$base/Backups"
+    osascript -e 'quit app id "local.swoop.assistant"' 2>/dev/null || true
+    mv "$app" "$base/Backups/Swoop-$(date +%Y%m%d-%H%M%S).app-offline"
+  fi
+  mkdir -p "$HOME/Applications"
+  ditto Swoop.app "$app"
+  echo 'Swoop is in the Applications folder inside your home folder. Open it, click the paper plane and allow what it asks for.'
+else
+  echo 'The models are ready. Now run Tools/package --build --install.'
+fi

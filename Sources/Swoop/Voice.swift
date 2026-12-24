@@ -376,6 +376,7 @@ extension Session {
   }
   /// Time to change your mind. False when the user said something else meanwhile.
   func countDown(_ what: String, from: Int = 3, _ id: UUID) async throws -> Bool {
+    if Access.allows(.freely) { return steering.isEmpty }
     counting = true
     defer { counting = false }
     for second in (1...from).reversed() {

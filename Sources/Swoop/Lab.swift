@@ -67,6 +67,8 @@
       /// A stand-in for the Claude tool.
       var tool: String?
       var limit: Double?
+      /// What is turned on under Access, as a number. Off when missing.
+      var access: Int?
       /// Fn dictation: “hold”, “tap”, “command” with Control, or “bar” with the cursor in Swoop's own bar.
       var flow: String?
       /// Put this in the box first, and select it.
@@ -169,6 +171,7 @@
           Lab.sent = []
           var entry = Lab.Entry()
           entry.request = step.typed ?? step.said ?? step.wav ?? ""
+          session.reach = Access(rawValue: step.access ?? 0)
           if let front = step.front {
             if Lab.doubles[front] != nil {
               _ = try await Lab.open(front, step.page.flatMap(URL.init(string:)))
@@ -298,6 +301,26 @@
             Lab.sent.append("EVENT \(event.then) · busy=\(session.busy) · \(session.status)")
             if event.then.hasPrefix("type:") {
               session.enter(String(event.then.dropFirst(5)))
+            } else if event.then == "access" {
+              // What the Access menu shows, and what its question looks like. Closing it changes nothing.
+              let menu = makeMenu().item(withTitle: "Access")!.submenu!
+              Lab.sent.append("  " + menu.items.map { ($0.state == .on ? "✓ " : "") + ($0.title.isEmpty ? "—" : $0.title) }.joined(separator: " | "))
+              let close = Timer(timeInterval: 1, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                  NSApp.modalWindow?.appearance = NSAppearance(named: .aqua)
+                  NSApp.modalWindow?.displayIfNeeded()
+                  if let view = NSApp.modalWindow?.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: image)
+                    try? image.representation(using: .png, properties: [:])?.write(to: Lab.folder.appendingPathComponent("access.png"))
+                  }
+                  NSApp.abortModal()
+                }
+              }
+              RunLoop.main.add(close, forMode: .common)
+              let full = menu.item(at: 2)!
+              _ = full.target?.perform(full.action)
+              close.invalidate()
+              Lab.sent.append("  access after closing the question: \(session.reach.rawValue)")
             } else if event.then == "bar" {
               show()
               Lab.sent.append("  bar focus=\(pill.hasTypingFocus) composing=\(pill.composing)")

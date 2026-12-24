@@ -18,6 +18,17 @@ public struct Consent: Equatable, Sendable {
     return Consent(verdict: .ask, verbs: [])
   }
 
+  /// Whether their own latest words put it off: “not yet”, “if it's under ten dollars”, “tomorrow”.
+  /// That is what they asked for, so it holds even when nothing else has to be asked.
+  public static func waits(_ said: String) -> Bool {
+    if read(said).verdict == .hold { return true }
+    guard var line = said.components(separatedBy: "\n").last(where: { !Rules.normal($0).isEmpty })?.lowercased() else { return false }
+    if let start = line.range(of: content, options: .regularExpression) { line = String(line[..<start.lowerBound]) }
+    let plain = Rules.normal(line)
+    return pauses.contains { has(plain, $0) } || depends(plain)
+      || isLater(plain) && !has(plain, #"\b(?:book|reserve)\b"#)
+  }
+
   /// Whether this covers a button with this name, or Return when there is none.
   public func covers(_ label: String?) -> Bool {
     guard verdict == .send else { return false }

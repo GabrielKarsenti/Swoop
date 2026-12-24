@@ -31,7 +31,7 @@ struct FlowScene: Sendable {
     guard front.eligible, let focus = front.app.element("AXFocusedUIElement"), !focus.protectedField else { return scene }
     let selected = focus.text("AXSelectedText")
     if selected.utf16.count <= 6000, !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { scene.selected = selected }
-    guard names else { return scene }
+    guard names, front.teaches else { return scene }
     // From the cursor outward, so the closest names come first.
     let end = ProcessInfo.processInfo.systemUptime + 0.5
     var left = 500
@@ -504,7 +504,7 @@ extension Session {
       let focus = front.app.element("AXFocusedUIElement"), Typist.takesText(focus),
       !Desktop.asksPassword(Desktop.shell(focus, in: front) ? Desktop.lastLine(focus) : "")
     else { throw Problem("I can’t press Return here.") }
-    for second in [3, 2, 1] {
+    for second in Access.allows(.freely) ? [] : [3, 2, 1] {
       flow?.sending = second
       for _ in 0..<10 {
         try await Task.sleep(for: .milliseconds(100))
@@ -521,7 +521,7 @@ extension Session {
   /// add that spelling to the Words note.
   private func watch(_ field: AXUIElement, _ typed: String, _ front: Target) {
     flowWatch?.cancel()
-    guard learnsNames, front.eligible, typed.count < 1500 else { return }
+    guard learnsNames, front.teaches, typed.count < 1500 else { return }
     flowWatch = Task {
       var found: (wrong: String, right: String)?
       for _ in 0..<45 {
