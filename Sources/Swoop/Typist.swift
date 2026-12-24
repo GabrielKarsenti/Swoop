@@ -17,6 +17,8 @@ final class Typist {
   private var held = ""
   private var confirmed = false
   var waiting: Bool { !held.isEmpty }
+  /// The text right before the cursor.
+  var before: String? { field.before(60) }
   var total: String { pieces.joined() + current }
   var summary: String {
     let words = total.split(separator: " ").count
@@ -37,6 +39,12 @@ final class Typist {
     direct = !target.web && field.settable("AXSelectedText")
   }
 
+  /// Something is asking for a password right now, so what was said may be one.
+  static var nearPassword: Bool {
+    if IsSecureEventInputEnabled() { return true }
+    guard let front = Target(NSWorkspace.shared.frontmostApplication), let focus = front.app.element("AXFocusedUIElement") else { return false }
+    return secret(focus)
+  }
   private static func secret(_ field: AXUIElement) -> Bool {
     let kind = (field.text("AXRole") + field.text("AXSubrole")).lowercased()
     guard !kind.contains("secure"), !kind.contains("password"), field.attr("AXProtectedContent") as? Bool != true
@@ -165,7 +173,7 @@ final class Typist {
   /// One space between existing text and new text, none in an empty box.
   private func spaced(_ words: String) -> String {
     let bare = words.hasPrefix(" ") ? String(words.dropFirst()) : words
-    if let first = bare.first, ",.?!:;…)”".contains(first) { return bare }
+    if let first = bare.first, first.isNewline || ",.?!:;…)”".contains(first) { return bare }
     guard let before = field.before(1) else { return total.isEmpty ? bare : " " + bare }
     guard let last = before.last else { return bare }
     return last.isWhitespace || "(“".contains(last) ? bare : " " + bare

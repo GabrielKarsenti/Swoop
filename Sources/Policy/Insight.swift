@@ -1,6 +1,32 @@
 import Foundation
 
 /// Questions and requests Swoop answers from its own memory, without a model.
+/// A page of Swoop's own window.
+public enum Hub: String, CaseIterable, Sendable {
+  case home, history, words, shortcuts, settings
+  public var title: String { rawValue.capitalized }
+  /// Only a clear mention of Swoop counts. “Open settings” is about the Mac.
+  public static func parse(_ text: String) -> Hub? {
+    let ask = #"^(?:(?:open|go to|show|pull up|bring up|launch|start|see|take me to|let me see|i want to see|check)(?: me)?(?: up)? )?"#
+    let own = #"(?:your(?: own)?|swoop s|swoops|swoop|the swoop|my swoop|swoop s own)"#
+    let end = #"(?: (?:page|window|tab|section|screen|app))?(?: please| now)?$"#
+    func says(_ words: String, mine: Bool = false) -> Bool {
+      let who = mine ? "(?:" + own + "|my|my dictation|the dictation)" : own
+      return text.range(of: ask + who + " (?:" + words + ")" + end, options: .regularExpression) != nil
+        || text.range(of: ask + "(?:the |my )?(?:" + words + ") (?:for|of|in|from) (?:swoop|yourself)" + end, options: .regularExpression) != nil
+    }
+    if says("settings?|preferences|options|controls") { return .settings }
+    if says("history|dictations|transcripts") || text.range(of: ask + "my (?:dictation|dictations|dictated)(?: history)?" + end, options: .regularExpression) != nil { return .history }
+    if says("stats?|statistics|analytics|dashboard|numbers|streak|usage", mine: true) { return .home }
+    if says("words|dictionary|vocabulary|word list|words to remember", mine: true) { return .words }
+    if says("shortcuts|keys|keyboard shortcuts") { return .shortcuts }
+    if text.range(of: #"^(?:open|show|launch|start|go to|bring up|pull up)(?: me)?(?: up)? (?:the )?(?:swoop(?: app| window| home)?|your ?self|your (?:own )?(?:app|window|home))(?: please| now)?$"#, options: .regularExpression) != nil {
+      return .home
+    }
+    return nil
+  }
+}
+
 public enum Insight: Equatable, Sendable {
   /// “What app am I in?”
   case front
@@ -13,6 +39,8 @@ public enum Insight: Equatable, Sendable {
   case projects
   /// “Open your memory.”
   case memory
+  /// “Open Swoop”, “open your settings”, “show my stats”: Swoop's own window.
+  case hub(Hub)
   /// “Learn what this looks like”: keep a picture of the window and where its buttons are.
   case study(app: String?)
   /// “Show me what Messages looks like.”
@@ -38,6 +66,8 @@ public enum Insight: Equatable, Sendable {
     let text = Rules.normal(raw).replacingOccurrences(
       of: "^" + polite, with: "", options: .regularExpression)
     guard !text.isEmpty, text.count <= 120 else { return nil }
+    // “Swoop settings” begins with the name, so look before that is taken off too.
+    if let page = Hub.parse(text) ?? Hub.parse(Rules.normal(raw)) { return .hub(page) }
     if match(
       #"(?:what|which) (?:app|window|program) (?:am i|is this|i m|is open|is in front)(?: in| on| using)?(?: right now| now)?|where am i(?: right now| now)?"#,
       text) != nil
@@ -182,6 +212,20 @@ extension Vault {
         options: .regularExpression)
     }
     return text
+  }
+  /// The names in the Words note, which the person put there or fixed themselves.
+  public var words: [String] {
+    var names = [String]()
+    for name in note(named: "Words")?.facts.map(\.name) ?? [] where name.count > 2 && !names.contains(name) { names.append(name) }
+    return Array(names.prefix(80))
+  }
+  /// What the speech model should expect to hear. Everything in the Words note, and other names
+  /// that can't be taken for ordinary words, since expecting “Notes” would put it everywhere.
+  public func expected(isWord: (String) -> Bool) -> [String] {
+    let rest = names.filter { name in
+      !words.contains(name) && name.count > 4 && name.split(separator: " ").contains { !isWord($0.lowercased()) }
+    }
+    return Array((words + rest).prefix(100))
   }
   /// Names worth listening for: projects, apps and the Words note.
   public var names: [String] {

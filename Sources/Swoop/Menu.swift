@@ -34,6 +34,17 @@ extension NSMenu {
 }
 
 extension AppDelegate {
+  /// Everything Fn and Control do, for the menu and the app window.
+  static let keys = [
+    ("Hold Fn", "Dictate at the cursor"),
+    ("Fn twice", "Dictate hands-free. Fn finishes, Esc throws it away"),
+    ("Hold Fn + Control", "Ask Swoop to do something"),
+    ("Fn twice, then Control", "Swoop, to type to"),
+    ("Fn twice, then Control twice", "Swoop, to talk to. The mic stays on"),
+    ("Control twice", "While typing to Swoop: talk instead"),
+    ("Esc", "While talking to Swoop: type instead"),
+    ("Fn", "Leave Swoop"),
+  ]
   func makeMenu() -> NSMenu {
     session.refresh()
     refreshPermissions()
@@ -48,9 +59,12 @@ extension AppDelegate {
       menu.command("Cancel action") { [weak self] in self?.session.stop() }
       menu.addItem(.separator())
     }
-    menu.command(panel.isVisible ? "Hide and clear" : "Open Swoop") { [weak self] in
-      guard let self else { return }
-      if self.panel.isVisible { self.hide() } else { self.show() }
+    menu.command("Open Swoop…") { [weak self] in self?.openHub(.home) }
+    if panel.isVisible {
+      menu.command("Hide and clear") { [weak self] in self?.hide() }
+    } else {
+      menu.command("Type to Swoop") { [weak self] in self?.type() }
+      menu.command("Talk to Swoop") { [weak self] in self?.talk() }
     }
     if !hotkeys.available {
       menu.command((session.access ? "Retry " : "Enable ") + opener.title + (session.access ? "" : "…")) { [weak self] in
@@ -140,85 +154,21 @@ extension AppDelegate {
       }
     }
     let behavior = menu.submenu("Controls")
-    behavior.command("Auto-approve supported actions", checked: session.autoApprove, enabled: idle)
-    { [weak self] in
-      guard let self else { return }
-      self.session.autoApprove.toggle()
-      self.updateSetupReport(force: true)
+    for group in Setting.Group.allCases {
+      if group != .dictation { behavior.addItem(.separator()) }
+      for setting in settings where setting.group == group {
+        behavior.command(setting.title, checked: setting.isOn(), enabled: setting.can(), setting.flip)
+      }
     }
-    behavior.command("Quick actions", checked: session.quick, enabled: idle && !session.autoApprove)
-    { [weak self] in
-      self?.session.quick.toggle()
-    }
-    behavior.command(
-      "Use my Claude plan for harder requests", checked: session.thinks,
-      enabled: idle && Brain.tool != nil
-    ) { [weak self] in
-      guard let self else { return }
-      self.session.thinks.toggle()
-      self.session.prepareModels()
-    }
-    behavior.command("Wait while I use the mouse", checked: session.yields, enabled: idle) {
-      [weak self] in self?.session.yields.toggle()
-    }
-    behavior.command("Look at my screen when needed", checked: session.looks, enabled: idle) {
-      [weak self] in
-      guard let self else { return }
-      self.session.looks.toggle()
-      if self.session.looks, !self.session.screen { self.session.requestScreen() }
-    }
-    behavior.command("Show Claude the window at every step", checked: session.sees && session.looks, enabled: idle && session.looks) {
-      [weak self] in self?.session.sees.toggle()
-    }
-    behavior.command("Show me each step before doing it", checked: session.showsSteps, enabled: idle) {
-      [weak self] in self?.session.showsSteps.toggle()
-    }
-    behavior.command("Remember what my apps look like", checked: session.pictures, enabled: idle) {
-      [weak self] in self?.session.pictures.toggle()
-    }
-    behavior.command(
-      "Keep the mic on until I turn it off", checked: session.continuous,
-      enabled: idle && !session.recording
-    ) { [weak self] in self?.session.continuous.toggle() }
-    let taken = Session.fnTaken
-    behavior.command(
-      taken ? "Dictate with Fn (quit Wispr Flow first)" : "Dictate with Fn", checked: session.usesFn && !taken, enabled: idle && !taken
-    ) { [weak self] in self?.session.usesFn.toggle() }
-    behavior.command("Clean up what I dictate", checked: session.polishes, enabled: idle) { [weak self] in
-      self?.session.polishes.toggle()
-    }
-    behavior.command("Spell names like the screen and learn my fixes", checked: session.learnsNames, enabled: idle) {
-      [weak self] in self?.session.learnsNames.toggle()
-    }
-    behavior.command("Learn from my typing", checked: session.coach.isOn, enabled: idle) { [weak self] in
-      self?.session.coach.isOn.toggle()
-    }
+    behavior.addItem(.separator())
     behavior.command("Edit my phrases and styles…") { [weak self] in self?.session.openManner() }
-    behavior.command("Use the Mac’s mic with Bluetooth headphones", checked: session.macMic, enabled: idle && !session.recording) {
-      [weak self] in self?.session.macMic.toggle()
-    }
-    behavior.command("Open apps with Spotlight", checked: session.spotlight, enabled: idle) {
-      [weak self] in self?.session.spotlight.toggle()
-    }
-    behavior.command("Find answers online", checked: session.finds, enabled: idle) {
-      [weak self] in self?.session.finds.toggle()
-    }
-    behavior.command("Stream voice commands", checked: session.streaming, enabled: idle) {
-      [weak self] in
-      self?.session.streaming.toggle()
-    }
-    behavior.command("Keep models warm for 10 minutes", checked: session.keepWarm, enabled: idle) {
-      [weak self] in
-      guard let self else { return }
-      self.session.keepWarm.toggle()
-      if self.session.keepWarm { self.session.prepareModels() } else { self.session.unloadModels() }
-    }
+    behavior.command("Put the box back at the bottom", enabled: spot != .start) { [weak self] in self?.resetSpot() }
     behavior.command(
       "Release model memory", enabled: idle && (session.voice.loaded || session.model.loaded)
     ) {
       [weak self] in self?.session.unloadModels()
     }
-    let openers = menu.submenu("Open Swoop with")
+    let openers = menu.submenu("Type to Swoop with")
     for choice in ShortcutFilter.Opener.allCases {
       openers.command(choice.title, checked: opener == choice) { [weak self] in self?.opener = choice }
     }
@@ -247,10 +197,10 @@ extension AppDelegate {
     permissions.addItem(.separator())
     permissions.command("Recheck") { [weak self] in self?.refreshPermissions() }
     let more = menu.submenu("More")
-    more.command(opener.title + "     Open for typing", enabled: false) {}
-    more.command("Hold Fn     Dictate at the cursor (tap Fn to keep listening)", enabled: false) {}
+    for (keys, does) in Self.keys { more.command(keys + "     " + does, enabled: false) {} }
+    more.command(opener.title + "     Type to Swoop", enabled: false) {}
     more.command("Space + S     Voice in an empty pill", enabled: false) {}
-    more.command("Esc or ⌘ ⇧ X     Clear and hide (Esc twice while listening)", enabled: false) {}
+    more.command("Esc or ⌘ ⇧ X     Clear and hide", enabled: false) {}
     more.addItem(.separator())
     more.command("Swoop’s memory…") { [weak self] in self?.session.mind.open() }
     more.command("Choose memory folder…", enabled: idle && !session.recording) { [weak self] in
@@ -280,13 +230,7 @@ extension AppDelegate {
   /// How much Swoop may do: three presets, or any mix of switches.
   private func reachMenu(_ menu: NSMenu, idle: Bool) {
     let reach = session.reach
-    func set(_ new: Access, asks: Bool? = nil) {
-      let more = new.subtracting(reach)
-      guard more.isEmpty || agrees(to: more, full: new == .full) else { return }
-      if let asks { session.autoApprove = !asks }
-      session.reach = new
-      updateSetupReport(force: true)
-    }
+    func set(_ new: Access, asks: Bool? = nil) { setAccess(new, asks: asks) }
     menu.command("Careful · asks before each step", checked: reach.isEmpty && !session.autoApprove, enabled: idle) {
       set([], asks: true)
     }
@@ -302,6 +246,15 @@ extension AppDelegate {
         set(reach.symmetricDifference(option.access))
       }
     }
+  }
+  @discardableResult
+  func setAccess(_ new: Access, asks: Bool? = nil) -> Bool {
+    let more = new.subtracting(session.reach)
+    guard more.isEmpty || agrees(to: more, full: new == .full) else { return false }
+    if let asks { session.autoApprove = !asks }
+    session.reach = new
+    updateSetupReport(force: true)
+    return true
   }
   /// Say what each new switch exposes before turning it on.
   private func agrees(to more: Access, full: Bool) -> Bool {

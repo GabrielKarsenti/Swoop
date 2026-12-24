@@ -70,6 +70,8 @@ let voice = KokoroAneManager(
   variant: .english, defaultVoice: "af_heart", directory: models, computeUnits: .cpuOnly)
 var loadedOutput = false
 var active = false
+/// What the last “begin” asked to listen for, so a better model that arrives later knows it too.
+var expected = [String]()
 while let line = readLine() {
   do {
     let request = try JSONDecoder().decode(Request.self, from: Data(line.utf8))
@@ -80,7 +82,8 @@ while let line = readLine() {
         continue
       }
       await upgrade(within: 1.5)
-      try await ears.begin(names: request.names ?? [])
+      expected = request.names ?? expected
+      try await ears.begin(names: expected)
       active = request.op == "begin"
       try emit(Reply(text: "ready", large: !(ears is Small)))
     case "chunk":
@@ -94,7 +97,7 @@ while let line = readLine() {
       let text = try await ears.next()
       let small = ears is Small
       await upgrade()
-      if small, !(ears is Small) { try await ears.begin(names: []) }
+      if small, !(ears is Small) { try await ears.begin(names: expected) }
       try emit(Reply(text: text))
     case "cancel":
       active = false

@@ -75,6 +75,19 @@ final class Mind {
     }
   }
 
+  /// Spoken words with the person's own names spelled their way.
+  func spelled(_ text: String) -> String {
+    Polish.nearby(vault.fix(text), names: vault.words, isWord: Polisher.isWord)
+  }
+  private var expecting: (from: [String], names: [String])?
+  /// Names for the speech model to expect.
+  var expected: [String] {
+    let from = vault.words + vault.names
+    if let expecting, expecting.from == from { return expecting.names }
+    let names = vault.expected(isWord: Polisher.isWord)
+    expecting = (from, names)
+    return names
+  }
   func text(of path: String) -> String? { files[path]?.text }
   func write(_ path: String, _ text: String) {
     let url = folder.appendingPathComponent(path)
@@ -218,6 +231,10 @@ extension Session {
       onYield?()
       mind.open()
       return say("Opened my memory. Change any line and I’ll use it right away.")
+    case .hub(let page):
+      onYield?()
+      onHub?(page)
+      return say(page == .home ? "Opened Swoop." : "Opened Swoop’s " + page.rawValue + ".")
     case .study: return nil
     case .picture(let app):
       onYield?()

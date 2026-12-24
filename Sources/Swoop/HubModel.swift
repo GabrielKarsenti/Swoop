@@ -1,0 +1,208 @@
+import AppKit
+import Combine
+import Observation
+import Policy
+
+/// A switch as the window shows it.
+@MainActor
+@Observable
+final class HubSwitch: Identifiable {
+  @ObservationIgnored let setting: Setting
+  nonisolated let id: String
+  var can: Bool
+  var isOn: Bool {
+    didSet {
+      guard isOn != setting.isOn() else { return }
+      setting.flip()
+      // It may have said no, or changed what others can do.
+      onChange()
+    }
+  }
+  @ObservationIgnored var onChange: () -> Void = {}
+  init(_ setting: Setting) {
+    self.setting = setting
+    id = setting.id
+    can = setting.can()
+    isOn = setting.isOn()
+  }
+  func refresh() {
+    can = setting.can()
+    let now = setting.isOn()
+    if isOn != now { isOn = now }
+  }
+}
+
+struct HubWord: Equatable, Identifiable {
+  let name: String
+  let also: [String]
+  var id: String { name }
+}
+struct HubDay: Equatable, Identifiable {
+  let day: Date
+  let entries: [Journal.Entry]
+  var id: Date { day }
+}
+struct HubPermission: Equatable, Identifiable {
+  let id: String
+  let title: String
+  let why: String
+  let isOn: Bool
+}
+
+/// What Swoop's window shows. The app itself stays in `AppDelegate` and `Session`.
+@MainActor
+@Observable
+final class HubModel {
+  enum Filter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case dictations = "Dictations"
+    case requests = "Requests"
+    var id: String { rawValue }
+    var kind: Journal.Kind? { self == .all ? nil : self == .dictations ? .dictation : .request }
+  }
+  @ObservationIgnored private weak var app: AppDelegate?
+  /// Whether anyone can see the window. Hidden, it doesn't keep up.
+  @ObservationIgnored var isShown: () -> Bool = { false }
+  @ObservationIgnored private var following: AnyCancellable?
+  let records: Records
+  var page: Hub? = .home { didSet { if page != oldValue { refresh() } } }
+  var search = "" { didSet { if search != oldValue { find() } } }
+  var filter = Filter.all { didSet { if filter != oldValue { find() } } }
+  private(set) var days = [HubDay]()
+  private(set) var words = [HubWord]()
+  private(set) var recent = [Journal.Entry]()
+  private(set) var groups = [(group: Setting.Group, switches: [HubSwitch])]()
+  private(set) var permissions = [HubPermission]()
+  private(set) var movedBox = false
+  private(set) var problem = ""
+  var reach = Reach.standard {
+    didSet {
+      guard let app, reach != app.reachLevel else { return }
+      app.setReach(reach)
+      refresh()
+    }
+  }
+  var opener = ShortcutFilter.Opener.rightCommand {
+    didSet { if let app, opener != app.opener { app.opener = opener } }
+  }
+
+  init(_ app: AppDelegate) {
+    self.app = app
+    records = app.session.records
+    refresh()
+    // Switches wait while Swoop works, and a dictation shows up when it ends.
+    following = app.session.objectWillChange.debounce(for: .milliseconds(150), scheduler: RunLoop.main).sink { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.isShown() else { return }
+        self.refresh()
+      }
+    }
+  }
+  func refresh() {
+    guard let app else { return }
+    records.recount()
+    find()
+    app.session.mind.refresh()
+    let vault = app.session.mind.vault
+    let known = (vault.note(named: "Words")?.facts ?? []).map { HubWord(name: $0.name, also: $0.also) }
+    if words != known { words = known }
+    if groups.isEmpty {
+      let settings = app.settings
+      groups = Setting.Group.allCases.map { group in
+        (group, settings.filter { $0.group == group }.map { setting in
+          let item = HubSwitch(setting)
+          item.onChange = { [weak self] in self?.refresh() }
+          return item
+        })
+      }
+    } else {
+      groups.forEach { $0.switches.forEach { $0.refresh() } }
+    }
+    if reach != app.reachLevel { reach = app.reachLevel }
+    if opener != app.opener { opener = app.opener }
+    movedBox = app.spot != .start
+    let session = app.session
+    let now = [
+      HubPermission(id: "access", title: "Accessibility", why: "To notice Fn, and to type and click for you", isOn: session.access),
+      HubPermission(id: "mic", title: "Microphone", why: "To hear you, while you hold the key or turn it on", isOn: session.mic),
+      HubPermission(id: "screen", title: "Screen Recording", why: "To see the window in front when a request needs it", isOn: session.screen),
+    ]
+    if permissions != now { permissions = now }
+  }
+  private func find() {
+    let entries = records.journal.found(search, kind: filter.kind)
+    let calendar = Calendar.current
+    var days = [HubDay]()
+    var run = [Journal.Entry]()
+    func close() {
+      guard let first = run.first else { return }
+      days.append(HubDay(day: calendar.startOfDay(for: first.at), entries: run))
+      run = []
+    }
+    for entry in entries {
+      if let last = run.last, !calendar.isDate(last.at, inSameDayAs: entry.at) { close() }
+      run.append(entry)
+    }
+    close()
+    if self.days != days { self.days = days }
+    let newest = Array(records.journal.found("", kind: .dictation).lazy.filter { $0.text != nil }.prefix(4))
+    if recent != newest { recent = newest }
+  }
+
+  /// For pictures of the window.
+  func use(_ sample: [HubWord]) { words = sample }
+
+  // MARK: What the buttons do
+
+  func copy(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+  }
+  func delete(_ entry: UUID) {
+    records.delete(entry)
+    find()
+  }
+  func clearHistory() {
+    records.clear()
+    find()
+  }
+  /// Returns whether the word was added, so the fields can be emptied.
+  func add(_ word: String, heardAs: String) -> Bool {
+    let word = word.trimmingCharacters(in: .whitespacesAndNewlines)
+    let wrong = heardAs.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !word.isEmpty else { return false }
+    do {
+      // Typed here, it is spelled exactly the way they want it.
+      let parts = wrong.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+      for part in parts.isEmpty ? [nil] : parts.map(Optional.some) { try app?.session.spell(Spelling(word, wrong: part), typed: true) }
+      problem = ""
+      refresh()
+      return true
+    } catch {
+      problem = error.localizedDescription
+      return false
+    }
+  }
+  func remove(_ word: String) {
+    guard let mind = app?.session.mind else { return }
+    mind.refresh()
+    if let note = mind.text(of: "Words.md"), let next = Vault.unlearn(word, in: note) { mind.write("Words.md", next) }
+    refresh()
+  }
+  func resetBox() {
+    app?.resetSpot()
+    refresh()
+  }
+  func editPhrases() { app?.session.openManner() }
+  func openMemory() { app?.session.mind.open() }
+  func openLessons() { app?.session.notebook.open() }
+  func allow(_ permission: String) {
+    guard let app else { return }
+    switch permission {
+    case "access": if app.session.access { app.session.privacy("Accessibility") } else { app.requestShortcut() }
+    case "mic": app.session.requestMic()
+    default: if app.session.screen { app.session.privacy("ScreenCapture") } else { app.session.requestScreen() }
+    }
+    refresh()
+  }
+}

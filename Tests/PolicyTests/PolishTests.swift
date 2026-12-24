@@ -2,38 +2,6 @@ import Testing
 
 @testable import Policy
 
-@Test func holdingFnTalksAndTappingLocks() {
-  var key = FnKey()
-  #expect(key.press(down: true, at: 0) == .start)
-  #expect(key.press(down: false, at: 2) == .finish)
-  #expect(key.press(down: true, at: 5) == .start)
-  #expect(key.press(down: false, at: 5.1) == .lock)
-  #expect(key.listening && !key.held)
-  #expect(key.press(down: true, at: 30) == .finish)
-  #expect(key.press(down: false, at: 30.1) == .none)
-  #expect(!key.listening)
-  #expect(key.press(down: true, at: 40) == .start)
-}
-
-@Test func fnShortcutsStayShortcuts() {
-  var key = FnKey()
-  #expect(key.press(down: true, at: 0) == .start)
-  #expect(key.otherKey(at: 0.2) == .cancel)
-  #expect(key.press(down: false, at: 0.4) == .none)
-  #expect(key.press(down: true, others: true, at: 1) == .none)
-  #expect(key.press(down: false, at: 1.1) == .none)
-  // Typing while it listens hands-free changes nothing.
-  _ = key.press(down: true, at: 2)
-  _ = key.press(down: false, at: 2.1)
-  #expect(key.otherKey(at: 2.2) == .none)
-  #expect(key.escape() == .cancel)
-  #expect(key.escape() == .none)
-  _ = key.press(down: true, at: 5)
-  key.ended()
-  #expect(key.press(down: false, at: 9) == .none)
-  #expect(key.press(down: true, at: 10) == .start)
-}
-
 @Test func longTalkIsCleanedInPiecesThatStayTheSame() {
   let one = Array(repeating: "word", count: 30).joined(separator: " ") + "."
   let two = [one, one, one]
@@ -68,7 +36,6 @@ import Testing
       == "Dear sam,\nThanks for the help.\n\nBest, maya")
   #expect(Polish.marks("Dear Sam common new line thanks") == "Dear Sam,\nthanks")
   #expect(Polish.marks("we need a new line of shoes") == "we need a new line of shoes")
-  #expect(Polish.marks("start a new line here") == "start a new line here")
   #expect(Polish.marks("a period of time") == "A period of time")
 }
 
@@ -233,4 +200,46 @@ import Testing
     "People can like posts.", "She wants to like him.", "It says like 3 hours.", "Animals, like the dog, need food.", "He left, like it was nothing.",
     "What do you like about it?", "Something like that works.", "Like I said, we wait.", "I don't like how it ends.",
   ] { #expect(Polish.basic(text) == text, "\(text) → \(Polish.basic(text))") }
+}
+
+@Test func spokenLineBreaksAreOrders() {
+  let orders = [
+    ("The door is blue. New line, new line. The floor is red.", "The door is blue.\n\nThe floor is red."),
+    ("the door is blue new line the floor is red", "the door is blue\nthe floor is red"),
+    ("The door is blue. And then do like two shift enters. The floor is red.", "The door is blue.\n\nThe floor is red."),
+    ("The door is blue. And then write two like do like two shift enters.", "The door is blue.\n\n"),
+    ("The door is blue. Two shift enters. The floor is red.", "The door is blue.\n\nThe floor is red."),
+    ("The door is blue. Shift enter, shift enter. The floor is red.", "The door is blue.\n\nThe floor is red."),
+    ("The door is blue. Press Shift-Enter twice. The floor is red.", "The door is blue.\n\nThe floor is red."),
+    ("The door is blue. Add a new line. The floor is red.", "The door is blue.\nThe floor is red."),
+    ("The door is blue. Two new lines. The floor is red.", "The door is blue.\n\nThe floor is red."),
+    ("The door is blue. Please add two new lines and the floor is red.", "The door is blue.\n\nand the floor is red."),
+    ("The door is blue, new paragraph, the floor is red.", "The door is blue.\n\nthe floor is red."),
+    ("The door is blue. Line break. The floor is red.", "The door is blue.\nThe floor is red."),
+    ("New line, new line.", "\n\n"),
+    ("Start a new line here.", "\n"),
+    ("The door is blue. New line.", "The door is blue.\n"),
+  ]
+  for (said, meant) in orders { #expect(Polish.marks(said) == meant, "\(said)") }
+  // Talking about lines and keys isn't an order.
+  for said in [
+    "We need a new line of shoes.", "I meant to make a new line in this prompt.", "When I press shift enter, the message goes out.",
+    "The shift enter key is broken.", "Shift enter should add a line.", "We added new lines to the file.", "I want to add a new line to the list.",
+    "Every new line costs money.", "Our new line is out.", "Can you make the new line character visible?",
+  ] { #expect(Polish.marks(said) == said, "\(said)") }
+  #expect(Polish.fit("The floor is red.", after: "blue\n") == "The floor is red.")
+  #expect(Polish.fit("The floor is red.", after: "blue and ") == "the floor is red.")
+}
+
+@Test func ownNamesAreSpelledTheirWay() {
+  let words: Set<String> = ["canvas", "slew", "center", "sentence", "swoop", "carpentry", "person", "a", "of"]
+  let known: (String) -> Bool = { words.contains($0) }
+  for heard in ["Corcendi", "Korcendi", "Corsendi", "Korsendy", "corsendy", "Korsendi"] {
+    #expect(Polish.nearby("My name is Sam \(heard).", names: ["Korsendi", "Swoop"], isWord: known) == "My name is Sam Korsendi.", "\(heard)")
+  }
+  #expect(Polish.nearby("One sentence about carpentry.", names: ["Korsendi"], isWord: known) == "One sentence about carpentry.")
+  let asked = [(wrong: "slew", right: "Swoop")]
+  #expect(Polish.address("Is this built into Slew, or separate?", asked) == "Is this built into Swoop, or separate?")
+  #expect(Polish.address("There is a slew of them.", asked) == "There is a slew of them.")
+  #expect(Polish.address("activating slew is different", asked) == "activating Swoop is different")
 }

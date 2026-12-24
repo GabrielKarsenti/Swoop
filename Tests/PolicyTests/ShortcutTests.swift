@@ -120,21 +120,33 @@ private let left = chord.union(ShortcutFilter.leftCommand)
     f.receive(code: kVK_ANSI_X, down: false, flags: [], repeated: false, visible: false) == .pass)
 }
 
-@Test func pillStaysUnderTheIconOnEachDisplay() {
+@Test func theBoxStaysWhereItWasPutOnEveryScreen() {
   for minX: CGFloat in [-1728, 0, 1728] {
     let bounds = CGRect(x: minX, y: 37, width: 1728, height: 1000)
-    let icon = CGRect(x: minX + 1248, y: 1037, width: 24, height: 24)
-    let pill = CGRect(origin: PillLayout.origin(below: icon, in: bounds), size: PillLayout.size)
-    #expect(pill.midX == icon.midX)
-    #expect(pill.maxY == icon.minY - 6)
-    #expect(pill.width == 240 && pill.height == 36)
-    for edge in [bounds.minX, bounds.maxX - 24] {
-      let edgeIcon = CGRect(x: edge, y: 1037, width: 24, height: 24)
-      let clamped = CGRect(
-        origin: PillLayout.origin(below: edgeIcon, in: bounds), size: PillLayout.size)
-      #expect(bounds.contains(clamped))
-      #expect(clamped.maxY == pill.maxY)
+    func pill(_ spot: PillLayout.Spot) -> CGRect {
+      PillLayout.frame(PillLayout.size, home: PillLayout.home(spot, in: bounds), in: bounds)
     }
+    let first = pill(.start)
+    #expect(first.midX == bounds.midX && first.minY == bounds.minY + 28)
+    #expect(first.width == 240 && first.height == 36)
+    // Put somewhere, saved and opened again, it is in the same place.
+    for x in stride(from: bounds.minX + 6, through: bounds.maxX - 246, by: 98.5) {
+      for y in [bounds.minY + 6, bounds.minY + 40, bounds.midY, bounds.maxY - 42] {
+        let put = CGRect(x: x, y: y, width: 240, height: 36)
+        let spot = PillLayout.spot(home: PillLayout.home(dragged: put, in: bounds), in: bounds, screen: "Desk")
+        let back = pill(spot)
+        #expect(abs(back.minX - put.minX) <= 0.5 && abs(back.minY - put.minY) <= 0.5)
+        // It can be dragged while it is wide or only a wave, and the small one is where it belongs.
+        for size in [PillLayout.wave, CGSize(width: 380, height: 84)] {
+          let home = PillLayout.home(spot, in: bounds)
+          let big = PillLayout.frame(size, home: home, in: bounds)
+          let small = PillLayout.home(dragged: big, in: bounds)
+          #expect(PillLayout.frame(size, home: small, in: bounds) == big, "\(size) at \(put)")
+        }
+      }
+    }
+    // A spot from a bigger screen or a broken file still lands on this one.
+    for spot in [PillLayout.Spot(x: -3, y: 9), .init(x: 1, y: 1), .init(x: 0, y: -1)] { #expect(bounds.contains(pill(spot))) }
   }
 }
 
@@ -221,14 +233,41 @@ private let left = chord.union(ShortcutFilter.leftCommand)
   #expect(PillLayout.fit(line: 16, limit: 4, wide: true, height: words(20)) == CGSize(width: 380, height: 36))
 
   let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
-  let home = CGPoint(x: 600, y: 890)
-  let small = PillLayout.frame(PillLayout.size, home: home, in: screen)
-  let tall = PillLayout.frame(CGSize(width: 380, height: 84), home: home, in: screen)
+  let big = CGSize(width: 380, height: 84)
+  // Near the top it grows down, near the bottom up. In the middle both sides move.
+  let top = CGPoint(x: 600, y: 890)
+  let small = PillLayout.frame(PillLayout.size, home: top, in: screen)
+  let tall = PillLayout.frame(big, home: top, in: screen)
   #expect(small == CGRect(x: 600, y: 854, width: 240, height: 36))
-  #expect(tall.minX == small.minX && tall.maxY == small.maxY)
-  // At the right and bottom edges it moves just enough to stay on screen.
-  let corner = PillLayout.frame(CGSize(width: 380, height: 84), home: CGPoint(x: 1190, y: 50), in: screen)
+  #expect(tall.midX == small.midX && tall.maxY == small.maxY)
+  let bottom = PillLayout.frame(big, home: CGPoint(x: 600, y: 64), in: screen)
+  #expect(bottom.midX == 720 && bottom.minY == 28)
+  // Near a side it grows away from that side.
+  #expect(PillLayout.frame(big, home: CGPoint(x: 20, y: 600), in: screen).minX == 20)
+  #expect(PillLayout.frame(big, home: CGPoint(x: 1190, y: 600), in: screen).maxX == 1430)
+  let corner = PillLayout.frame(big, home: CGPoint(x: 1200, y: 40), in: screen)
   #expect(corner.maxX == 1434 && corner.minY == 6)
+  // The answer lines up with the edge that stays still.
+  for (side, home) in [(PillLayout.Side.left, CGPoint(x: 20, y: 600)), (.center, CGPoint(x: 600, y: 600)), (.right, CGPoint(x: 1190, y: 600))] {
+    #expect(PillLayout.side(home: home, in: screen) == side)
+    let one = PillLayout.answer(height: 90, by: PillLayout.frame(PillLayout.size, home: home, in: screen), side: side, in: screen)
+    let two = PillLayout.answer(height: 90, by: PillLayout.frame(CGSize(width: 380, height: 36), home: home, in: screen), side: side, in: screen)
+    #expect(one == two)
+  }
+}
+
+@Test func dictationCanBeJustAWave() {
+  let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+  let home = CGPoint(x: 600, y: 64)
+  let small = PillLayout.frame(PillLayout.size, home: home, in: screen)
+  let wave = PillLayout.frame(PillLayout.wave, home: home, in: screen)
+  // It sits in the middle of where the bar would be, so the bar can take over in place.
+  #expect(wave.size == PillLayout.wave && small.contains(wave))
+  #expect(wave.midX == small.midX && wave.midY == small.midY)
+  // Silence is flat, a soft voice already moves it, and shouting doesn't break out.
+  #expect(PillLayout.swing(0) == 0 && PillLayout.swing(0.001) == 0)
+  #expect(PillLayout.swing(0.01) > 0.3 && PillLayout.swing(0.03) > PillLayout.swing(0.01))
+  #expect(PillLayout.swing(1) == 1)
 }
 
 @Test func answersAreAsWideAsTheirLines() {

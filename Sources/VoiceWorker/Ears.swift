@@ -62,7 +62,15 @@ final class Listener: Ears {
     target.update(repeating: 0, count: Int(buffer.frameLength))
     audio.withUnsafeBufferPointer { target.update(from: $0.baseAddress!, count: audio.count) }
     var state = try TdtDecoderState()
-    return try await asr.transcribe(buffer, decoderState: &state)
+    do {
+      return try await asr.transcribe(buffer, decoderState: &state)
+    } catch {
+      // The Neural Engine sometimes turns one reading away while another program keeps it busy.
+      // Losing a whole dictation to that isn't worth it, so read the same sound once more.
+      try await Task.sleep(for: .milliseconds(120))
+      state = try TdtDecoderState()
+      return try await asr.transcribe(buffer, decoderState: &state)
+    }
   }
   /// Convert without a seam between chunks.
   private func convert(_ buffer: AVAudioPCMBuffer) throws -> [Float] {

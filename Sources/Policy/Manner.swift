@@ -283,12 +283,14 @@ extension Polish {
           tail = end + tail
         }
         guard core.count > 3, core.allSatisfy({ $0.isLetter || "'’-".contains($0) }), !shown.contains(core.lowercased()) else { return word }
-        // An ordinary word stays, unless it was written as a name in the middle of a sentence.
-        guard !isWord(core.lowercased()) || (!first && core.first?.isUppercase == true) else { return word }
+        let sound = Vault.sound(core)
         let same = names.filter { name in
-          name.first?.lowercased() == core.first?.lowercased() || Vault.sound(name).first == Vault.sound(core).first
-        }.filter { Vault.sound($0) == Vault.sound(core) && Vault.near($0.lowercased(), core.lowercased()) }
-        return same.count == 1 ? head + same[0] + tail : word
+          Vault.sound(name) == sound && (name.first?.lowercased() == core.first?.lowercased() || !sound.isEmpty)
+            && Vault.near(name.lowercased(), core.lowercased())
+        }
+        // An ordinary word stays, unless it was written as a name in the middle of a sentence.
+        guard same.count == 1, !isWord(core.lowercased()) || (!first && core.first?.isUppercase == true) else { return word }
+        return head + same[0] + tail
       }.joined(separator: " ")
     }.joined(separator: "\n")
   }

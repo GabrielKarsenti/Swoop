@@ -21,7 +21,8 @@ extension Session {
     return autoApprove ? .opens : quick ? .simple : .none
   }
 
-  func listen() {
+  /// `keeping` leaves the mic on for one request after another, whatever the setting says.
+  func listen(keeping: Bool = false) {
     guard !recording else { return }
     // Turning the mic on in the middle of something leaves that alone.
     let working = busy || proposal != nil
@@ -50,7 +51,8 @@ extension Session {
       cacheExpiry?.cancel()
       player?.stop()
       speaking = false
-      let once = !continuous
+      let once = !continuous && !keeping
+      keeps = keeping
       hearing = Task { await follow(stream, token, once: once) }
       if once {
         Task {
@@ -85,13 +87,33 @@ extension Session {
     if !busy, typist == nil, !failed, result.isEmpty { status = "Finishing…" }
   }
 
+  /// Words for a text box still go there when something else begins.
+  func finishTyping() {
+    guard typist != nil else { return }
+    if draft.isEmpty { typist = nil } else { take([.doneTyping]) }
+  }
+  /// Turn the mic off without acting on the sentence that is still being said. It is handed back,
+  /// so the person can finish it by typing.
+  func quiet() -> String {
+    guard recording else { return "" }
+    let words = typist == nil ? heard : ""
+    finishTyping()
+    utterance = UUID()
+    microphone.stop()
+    recording = false
+    heard = ""
+    if !busy, !failed { status = "Ready on this Mac" }
+    return words
+  }
+
   private func follow(_ stream: AsyncStream<Microphone.Chunk>, _ token: UUID, once: Bool) async {
     let apps = await Task.detached { Set(AppInventory.installed().map { Rules.normal($0.name) }) }
       .value
     let vault = mind.vault
     var ear = Ear(eager: eagerness) { name in
-      apps.contains(Rules.normal(name)) || apps.contains("google " + Rules.normal(name))
-        || Sites.find(name) != nil || vault.note(named: name)?.bundle != nil
+      // “Open Swoop” may still become “open Swoop settings”.
+      Rules.normal(name) != "swoop" && (apps.contains(Rules.normal(name)) || apps.contains("google " + Rules.normal(name))
+        || Sites.find(name) != nil || vault.note(named: name)?.bundle != nil)
     }
     var seconds = 0.0
     var said = false
@@ -100,7 +122,7 @@ extension Session {
     var judged = ""
     var whole = false
     do {
-      _ = try await voice.call(Request(op: "begin"))
+      _ = try await voice.call(Request(op: "begin", names: mind.expected))
       for await chunk in stream {
         guard utterance == token else { break }
         seconds += Double(chunk.data.count / 4) / chunk.rate
@@ -276,7 +298,7 @@ extension Session {
   /// Something said while the brain is working changes what it does next.
   private func steer(_ text: String) {
     attach()
-    steering.append(mind.vault.fix(text))
+    steering.append(mind.spelled(text))
     guard proposal != nil, !busy else { return }
     // It was waiting for “send it” and got a change instead.
     expiry?.cancel()
@@ -469,13 +491,24 @@ extension Session {
       while proposal != nil { try? await Task.sleep(for: .milliseconds(80)) }
       await job?.value
       if typist == nil { await handOver() }
-    case .text(let text): await typing { try await $0.type(text) }
-    case .fix(let count, let text): await typing { try await $0.fix(count, text) }
-    case .pause: typist?.mark()
+    // Back in the app after looking elsewhere: what waited for that goes in now.
+    case .text(""): await typing { try await $0.type("") }
+    case .text(let text): jot { $0.add(text) }
+    case .fix(let count, let text): jot { $0.fix(count, text) }
+    case .pause:
+      jot { $0.pause() }
+      guard !draft.isEmpty else { return }
+      editor.ahead(draft.pieces)
+      waitForQuiet()
+    case .settle: await writeDown()
     case .yes(let yes): await confirm(yes)
-    case .scratch: await typing { try await $0.scratch() }
-    case .tidy: await tidy()
+    case .scratch:
+      if draft.scratch() { jot { _ in } } else { await typing { try await $0.scratch() } }
+    case .tidy:
+      await writeDown()
+      await tidy()
     case .doneTyping:
+      await writeDown()
       guard let typist else { return }
       self.typist = nil
       openBox = false
@@ -515,6 +548,50 @@ extension Session {
       do { try await advance(id) } catch { fail(error, id) }
     }
     await job?.value
+  }
+  /// Keep words for the box until the thought is complete.
+  private func jot(_ change: (inout Draft) -> Void) {
+    guard let typist else { return }
+    if draft.isEmpty {
+      editor.enabled = polishes
+      editor.begin(mind.vault)
+    }
+    change(&draft)
+    failed = false
+    result = ""
+    status = draft.isEmpty ? "Typing in " + typist.target.name : "Listening. I’ll type it in " + typist.target.name + " when you pause."
+  }
+  private func waitForQuiet() {
+    quietly?.cancel()
+    quietly = Task {
+      var quiet = 0
+      while quiet < 12 {
+        try? await Task.sleep(for: .milliseconds(100))
+        guard !Task.isCancelled else { return }
+        quiet = heard.isEmpty ? quiet + 1 : 0
+      }
+      take([.settle])
+    }
+  }
+  /// The thought is complete: put it in order, then type it.
+  private func writeDown() async {
+    quietly?.cancel()
+    guard let typist, !draft.isEmpty else { return }
+    let pieces = draft.take()
+    let before = stops
+    status = "Cleaning it up…"
+    let text = await editor.finish(pieces)
+    guard before == stops, self.typist === typist, !text.isEmpty else { return }
+    let words = manner.expand(Polish.fit(text, after: typist.before))
+    await typing {
+      try await $0.type(words)
+      $0.mark()
+    }
+    records.add(.dictation, words, app: typist.target.name, hidden: failed && Typist.nearPassword)
+    guard failed else { return }
+    // Nothing that was said gets lost.
+    lastFlow = words
+    status += " Press ⌃⌘V to type it somewhere else."
   }
   private func typing(_ change: (Typist) async throws -> Void) async {
     guard let typist else { return }

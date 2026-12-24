@@ -83,7 +83,7 @@ enum Diagnostics {
     let polisher = Polisher()
     Polisher.warm()
     if files.contains(where: FileManager.default.fileExists) { _ = try await voice.call(Request(op: "warm")) }
-    for file in files {
+    for file in files where file != "--unnamed" {
       guard FileManager.default.fileExists(atPath: file) else {
         // Words instead of a recording, to try only the cleanup.
         polisher.begin(mind.vault)
@@ -106,7 +106,8 @@ enum Diagnostics {
       try audio.read(into: buffer)
       let samples = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
       polisher.begin(mind.vault)
-      _ = try await voice.call(Request(op: "begin"))
+      // “--unnamed” shows what is heard without the Words note.
+      _ = try await voice.call(Request(op: "begin", names: files.contains("--unnamed") ? [] : mind.expected))
       var said = [String]()
       let size = Int(rate * 0.12)
       for at in stride(from: 0, to: samples.count, by: size) {
@@ -378,7 +379,7 @@ enum Diagnostics {
     for state in [
       "ready", "listening", "review", "response", "live", "share", "typing", "prompt", "wide", "long", "longest",
       "asked", "heard", "busy", "update", "updating", "flow", "flowtap", "flowtalk", "flowclean",
-      "flowask", "flowedit", "flowsend", "image", "images", "imageasked", "following", "followingfail",
+      "flowask", "flowedit", "flowsend", "flowwave", "flowwaverest", "flowwaveask", "flowwaveclean", "image", "images", "imageasked", "following", "followingfail",
     ] {
       panel.endEditing(keeping: false)
       session.prompt = texts[state] ?? ""
@@ -388,9 +389,12 @@ enum Diagnostics {
       session.flow =
         state.hasPrefix("flow")
         ? FlowState(
-          locked: state == "flowtap", cleaning: ["flowclean", "flowedit", "flowsend"].contains(state),
-          commanding: ["flowask", "flowedit"].contains(state), sending: state == "flowsend" ? 3 : 0,
-          words: state == "flowtalk" ? long : "") : nil
+          locked: state == "flowtap", cleaning: ["flowclean", "flowedit", "flowsend", "flowwaveclean"].contains(state),
+          commanding: ["flowask", "flowedit", "flowwaveask"].contains(state), sending: state == "flowsend" ? 3 : 0,
+          words: state == "flowtalk" || state.hasPrefix("flowwave") ? long : "") : nil
+      panel.forcedWords = !state.hasPrefix("flowwave")
+      panel.visiting = state.hasPrefix("flowwave")
+      session.flowLevel = state == "flowwaverest" ? 0.001 : 0.06
       session.pasted = state.hasPrefix("image") ? Array(repeating: try fixture(), count: state == "images" ? 3 : 1) : []
       session.live = state == "live"
       session.share = state == "share"
@@ -413,6 +417,7 @@ enum Diagnostics {
       window.setContentSize(panel.wanted)
       window.setContentSize(panel.wanted)
       panel.layoutSubtreeIfNeeded()
+      for _ in 0..<20 { panel.wave.tick() }
       print("pill-\(state) \(Int(panel.bounds.width))×\(Int(panel.bounds.height))")
       guard let rep = panel.bitmapImageRepForCachingDisplay(in: panel.bounds) else {
         throw Problem("No image")

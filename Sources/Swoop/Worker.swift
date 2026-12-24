@@ -24,6 +24,8 @@ struct Request: Encodable, Sendable {
   var samples: Data?
   var rate: Double?
   var quick: Bool?
+  /// Names the speech model should expect.
+  var names: [String]?
 }
 struct Reply: Decodable, Sendable {
   var id: Int?

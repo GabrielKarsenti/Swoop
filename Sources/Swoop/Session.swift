@@ -23,7 +23,9 @@ final class Session: ObservableObject {
   let coach: TypingCoach
   /// Timers and windows being watched.
   let waiting: Waiting
-  /// Requests since Swoop started, oldest first, for the up arrow. Never written to disk.
+  /// What was dictated and asked, and the numbers in Swoop's window.
+  let records: Records
+  /// Requests since Swoop started, oldest first, for the up arrow.
   private(set) var asked = [String]()
   func keep(_ text: String) {
     guard Lessons.savable(text) || text.split(separator: " ").count < 3 && !text.contains(where: \.isNumber) else { return }
@@ -79,11 +81,17 @@ final class Session: ObservableObject {
   // Dictation with Fn.
   @Published var flow: FlowState?
   var flowJob: Task<Void, Never>?
+  /// How loud the newest sound was, for the wave.
+  var flowLevel: Float = 0
   /// Dictations the user threw away while they were running.
   var flowDropped = Set<UUID>()
   /// The mic was on for commands when Fn was pressed.
   var flowResumes = false
-  /// The last dictated text, until Swoop quits. It is never written to disk.
+  /// Show a page of Swoop's own window.
+  var onHub: ((Hub) -> Void)?
+  /// The mic was turned on to stay on, whatever the setting says.
+  var keeps = false
+  /// The last dictated text, until Swoop quits.
   var lastFlow = ""
   let polisher = Polisher()
   /// Dictation began or ended.
@@ -112,7 +120,17 @@ final class Session: ObservableObject {
   var sentOnRequest = 0
   /// The other steps their words covered: deletes, purchases, installs and so on.
   var didOnRequest = [Asked.Done]()
-  @Published var typist: Typist?
+  @Published var typist: Typist? {
+    didSet {
+      guard typist !== oldValue else { return }
+      draft = Draft()
+      quietly?.cancel()
+    }
+  }
+  /// Words for that box that aren't in it yet, and the wait for the end of the thought.
+  var draft = Draft()
+  var quietly: Task<Void, Never>?
+  let editor = Polisher()
   /// Typing ended by itself, so later words are requests again.
   var lostBox = false
   /// A step before the text failed while the user was still talking, and the brain may know better.
@@ -140,6 +158,7 @@ final class Session: ObservableObject {
     // A copy that only runs checks leaves the real timers alone.
     let regular = preferences === UserDefaults.standard && CommandLine.arguments.dropFirst().allSatisfy { $0 == "--setup" }
     waiting = Waiting(regular ? Worker.root.appendingPathComponent("later.json") : nil)
+    records = Records(regular ? Worker.root.appendingPathComponent("journal.json") : nil, preferences: preferences)
     layouts = LayoutStore(
       preferences === UserDefaults.standard
         ? Worker.root.appendingPathComponent("layouts.json") : nil)
@@ -297,9 +316,10 @@ final class Session: ObservableObject {
     if !AXIsProcessTrustedWithOptions([key: true] as CFDictionary) { privacy("Accessibility") }
     refresh()
   }
-  func stop(_ message: String = "Stopped", preserveCache: Bool = false) {
+  /// `dictating` leaves the dictation alone that has just begun.
+  func stop(_ message: String = "Stopped", preserveCache: Bool = false, dictating: Bool = false) {
     flowResumes = false
-    cancelFlow()
+    if !dictating { cancelFlow() }
     let chat = pursuit?.chat?.log.tail(1500, apart: "\n\n", tidy: true) ?? ""
     if busy { unlearn() }
     stops += 1
@@ -310,7 +330,7 @@ final class Session: ObservableObject {
     watchdog?.cancel()
     expiry?.cancel()
     stopSharing()
-    microphone.stop()
+    if !dictating { microphone.stop() }
     recording = false
     work = []
     typist = nil
@@ -321,7 +341,7 @@ final class Session: ObservableObject {
     finding = nil
     endPursuit()
     heard = ""
-    if !preserveCache || busy || !keepWarm { unloadModels() }
+    if !dictating, !preserveCache || busy || !keepWarm { unloadModels() }
     player?.stop()
     player = nil
     job = nil
@@ -345,9 +365,9 @@ final class Session: ObservableObject {
       answered = true
     }
   }
-  func clear() {
+  func clear(dictating: Bool = false) {
     isOpen = false
-    stop("Ready on this Mac", preserveCache: true)
+    stop("Ready on this Mac", preserveCache: true, dictating: dictating)
     result = ""
     answered = false
     learned = ""
@@ -364,7 +384,7 @@ final class Session: ObservableObject {
     dropImages()
     target = nil
     Desktop.previous = nil
-    expireCache()
+    if !dictating { expireCache() }
   }
   func begin(_ message: String, timeout: Double = 150) -> UUID {
     run = UUID()

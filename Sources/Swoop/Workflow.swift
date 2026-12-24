@@ -15,6 +15,7 @@ extension Session {
     // A new picture means the request is about it, so the built-in rules don't guess.
     let pictured = attach()
     keep(text)
+    records.add(.request, text, app: target?.name ?? "")
     if !pictured { recallImages() }
     if sealed { (sealed, earlier, missed) = (false, nil, nil) }
     showed = (result, answered)
@@ -62,6 +63,17 @@ extension Session {
           try await advance(id)
           return
         }
+        // Teaching a word comes before other lessons: “When I say slew I mean Swoop” isn't a command.
+        if done.isEmpty {
+          mind.refresh()
+          if let spelling = Spelling.parse(text, known: mind.vault.words, isWord: Polisher.isWord) {
+            result = try spell(spelling)
+            answered = true
+            goal = ""
+            end("Learned")
+            return
+          }
+        }
         if let feedback, actsOn(feedback, text) {
           sequence = [.pursue(text)]
           try await advance(id)
@@ -82,7 +94,7 @@ extension Session {
           let expanded = taught != text
           text = taught
           mind.refresh()
-          if spoken { text = mind.vault.fix(text) }
+          if spoken { text = mind.spelled(text) }
           if !expanded, let known = lessons.similar(text) {
             let core = Lessons.core(text)
             let names = await names()
@@ -468,6 +480,7 @@ extension Session {
         if box.element.protectedField {
           // A password isn't shown, kept for “send it” or repeated to Claude later.
           sealed = true
+          records.hideLastRequest()
           outcome = Outcome("Filled in the password box.")
           lastTyped = nil
           pursuit?.pen = nil
@@ -560,6 +573,8 @@ extension Session {
   private func prepare(_ intent: Intent, current: Target?, id: UUID) async throws -> Proposal? {
     switch intent {
     case .app(let name):
+      // Swoop itself is a window here, not an app to look for.
+      if let page = Hub.parse("open " + Rules.normal(name)) { return try recall(.hub(page), current: current) }
       let found = await Task.detached {
         let apps = AppInventory.installed()
         let exact = AppChoice.matching(name, in: apps)

@@ -12,4 +12,4 @@ Names Swoop should recognize, and how they get misheard. The bold name is the ri
 - **ChatGPT** · also: chat gpt, chat g p t, chat jeopardy
 - **Codex** · also: codecs, code x
 - **Obsidian** · also: obsidean
-- **Swoop** · also: swoup, swoope
+- **Swoop** · also: swoup, swoope, slu, sloo, slew, slue, sloop

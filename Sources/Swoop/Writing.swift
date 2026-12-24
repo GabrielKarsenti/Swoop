@@ -9,7 +9,10 @@ extension Session {
     let limit = ProcessInfo.processInfo.systemUptime + (pursuit == nil ? 7 : 1)
     let secret = field == Access.box
     let name = secret ? "password box" : field ?? "text box"
-    if secret { sealed = true }
+    if secret {
+      sealed = true
+      records.hideLastRequest()
+    }
     guard !secret || Access.allows(.passwordBoxes) else {
       throw Problem("I don’t fill in password boxes. You can turn that on under Access in my menu.")
     }

@@ -151,7 +151,7 @@ extension AppDelegate {
       return entry(false, session.status)
     }
     let ready = ProcessInfo.processInfo.systemUptime
-    session.take([.text("Swoop"), .text(" typing"), .text(" check"), .pause, .text(" extra words"), .pause])
+    session.take([.text("Swoop"), .text(" typing"), .text(" check"), .pause, .settle, .text(" extra words"), .pause, .settle])
     await settle()
     let typed = ProcessInfo.processInfo.systemUptime - ready
     try? await Task.sleep(for: .milliseconds(250))

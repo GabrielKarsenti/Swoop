@@ -67,6 +67,8 @@ final class Polisher {
   private var names = [String]()
   private var certain = [(wrong: String, right: String)]()
   private var asked = [(wrong: String, right: String)]()
+  /// The Words note itself. Anything that sounds like one of these is spelled like it.
+  private var listed = [String]()
   var enabled = true
   #if LAB
     static var log = [String]()
@@ -92,6 +94,7 @@ final class Polisher {
       name.dropFirst().contains { $0.isUppercase || !($0.isLetter || $0 == " ") } || !Self.isWord(name.lowercased())
     }
     (certain, asked) = Polish.sort(vault.corrections, isWord: Self.isWord)
+    listed = vault.words
     Self.warm()
   }
   /// The model takes a while to load after a long rest, so ask for it as soon as Fn goes down.
@@ -205,7 +208,8 @@ final class Polisher {
       }
       lines.append(line.mark + (line.mark.isEmpty ? Polish.join(parts) : Polish.item(Polish.join(parts))))
     }
-    return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    // A line break at the start or end was asked for, so it stays.
+    return Polish.nearby(lines.joined(separator: "\n"), names: listed, isWord: Self.isWord).trimmingCharacters(in: .whitespaces)
   }
   private func value(of job: Task<String, Never>, within seconds: Double) async -> String? {
     let once = Once()
@@ -235,6 +239,11 @@ extension Session {
   var polishes: Bool {
     get { !preferences.bool(forKey: "neverPolish") }
     set { preferences.set(!newValue, forKey: "neverPolish") }
+  }
+  /// Write the words in the bar while the user talks. Otherwise there is only a small wave.
+  var showsWords: Bool {
+    get { preferences.bool(forKey: "showWords") }
+    set { preferences.set(newValue, forKey: "showWords") }
   }
   var learnsNames: Bool {
     get { !preferences.bool(forKey: "neverLearnNames") }
@@ -278,12 +287,12 @@ extension Session {
       return explain("Allow Accessibility to dictate")
     }
     let resume = recording || flowResumes
-    let before = [hearing, flowJob].compactMap { $0 }
+    finishTyping()
+    let before = [hearing, flowJob, typist == nil ? nil : pumping].compactMap { $0 }
     // One microphone, one listener. Commands wait until the dictation is done.
     utterance = UUID()
     recording = false
     heard = ""
-    typist = nil
     player?.stop()
     speaking = false
     cacheExpiry?.cancel()
@@ -291,6 +300,7 @@ extension Session {
       let stream = try recorded ?? microphone.start()
       flowResumes = resume
       let state = FlowState()
+      flowLevel = 0
       flow = state
       onFlow?(true)
       flowWatch?.cancel()
@@ -349,7 +359,7 @@ extension Session {
       let job = flowJob
       Task {
         await job?.value
-        if flow == nil, isOpen, !recording { listen() }
+        if flow == nil, isOpen, !recording { listen(keeping: keeps) }
       }
     }
   }
@@ -369,21 +379,25 @@ extension Session {
     var recent = [Microphone.Chunk]()
     var seconds = 0.0
     var spoke = 0.0
+    // Only the time with sound in it, for words a minute.
+    var talked = 0.0
     func show() {
       guard flow?.id == id else { return }
       let words = polisher.preview(said, newest)
       if flow?.words != words { flow?.words = words }
     }
     do {
-      _ = try await voice.call(Request(op: "begin"))
+      _ = try await voice.call(Request(op: "begin", names: mind.expected))
       for await chunk in stream {
         guard !flowDropped.contains(id) else { break }
         seconds += Double(chunk.data.count / 4) / chunk.rate
+        let level = chunk.level
+        if flow?.id == id { flowLevel = level }
         // A tap by accident, or someone who walked away.
         if flow?.id == id, flow?.locked == true, seconds - spoke > (said.isEmpty && newest.isEmpty ? 10 : 60) {
           if said.isEmpty, newest.isEmpty { cancelFlow() } else { finishFlow() }
         }
-        if hush.isIdle(chunk.level, talking: !newest.isEmpty) {
+        if hush.isIdle(level, talking: !newest.isEmpty) {
           recent = recent.suffix(5) + [chunk]
           continue
         }
@@ -391,6 +405,7 @@ extension Session {
           _ = try await voice.call(Request(op: "chunk", samples: early.data, rate: early.rate))
         }
         recent = []
+        talked += Double(chunk.data.count / 4) / chunk.rate
         let part = try await voice.call(Request(op: "chunk", samples: chunk.data, rate: chunk.rate))
         let text = part.text ?? ""
         if text != newest { spoke = seconds }
@@ -424,7 +439,7 @@ extension Session {
       let commanding = flow?.id == id && flow?.commanding == true
       let heard = said.joined(separator: " ")
       if commanding || (!scene.selected.isEmpty && Edit.isOne(heard)) {
-        let ask = Polish.basic(mind.vault.fix(heard))
+        let ask = Polish.basic(mind.spelled(heard))
         guard flowDropped.remove(id) == nil else { return }
         guard !ask.isEmpty else { return endFlow(id) }
         if !scene.selected.isEmpty, Edit.isOne(ask, meant: commanding) {
@@ -453,9 +468,12 @@ extension Session {
       guard flowDropped.remove(id) == nil else { return }
       if !text.isEmpty {
         lastFlow = manner.expand(text)
+        let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
         do {
           try await place(text)
+          records.add(.dictation, lastFlow, app: app, seconds: talked)
         } catch {
+          records.add(.dictation, lastFlow, app: app, seconds: talked, hidden: Typist.nearPassword)
           endFlow(id)
           offer(lastFlow, why: error.localizedDescription)
           return
@@ -538,6 +556,21 @@ extension Session {
       guard let found, !Task.isCancelled else { return }
       learn(found.right, for: found.wrong)
     }
+  }
+  /// A word the person taught, by voice, in the bar or in the window.
+  @discardableResult
+  func spell(_ spelling: Spelling, typed: Bool = false) throws -> String {
+    guard Lessons.savable(spelling.right), Lessons.savable(spelling.wrong ?? "a") else {
+      throw Problem("I don’t save passwords, codes or long numbers.")
+    }
+    mind.refresh()
+    // Said without spelling it, a known name may have been misheard again.
+    let said = typed ? spelling.right : mind.spelled(spelling.right)
+    let right = Rules.normal(said) == Rules.normal(spelling.right) ? spelling.right : said
+    guard let note = mind.text(of: "Words.md") else { throw Problem("I can’t find the Words note in my memory.") }
+    if let next = Vault.respell(Spelling(right, wrong: spelling.wrong), in: note, at: Date()) { mind.write("Words.md", next) }
+    mind.refresh()
+    return "Got it: " + right + ". I’ll listen for it and spell it that way."
   }
   func learn(_ right: String, for wrong: String) {
     mind.refresh()

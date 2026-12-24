@@ -10,9 +10,10 @@ This folder is Swoop’s memory. Swoop reads it before it acts, and rereads a no
 
 ## What Swoop is
 
-- **Swoop** · A voice assistant for this Mac. It lives in the menu bar as a small pill at the top of the screen · also: you, yourself, this app
+- **Swoop** · A voice assistant for this Mac. It lives in the menu bar and shows one small box, at the bottom of the screen until it is dragged somewhere else · also: you, yourself, this app
 - **What Swoop can do** · Open apps, sites and projects, click, type while you talk, press keys, scroll, use menus, search, look things up, answer questions about the screen or a pasted picture, draw on the screen, teach an app step by step, watch a window, set reminders, and carry out longer tasks one step at a time · also: what can you do, help, abilities
 - **Swoop’s app** · Installed in the Applications folder inside your home folder
+- **Swoop’s window** · Home with stats, History, Words, Shortcuts and Settings. Say open Swoop, open your settings, show me my history or show me my stats · also: your app, your settings, analytics, dashboard
 - **Swoop’s memory** · This folder of plain notes · also: your memory, your notes
 
 ## How Swoop thinks
@@ -33,9 +34,14 @@ This folder is Swoop’s memory. Swoop reads it before it acts, and rereads a no
 
 ## Voice commands
 
-- **Start and stop listening** · The shortcut, or the microphone button in the pill
-- **Dictate anywhere** · Hold Fn, talk and let go, or tap Fn and tap again when done. Swoop takes out the ums and types it at the cursor. It needs no Claude and nothing leaves the Mac. Phrases and styles are in [[Dictation]] · also: dictation, voice typing, Whisper Flow, Wispr Flow
+- **Talk to Swoop hands-free** · Press Fn twice, then Control twice. The mic stays on. Escape switches to typing, and Fn leaves
+- **Type to Swoop** · Press Fn twice, then Control once. Control twice switches to talking
+- **Start and stop listening** · Those shortcuts, or the microphone button in the box
+- **Dictate anywhere** · Hold Fn, talk and let go, or press Fn twice and once more when done. Swoop listens to everything first, takes out the ums, puts it in order and then types it at the cursor. It needs no Claude and nothing leaves the Mac. Only a small wave shows meanwhile. To see the words as you talk, turn on Show my words while I dictate under Controls. Phrases and styles are in [[Dictation]] · also: dictation, voice typing, Whisper Flow, Wispr Flow
 - **Tell Swoop what to do from anywhere** · Hold Fn and Control. With text selected, say how to change it. Otherwise say any request · also: edit by voice, rewrite
+- **New lines while dictating** · Say new line, new line twice, or two shift enters. They are always instructions, never typed
+- **Teach a word** · Say my last name is spelled, and the letters. Or say when I say this word, I mean that one. Or add it under Words in Swoop’s window · also: dictionary, vocabulary, spelling
+- **Move the box** · Drag it. It stays there. Put It Back is under Settings
 - **Type the last dictation again** · Control Command V
 - **Stop** · Say stop, or press Escape
 - **Fix a mistake** · Say scratch that, or no, I meant and the right words
@@ -45,8 +51,8 @@ This folder is Swoop’s memory. Swoop reads it before it acts, and rereads a no
 - **Get told when something happens** · Say tell me when, and what to look for. Swoop watches the window in front, and can do something afterwards · also: watch, wait, notify
 - **Reminders and later** · Say remind me in 20 minutes, or at 5 open an app. Cancel with stop watching or cancel my timer · also: timer, alarm, schedule
 - **Send a dictation** · End with send this prompt, or press enter
-- **Earlier requests** · Press the up arrow in an empty pill, or see Recent requests in the menu · also: history
-- **Change the shortcut** · Open Swoop with, in the menu
+- **Earlier requests** · Press the up arrow in an empty pill, or see Recent requests in the menu. Everything dictated and asked is under History in Swoop’s window
+- **Change the shortcut** · Type to Swoop with, in the menu or under Settings
 - **Follow along** · Turn on Show me each step before doing it, under Controls in the menu
 - **Teach Swoop** · Say when I say this, do that. Or say what was wrong: Swoop fixes it and remembers
 - **Open this memory** · Say open your memory

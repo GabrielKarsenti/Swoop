@@ -12,6 +12,8 @@ public enum Heard: Equatable, Sendable {
   case fix(Int, String)
   /// The user paused. “Scratch that” removes text back to the previous pause.
   case pause
+  /// It has been quiet for a while, so the thought is complete and can go in the box.
+  case settle
   case scratch, tidy
   case doneTyping
   /// A finished request. `done` lists the steps that already ran.

@@ -114,9 +114,11 @@ final class Shortcuts {
   var onHide: (() -> Void)?
   /// True while the mic is on, when Escape is shared with the app in front.
   var isListening: (() -> Bool)?
-  /// Fn talks: hold it, or tap it to keep listening.
-  var onFlow: ((FnKey.Action) -> Void)?
+  /// Fn and Control: dictate, ask, and move between typing to Swoop and talking to it.
+  var onFlow: ((TalkKeys.Action) -> Void)?
   var usesFn: (() -> Bool)?
+  /// What Swoop is doing right now, which decides what those keys mean.
+  var place: (() -> TalkKeys.Place)?
   /// A dictation is still being cleaned up, or about to be sent.
   var isFlowing: (() -> Bool)?
   var canRepeat: (() -> Bool)?
@@ -124,8 +126,10 @@ final class Shortcuts {
   /// A key from the keyboard, when the user lets Swoop learn from typing.
   var onKey: ((NSEvent) -> Void)?
   var learnsKeys: (() -> Bool)?
-  private(set) var fn = FnKey()
+  private(set) var fn = TalkKeys()
+  private var fnClock: Timer?
   private var fnTaken = false
+  private var controlDown = 0.0
   private var escapeTaken = false
   private var fnWatch: Timer?
   private weak var panel: NSWindow?
@@ -189,31 +193,66 @@ final class Shortcuts {
 
   func resetGlobal() { global.reset() }
   /// Dictation ended without the key, for example with the button.
-  func endFn() { fn.ended() }
+  func endFn() {
+    fn.ended()
+    fnClock?.invalidate()
+  }
+  private func act(_ action: TalkKeys.Action) {
+    watchClock()
+    guard action != .none else { return }
+    RunLoop.main.perform(inModes: [.common, .eventTracking, .modalPanel]) { [weak self] in
+      self?.onFlow?(action)
+    }
+  }
+  /// One tap or two only shows a moment later.
+  private func watchClock() {
+    fnClock?.invalidate()
+    guard let due = fn.deadline else { return }
+    let timer = Timer(timeInterval: max(0.001, due - ProcessInfo.processInfo.systemUptime + 0.004), repeats: false) { [weak self] _ in
+      guard let self else { return }
+      self.act(self.fn.tick(at: ProcessInfo.processInfo.systemUptime))
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    fnClock = timer
+  }
 
-  /// The key next to Control. macOS sends it as a modifier, and some keyboards add key 179, which
-  /// opens the emoji picker.
+  /// Fn is the key next to Control. macOS sends it as a modifier, and some keyboards add key 179,
+  /// which opens the emoji picker.
   private func handleFn(_ type: CGEventType, _ event: CGEvent, code: Int) -> Bool {
     let now = ProcessInfo.processInfo.systemUptime
-    func act(_ action: FnKey.Action) {
-      guard action != .none else { return }
-      RunLoop.main.perform(inModes: [.common, .eventTracking, .modalPanel]) { [weak self] in
-        self?.onFlow?(action)
-      }
-    }
+    let place = place?() ?? .away
     if type == .flagsChanged {
-      if code == kVK_Control || code == kVK_RightControl, event.flags.contains(.maskControl) { act(fn.control()) }
-      guard code == kVK_Function else { return false }
+      if code == kVK_Control || code == kVK_RightControl {
+        guard usesFn?() == true, !IsSecureEventInputEnabled() else { return false }
+        let others = !event.flags.intersection([.maskCommand, .maskShift, .maskAlternate, .maskSecondaryFn]).isEmpty
+        let down = event.flags.contains(.maskControl)
+        // Control with a click or the scroll wheel isn't a tap either.
+        if down {
+          controlDown = now
+        } else if [CGEventType.leftMouseDown, .rightMouseDown, .scrollWheel].contains(where: {
+          CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) <= now - controlDown
+        }) {
+          act(fn.otherKey(at: now))
+          return false
+        }
+        act(fn.control(down: down, alone: !others, place: place, at: now))
+        return false
+      }
+      guard code == kVK_Function else {
+        // Command, Shift or Option: whatever Control was doing, it isn't a tap.
+        if fn.deadline != nil, event.flags.contains(.maskControl) { act(fn.otherKey(at: now)) }
+        return false
+      }
       let down = event.flags.contains(.maskSecondaryFn)
       if down {
         guard !IsSecureEventInputEnabled(), usesFn?() == true else { return false }
         let others = !event.flags.intersection([.maskCommand, .maskShift, .maskAlternate]).isEmpty
-        act(fn.press(down: true, others: others, control: event.flags.contains(.maskControl), at: now))
+        act(fn.press(down: true, others: others, control: event.flags.contains(.maskControl), place: place, at: now))
         fnTaken = !others
         if fn.held { watchFn() }
         return fnTaken
       }
-      act(fn.press(down: false, at: now))
+      act(fn.press(down: false, place: place, at: now))
       defer { fnTaken = false }
       return fnTaken
     }
@@ -223,12 +262,15 @@ final class Shortcuts {
         escapeTaken = false
         return true
       }
-      if type == .keyDown, fn.listening || isFlowing?() == true {
-        escapeTaken = true
-        act(fn.listening ? fn.escape() : .cancel)
-        return true
-      }
-      return false
+      guard type == .keyDown else { return false }
+      if escapeTaken, event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return true }
+      escapeTaken = false
+      guard event.flags.intersection([.maskCommand, .maskControl, .maskShift, .maskAlternate]).isEmpty else { return false }
+      let action = !fn.listening && isFlowing?() == true ? .cancel : fn.escape(place: place)
+      guard action != .none else { return false }
+      escapeTaken = true
+      act(action)
+      return true
     }
     if type == .keyDown { act(fn.otherKey(at: now)) }
     // Control-Command-V types the last dictation again.
@@ -257,7 +299,7 @@ final class Shortcuts {
       guard gone > 2 else { return }
       timer.invalidate()
       self.fnTaken = false
-      if self.fn.press(down: false, at: ProcessInfo.processInfo.systemUptime) == .finish { self.onFlow?(.finish) }
+      self.act(self.fn.press(down: false, place: self.place?() ?? .away, at: ProcessInfo.processInfo.systemUptime))
     }
   }
   func resetPanel() {
@@ -302,6 +344,12 @@ final class Shortcuts {
       RunLoop.main.perform(inModes: [.common]) { [weak self] in
         if let key = NSEvent(cgEvent: copy) { self?.onKey?(key) }
       }
+    }
+    // An Escape that Swoop presses for the person isn't meant for Swoop.
+    if code == kVK_Escape, type != .flagsChanged,
+      event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(ProcessInfo.processInfo.processIdentifier)
+    {
+      return false
     }
     if handleFn(type, event, code: code) { return true }
     guard type != .flagsChanged else { return false }

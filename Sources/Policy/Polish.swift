@@ -1,68 +1,5 @@
 import Foundation
 
-/// The Fn key as a talk button. Hold it, talk and let go, or tap it once to keep listening and
-/// tap it again to finish. With Control the words are for Swoop: change what is selected, or do
-/// what they say.
-public struct FnKey: Sendable {
-  public enum Action: Equatable, Sendable { case none, start, command, lock, finish, cancel }
-  private enum State: Equatable { case idle, held(Double), locked, spent }
-  /// A press shorter than this is a tap.
-  public static let tap = 0.35
-  private var state = State.idle
-  public init() {}
-  public var listening: Bool {
-    switch state {
-    case .held, .locked: return true
-    default: return false
-    }
-  }
-  public var held: Bool { if case .held = state { return true } else { return false } }
-
-  /// `others` means Command, Option or Shift is down too, so this is some shortcut.
-  public mutating func press(down: Bool, others: Bool = false, control: Bool = false, at time: Double) -> Action {
-    switch (state, down) {
-    case (.idle, true):
-      state = others ? .spent : .held(time)
-      return others ? .none : control ? .command : .start
-    case (.held(let since), false):
-      let tapped = time - since < Self.tap
-      state = tapped ? .locked : .idle
-      return tapped ? .lock : .finish
-    case (.locked, true):
-      state = .spent
-      return .finish
-    case (.spent, false):
-      state = .idle
-      return .none
-    default: return .none
-    }
-  }
-  /// Control went down a little after Fn.
-  public mutating func control() -> Action { held ? .command : .none }
-  /// Another key went down. Right after Fn that is a shortcut such as Fn-Delete, not talking.
-  public mutating func otherKey(at time: Double) -> Action {
-    guard case .held(let since) = state, time - since < 1 else { return .none }
-    state = .spent
-    return .cancel
-  }
-  public mutating func escape() -> Action {
-    switch state {
-    case .held: state = .spent
-    case .locked: state = .idle
-    default: return .none
-    }
-    return .cancel
-  }
-  /// Listening ended for another reason.
-  public mutating func ended() {
-    switch state {
-    case .held: state = .spent
-    case .locked: state = .idle
-    default: break
-    }
-  }
-}
-
 /// Turns the way people talk into the text they meant. A model on this Mac does the rewriting.
 /// Everything here can be checked without it, including whether its answer can be trusted.
 public enum Polish {
@@ -151,27 +88,33 @@ public enum Polish {
     "comma", "period", "colon", "semicolon", "ellipsis", "question", "exclamation", "full", "quote", "quotes",
     "parenthesis",
   ]
-  private static let articles: Set<String> = ["a", "an", "the", "this", "that", "each", "every", "another", "one", "any", "no", "whole"]
-  /// “Dear Sam comma new line thanks” is written the way it was meant, before anything else.
+  private static let greetings: Set<String> = ["dear", "hi", "hello", "hey", "good", "best", "kind", "thanks", "thank", "yours", "sincerely"]
+  /// “Dear Sam comma new line thanks” is written the way it was meant, before anything else. Breaks
+  /// at the very start and end count too: someone who says “new line” last wants to go on below.
   public static func marks(_ text: String) -> String {
     var lines = [[String]]([[]])
     let all = words(text)
+    let plain = all.map(Dictation.plain)
     var i = 0
+    var floor = 0
     while i < all.count {
-      let word = Dictation.plain(all[i])
-      let next = i + 1 < all.count ? Dictation.plain(all[i + 1]) : ""
-      let later = i + 2 < all.count ? Dictation.plain(all[i + 2]) : ""
-      let named = lines.last?.last.map { articles.contains(Dictation.plain($0)) } ?? false
-      if word == "common", next == "new", ["line", "paragraph"].contains(later), !named, let last = lines[lines.count - 1].popLast() {
+      if plain[i] == "common", i + 2 < all.count, plain[i + 1] == "new", ["line", "paragraph"].contains(plain[i + 2]),
+        let last = lines[lines.count - 1].popLast()
+      {
         // “Dear Sam, comma, new line” is often heard as “common new line”.
         lines[lines.count - 1].append(last.hasSuffix(",") ? last : last + ",")
         i += 1
-      } else if word == "new", ["line", "paragraph"].contains(next), !named, later != "of" {
-        lines += next == "line" ? [[]] : [[], []]
-        i += 2
-      } else if word == "newline", !named {
-        lines.append([])
-        i += 1
+        floor = i
+      } else if let found = Breaks.find(all, plain, at: i, floor: floor) {
+        lines[lines.count - 1].removeLast(found.before)
+        // “The door is blue, new line, …”: the comma was only the breath before the order.
+        let line = lines[lines.count - 1]
+        if line.count > 3, let last = line.last, last.hasSuffix(","), !greetings.contains(Dictation.plain(line[0])) {
+          lines[lines.count - 1][line.count - 1] = last.dropLast() + "."
+        }
+        lines += Array(repeating: [], count: found.lines)
+        i += found.length
+        floor = i
       } else {
         lines[lines.count - 1].append(all[i])
         i += 1
@@ -182,7 +125,7 @@ public enum Polish {
       var scribe = Scribe()
       return scribe.write(line, ended: true)
     }
-    return written.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    return written.joined(separator: "\n").trimmingCharacters(in: .whitespaces)
   }
 
   // MARK: Pieces
@@ -693,10 +636,14 @@ public enum Polish {
     }
     return (always, asked)
   }
-  /// “Ask claw to fix it” can only mean Claude.
+  /// “Ask claw to fix it” can only mean Claude. So does a capital in the middle of a sentence, which
+  /// the speech model only writes when it heard a name.
   public static func address(_ text: String, _ corrections: [(wrong: String, right: String)]) -> String {
     var out = words(text)
-    for i in out.indices.dropFirst() where ["ask", "tell", "let", "hey", "asked", "told", "open"].contains(Dictation.plain(out[i - 1])) {
+    for i in out.indices.dropFirst() {
+      let before = Dictation.plain(out[i - 1])
+      let name = out[i].first?.isUppercase == true && out[i - 1].last.map { ".?!:".contains($0) } == false
+      guard name || ["ask", "tell", "let", "hey", "asked", "told", "open", "opening", "activate", "activating"].contains(before) else { continue }
       let plain = Dictation.plain(out[i])
       guard let right = corrections.first(where: { $0.wrong.lowercased() == plain })?.right else { continue }
       out[i] = right + out[i].reversed().prefix { ",.?!;:".contains($0) }.reversed()
@@ -724,7 +671,9 @@ public enum Polish {
   /// letters, and a search box gets no period.
   public static func fit(_ text: String, after before: String?, search: Bool = false) -> String {
     var text = text
-    if let last = before?.last(where: { !$0.isWhitespace }), last.isLetter || last.isNumber || last == "," {
+    // On a line of its own it starts a sentence.
+    let fresh = before?.reversed().prefix { $0.isWhitespace }.contains(where: \.isNewline) == true
+    if !fresh, let last = before?.last(where: { !$0.isWhitespace }), last.isLetter || last.isNumber || last == "," {
       let first = text.prefix { !$0.isWhitespace }
       if openers.contains(Dictation.plain(String(first))) { text = first.lowercased() + text.dropFirst(first.count) }
     }

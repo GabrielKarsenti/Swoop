@@ -171,13 +171,13 @@ private let note = """
 }
 
 @Test func controlTurnsDictationIntoARequest() {
-  var key = FnKey()
+  var key = TalkKeys()
   #expect(key.press(down: true, control: true, at: 0) == .command)
   #expect(key.press(down: false, at: 2) == .finish)
   #expect(key.press(down: true, at: 5) == .start)
-  #expect(key.control() == .command)
+  #expect(key.control(down: true, at: 5.1) == .command)
   #expect(key.press(down: false, at: 7) == .finish)
-  #expect(key.control() == .none)
+  #expect(key.control(down: true, at: 8) == .none)
   #expect(key.press(down: true, others: true, control: true, at: 9) == .none)
 }
 

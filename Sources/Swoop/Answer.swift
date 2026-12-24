@@ -39,6 +39,8 @@ final class AnswerBox {
     frame: NSRect(x: 0, y: 0, width: PillLayout.answerWidth, height: 60))
   private unowned let pill: PillView
   private(set) var message = ""
+  /// Which edge of the pill stays still.
+  var side: () -> PillLayout.Side = { .left }
 
   init(pill: PillView) {
     self.pill = pill
@@ -53,6 +55,7 @@ final class AnswerBox {
     panel.level = .floating
     panel.isFloatingPanel = true
     panel.hidesOnDeactivate = false
+    panel.canHide = false
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.isReleasedWhenClosed = false
     panel.isRestorable = false
@@ -164,7 +167,7 @@ final class AnswerBox {
     // The text wraps at the new width first, and then its height is known.
     if panel.frame.width != width { panel.setContentSize(NSSize(width: width, height: panel.frame.height)) }
     panel.setFrame(
-      PillLayout.answer(height: height, width: width, by: host.frame, in: screen.visibleFrame), display: true)
+      PillLayout.answer(height: height, width: width, by: host.frame, side: side(), in: screen.visibleFrame), display: true)
   }
 
   func close() {

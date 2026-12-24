@@ -10,8 +10,8 @@ func tone(_ level: CGFloat) -> NSColor {
 /// One surface, 36 points high for a single line and taller for more. The ends are round, with a
 /// thin reflected edge and a very slight falloff towards either end.
 private enum PillSurface {
-  private static let radius = PillLayout.size.height / 2
   static func paint(in rect: NSRect) {
+    let radius = min(PillLayout.size.height, rect.height) / 2
     let outline = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
     NSGraphicsContext.saveGraphicsState()
     outline.addClip()
@@ -148,6 +148,76 @@ final class PillCloseButton: NSButton {
   }
 }
 
+/// Dictation at a glance: a few bars that move with the voice. A click finishes it.
+@MainActor
+final class WaveView: NSView {
+  var level: (() -> Float)?
+  var onPress: (() -> Void)?
+  /// Done listening, and the text is on its way.
+  var cleaning = false
+  /// The words are for Swoop, not for the text box.
+  var asking = false
+  private var timer: Timer?
+  private var swing: CGFloat = 0
+  private var clock = 0.0
+  override var isHidden: Bool {
+    didSet {
+      guard isHidden != oldValue else { return }
+      timer?.invalidate()
+      timer = nil
+      swing = 0
+      guard !isHidden else { return }
+      let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated { self?.tick() }
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      self.timer = timer
+    }
+  }
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  private var grabbed: NSPoint?
+  override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control) { rightMouseDown(with: event) } else { grabbed = NSEvent.mouseLocation }
+  }
+  // The wave can be dragged like the box. Only a click that stays put finishes the dictation.
+  override func mouseDragged(with event: NSEvent) {
+    guard let start = grabbed else { return }
+    let now = NSEvent.mouseLocation
+    guard hypot(now.x - start.x, now.y - start.y) > 3 else { return }
+    grabbed = nil
+    window?.performDrag(with: event)
+  }
+  override func mouseUp(with event: NSEvent) {
+    guard grabbed != nil else { return }
+    grabbed = nil
+    onPress?()
+  }
+  func tick() {
+    clock += 1 / 30
+    let next = cleaning ? 0 : PillLayout.swing(level?() ?? 0)
+    // Up at once with the voice, and down slowly.
+    swing += (next - swing) * (next > swing ? 0.5 : 0.14)
+    needsDisplay = true
+  }
+  override func draw(_ dirtyRect: NSRect) {
+    let count = 9
+    let thick: CGFloat = 2.5
+    let left = bounds.midX - (CGFloat(count) * thick * 2 - thick) / 2
+    let color = asking ? NSColor(srgbRed: 0.47, green: 0.76, blue: 1, alpha: 1) : tone(230)
+    for i in 0..<count {
+      let middle = 1 - abs(CGFloat(i) - CGFloat(count / 2)) / CGFloat(count / 2) * 0.6
+      let ripple = CGFloat(sin(clock * 6 - Double(i) * 0.7))
+      let height = cleaning
+        ? thick + max(0, ripple) * 2.5
+        : thick + swing * middle * (0.7 + 0.3 * CGFloat(sin(clock * 10 + Double(i) * 1.9))) * 15
+      color.withAlphaComponent(cleaning ? 0.55 + 0.35 * max(0, ripple) : 0.95).setFill()
+      let bar = NSRect(x: left + CGFloat(i) * thick * 2, y: bounds.midY - height / 2, width: thick, height: height)
+      NSBezierPath(roundedRect: bar, xRadius: thick / 2, yRadius: thick / 2).fill()
+    }
+  }
+}
+
 /// The words in the pill, typed or shown.
 @MainActor
 private enum PillText {
@@ -170,7 +240,15 @@ final class PillView: NSView, NSTextFieldDelegate {
   let session: Session
   let microphone = MicButton(frame: NSRect(x: 204, y: 0, width: 36, height: 36))
   let closeButton = PillCloseButton(frame: NSRect(x: 3, y: 7, width: 24, height: 24))
+  let wave = WaveView(frame: NSRect(origin: .zero, size: PillLayout.wave))
   private let input = NSTextField(frame: NSRect(x: 30, y: 9, width: 172, height: 18))
+  /// The bar is only on screen because of a dictation.
+  var visiting = false
+  /// For the automatic checks, whatever this person chose.
+  var forcedWords: Bool?
+  private var showsWords: Bool { forcedWords ?? session.showsWords }
+  /// Only the wave shows. A countdown always gets its text, because it can still be stopped.
+  var waving: Bool { visiting && !editing && !showsWords && session.flow?.sending == 0 }
   var hasTypingFocus: Bool {
     guard editing, !input.isHidden, let editor = input.currentEditor() else { return false }
     return window?.firstResponder === editor && editor.isEditable
@@ -233,6 +311,10 @@ final class PillView: NSView, NSTextFieldDelegate {
     input.setAccessibilityLabel("Command")
     input.isHidden = true
     addSubview(input)
+    wave.isHidden = true
+    wave.level = { [weak self] in self?.session.flowLevel ?? 0 }
+    wave.onPress = { [weak self] in self?.onVoice?() }
+    addSubview(wave)
     observation = session.objectWillChange.sink { [weak self] _ in
       DispatchQueue.main.async { self?.sync() }
     }
@@ -289,14 +371,15 @@ final class PillView: NSView, NSTextFieldDelegate {
     if let flow = session.flow {
       state = flow.cleaning ? .working : .recording
       label = "Finish dictation"
+      let words = showsWords ? flow.words : ""
       displayText =
         flow.sending > 0
         ? "Pressing Return in \(flow.sending)… Esc to stop"
-        : !flow.words.isEmpty
-          ? flow.words : flow.cleaning
+        : !words.isEmpty
+          ? words : flow.cleaning
             ? (flow.commanding ? "Working on it…" : "Cleaning it up…") : flow.commanding
-              ? (flow.locked ? "What should I do? Tap Fn when done" : "What should I do? Let go when done")
-              : flow.locked ? "Listening… tap Fn to finish" : "Listening… let go to finish"
+              ? "What should I do? Let go when done"
+              : flow.locked ? "Listening… press Fn to finish" : "Listening… let go to finish"
     } else if session.recording, session.proposal == nil {
       state = .recording
       label = "Turn off the microphone"
@@ -306,7 +389,7 @@ final class PillView: NSView, NSTextFieldDelegate {
       } else if session.busy || session.failed || session.typist != nil {
         displayText = session.status
       } else {
-        displayText = session.result.isEmpty ? "Listening…" : reply
+        displayText = session.result.isEmpty ? "Listening… Esc to type" : reply
       }
     } else if let pending = session.proposal {
       state = .review
@@ -327,6 +410,11 @@ final class PillView: NSView, NSTextFieldDelegate {
     } else {
       displayText = reply
     }
+    closeButton.isHidden = waving
+    microphone.isHidden = waving
+    wave.cleaning = session.flow?.cleaning == true
+    wave.asking = session.flow?.commanding == true
+    if wave.isHidden == waving { wave.isHidden = !waving }
     microphone.activity = state
     microphone.setAccessibilityLabel(label)
     let hint =
@@ -384,6 +472,7 @@ final class PillView: NSView, NSTextFieldDelegate {
   private var rows: Int { overflow != nil && overflow == displayText ? 1 : Self.most }
   /// How big the pill has to be for the words in it.
   var wanted: NSSize {
+    if waving { return PillLayout.wave }
     if editing {
       // The field keeps 2 points free on each side of its text.
       let words = input.stringValue.isEmpty ? note ?? "" : input.stringValue
@@ -401,6 +490,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
   }
   private func arrange() {
+    wave.frame = bounds
     // The buttons stay at the top, where they were before the pill grew.
     let top = bounds.height - PillLayout.size.height
     closeButton.setFrameOrigin(NSPoint(x: 3, y: top + 7))
@@ -432,8 +522,8 @@ final class PillView: NSView, NSTextFieldDelegate {
       NSColor.systemCyan.setStroke()
       if session.live { dot.fill() } else { dot.stroke() }
     }
-    guard !editing, !displayText.isEmpty else { return }
-    let hearing = session.recording && !session.heard.isEmpty || session.flow?.words.isEmpty == false
+    guard !editing, !waving, !displayText.isEmpty else { return }
+    let hearing = session.recording && !session.heard.isEmpty || showsWords && session.flow?.words.isEmpty == false
     let width = input.frame.width - 1
     let line = PillText.line(PillText.shown)
     let room = floor((bounds.height - 18) / line) * line
@@ -556,7 +646,9 @@ final class PillView: NSView, NSTextFieldDelegate {
     editor.insertText(gap + Polish.fit(text, after: start), replacementRange: editor.selectedRange())
     return true
   }
-  /// Used by the automatic checks to fill the bar the way typing does.
+  /// What is typed in the bar and not sent yet.
+  var typed: String { editing ? input.stringValue : "" }
+  /// Fills the bar the way typing does.
   func write(_ text: String) {
     input.stringValue = text
     controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))

@@ -27,7 +27,8 @@ final class SwoopPanel: NSPanel {
     }
     return super.performKeyEquivalent(with: event)
   }
-  override var canBecomeKey: Bool { true }
+  // A click on the wave leaves the keyboard with the app the words are for.
+  override var canBecomeKey: Bool { bar?.waving != true }
   override var canBecomeMain: Bool { false }
 }
 
@@ -47,15 +48,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   lazy var pill = PillView(session: session)
   lazy var answerBox = AnswerBox(pill: pill)
   /// The top left corner of the small pill, and where the pill was last put.
-  private var home = NSPoint.zero
+  private(set) var home = NSPoint.zero
   private var placed = NSRect.zero
+  /// Words typed in the box before the mic came on.
+  private var unsent = ""
   private let checking = CommandLine.arguments.contains("--check-shortcuts")
   private var permissionRetry: Timer?
   /// Watches for the user going somewhere else while a typed request runs.
   private var elsewhere: Any?
   /// The bar is only on screen because of a dictation.
-  private var flowOnly = false
+  private var flowOnly = false { didSet { pill.visiting = flowOnly } }
   weak var trackingMenu: NSMenu?
+  /// Swoop's own window, once it was opened.
+  private(set) var hub: HubWindow?
   private var news = [(text: String, then: String?)]()
   private var courier: Timer?
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -80,6 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     panel.level = .floating
     panel.isFloatingPanel = true
     panel.hidesOnDeactivate = false
+    // Hiding Swoop's window doesn't take the box along.
+    panel.canHide = false
     panel.isMovable = true
     panel.isMovableByWindowBackground = true
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -121,17 +128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       self?.session.recording == true || self?.session.chatting == true
     }
     hotkeys.usesFn = { [weak self] in self?.session.usesFn == true && !Session.fnTaken }
-    hotkeys.onFlow = { [weak self] action in
-      guard let session = self?.session else { return }
-      switch action {
-      case .start: session.startFlow()
-      case .command: session.commandFlow()
-      case .lock: session.lockFlow()
-      case .finish: session.finishFlow()
-      case .cancel: session.cancelFlow()
-      case .none: break
-      }
-    }
+    hotkeys.place = { [weak self] in self?.place ?? .away }
+    hotkeys.onFlow = { [weak self] action in self?.act(action) }
     hotkeys.isFlowing = { [weak self] in self?.session.flow != nil }
     hotkeys.canRepeat = { [weak self] in
       self?.session.usesFn == true && self?.session.lastFlow.isEmpty == false && self?.session.flow == nil && !Session.fnTaken
@@ -142,7 +140,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     session.onFlow = { [weak self] on in self?.showFlow(on) }
     session.onRequest = { [weak self] text in self?.request(text) }
     session.onExplain = { [weak self] in self?.explainFlow() }
-    session.onDictated = { [weak self] text in self?.pill.insert(text) == true }
+    session.onDictated = { [weak self] text in self?.pill.insert(text) == true || self?.hub?.insert(text) == true }
+    session.onHub = { [weak self] page in self?.openHub(page) }
     session.onYield = { [weak self] in self?.yieldKeyboard() }
     session.composing = { [weak self] in self?.pill.composing == true }
     session.waiting.onNews = { [weak self] text, then in
@@ -164,6 +163,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     ] {
       notifications.addObserver(self, selector: #selector(sleepNow), name: name, object: nil)
     }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(screensChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    answerBox.side = { [weak self] in self?.side ?? .center }
     panel.orderOut(nil)
     if checking {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [self] in
@@ -236,13 +238,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       withTarget: self, selector: #selector(settleAnswer), object: nil)
     perform(#selector(settleAnswer), with: nil, afterDelay: 0.15)
   }
-  @objc private func settleAnswer() { answerBox.place() }
+  @objc private func settleAnswer() {
+    noteDrag()
+    answerBox.place()
+  }
+  /// The box is somewhere Swoop didn't put it, so the person did. It opens there from now on.
+  private func noteDrag() {
+    let now = panel.frame
+    guard panel.isVisible, now.origin != placed.origin || now.size != placed.size, let screen = panel.screen ?? NSScreen.main else { return }
+    home = PillLayout.home(dragged: now, in: screen.visibleFrame)
+    placed = now
+    spot = PillLayout.spot(home: home, in: screen.visibleFrame, screen: screen.name)
+  }
   /// Make the pill as big as its words need.
   func fit() {
     guard panel.isVisible else { return }
-    let now = panel.frame
     // The user dragged it, so it grows from there.
-    if now.origin != placed.origin || now.size != placed.size { home = NSPoint(x: now.minX, y: now.maxY) }
+    noteDrag()
+    let now = panel.frame
     let screen = (panel.screen ?? NSScreen.main)?.visibleFrame ?? now
     let next = PillLayout.frame(pill.wanted, home: home, in: screen)
     placed = next
@@ -258,6 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if previous != hotkeys.available { updateSetupReport(force: true) }
     }
     if panel.isVisible { session.refresh() }
+    hub?.model.refresh()
   }
   @objc func sleepNow() {
     hotkeys.resetGlobal()
@@ -276,18 +290,137 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       show()
     }
   }
-  /// While Fn dictation runs, the bar sits at the bottom of the screen and leaves the keyboard
-  /// alone. If it was open already, it stays where it is.
+  /// What Swoop is doing, for the keys.
+  var place: TalkKeys.Place {
+    guard panel.isVisible, !flowOnly else { return .away }
+    return session.recording ? .talking : .typing
+  }
+  func act(_ action: TalkKeys.Action) {
+    switch action {
+    case .none: break
+    case .start: session.startFlow()
+    case .command: session.commandFlow()
+    case .lock:
+      if session.flow == nil || session.flow?.cleaning == true { session.startFlow() }
+      session.lockFlow()
+    case .finish: session.finishFlow()
+    case .cancel: session.cancelFlow()
+    case .leave: leave()
+    case .alone: dictateAlone()
+    case .type: type()
+    case .talk: talk()
+    }
+  }
+  /// Out of Swoop. Words that were said for a text box still go there first.
+  private func leave() {
+    session.cancelFlow()
+    afterTyping { self.hide() }
+  }
+  private func afterTyping(_ next: @escaping () -> Void) {
+    guard session.typist != nil, !session.draft.isEmpty || session.pumping != nil else { return next() }
+    session.finishTyping()
+    Task {
+      while session.pumping != nil { try? await Task.sleep(for: .milliseconds(30)) }
+      next()
+    }
+  }
+  /// Fn is held while Swoop is open: Swoop closes, and the dictation goes on in the app in front.
+  /// Something Swoop is still working on goes on too.
+  private func dictateAlone() {
+    guard place != .away, session.flow != nil else { return }
+    guard !session.busy, session.typist == nil else { return yieldKeyboard() }
+    reviewPanel.close()
+    reviewPanel.contentViewController = nil
+    stopFollowing()
+    unsent = ""
+    pill.endEditing(keeping: false)
+    session.clear(dictating: true)
+    answerBox.close()
+    flowOnly = true
+    panel.orderOut(nil)
+    panel.orderFrontRegardless()
+    pill.sync()
+    fit()
+  }
+  /// Swoop, to type to. Words that were being said come along, so nothing has to be said twice.
+  func type() {
+    var words = session.flow?.words ?? ""
+    if session.flow != nil { session.cancelFlow() }
+    if session.recording { words = session.quiet() }
+    if words.isEmpty { words = unsent }
+    unsent = ""
+    // The box in the other app needs the keyboard until its words are in.
+    afterTyping {
+      self.show()
+      if !words.isEmpty, self.pill.typed.isEmpty { self.pill.write(words) }
+    }
+  }
+  /// Swoop, to talk to. The mic stays on for one request after another.
+  func talk() {
+    // One microphone, one listener: a dictation that is thrown away has to let go of it first.
+    let before = session.flow == nil ? nil : session.flowJob
+    if let words = session.flow?.words, !words.isEmpty { session.lastFlow = words }
+    if session.flow != nil { session.cancelFlow() }
+    unsent = pill.typed
+    if place == .away { show() }
+    Task {
+      await before?.value
+      guard panel.isVisible, session.flow == nil, !session.recording else { return }
+      pill.endEditing()
+      if checking { yieldKeyboard() } else { session.listen(keeping: true) }
+      pill.sync()
+    }
+  }
+
+  // MARK: Where the box is
+
+  private static var checkedSpot = PillLayout.Spot.start
+  /// Where the person keeps the box. Swoop, its answers and the dictation wave all use it.
+  var spot: PillLayout.Spot {
+    get {
+      if checking { return Self.checkedSpot }
+      guard let data = session.preferences.data(forKey: "boxSpot") else { return .start }
+      return (try? JSONDecoder().decode(PillLayout.Spot.self, from: data)) ?? .start
+    }
+    set {
+      if checking { Self.checkedSpot = newValue } else { session.preferences.set(try? JSONEncoder().encode(newValue), forKey: "boxSpot") }
+    }
+  }
+  /// The screen it was left on, or the one in use while that isn't connected.
+  private var boxArea: NSRect {
+    let screens = NSScreen.screens
+    let spot = spot
+    let screen = screens.first { spot.screen != nil && $0.name == spot.screen }
+      ?? screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+    return screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+  }
+  private var side: PillLayout.Side {
+    PillLayout.side(home: home, in: (panel.screen ?? NSScreen.main)?.visibleFrame ?? panel.frame)
+  }
+  private func putBox() {
+    let area = boxArea
+    home = PillLayout.home(spot, in: area)
+    placed = PillLayout.frame(pill.wanted, home: home, in: area)
+    panel.setFrame(placed, display: false)
+    panel.invalidateShadow()
+  }
+  /// Back to the bottom of the screen.
+  func resetSpot() {
+    spot = .start
+    if panel.isVisible { putBox() }
+    answerBox.place()
+  }
+  @objc private func screensChanged() {
+    guard panel.isVisible else { return }
+    putBox()
+    answerBox.place()
+  }
+  /// While Fn dictation runs, the box leaves the keyboard alone. If it was open already, it stays.
   func showFlow(_ on: Bool) {
     if on, !panel.isVisible {
       flowOnly = true
-      let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
-      let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
       pill.sync()
-      placed = NSRect(
-        origin: NSPoint(x: area.midX - PillLayout.size.width / 2, y: area.minY + 28), size: PillLayout.size)
-      home = NSPoint(x: placed.minX, y: placed.maxY)
-      panel.setFrame(placed, display: false)
+      putBox()
       panel.orderFrontRegardless()
       fit()
     } else if !on {
@@ -370,10 +503,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       session.release()
     } else {
       // The mic can come on in the middle of something, to change it or stop it by voice.
+      unsent = pill.typed
       pill.endEditing()
       session.listen()
     }
     pill.sync()
+  }
+  /// Swoop's window, on one of its pages.
+  func openHub(_ page: Hub? = nil) {
+    let hub = hub ?? HubWindow(HubModel(self))
+    self.hub = hub
+    hub.open(page, quietly: checking)
   }
   func hide() {
     trackingMenu?.cancelTracking()
@@ -382,25 +522,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     reviewPanel.close()
     reviewPanel.contentViewController = nil
     stopFollowing()
+    unsent = ""
     pill.endEditing(keeping: false)
     session.clear()
     session.target = nil
     pill.sync()
     answerBox.close()
     panel.orderOut(nil)
-  }
-  func openingOrigin() -> NSPoint {
-    if let button = item.button, let window = button.window, let screen = window.screen {
-      let icon = window.convertToScreen(button.convert(button.bounds, to: nil))
-      if icon.intersects(screen.frame) && icon.maxY > screen.frame.midY {
-        return PillLayout.origin(below: icon, in: screen.visibleFrame)
-      }
-    }
-    let screen =
-      NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
-    let frame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-    return PillLayout.origin(
-      below: NSRect(x: frame.maxX - 160, y: frame.maxY, width: 24, height: 24), in: frame)
   }
   func show() {
     trackingMenu?.cancelTracking()
@@ -409,9 +537,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     flowOnly = false
     if !panel.isVisible {
       pill.sync()
-      placed = NSRect(origin: openingOrigin(), size: PillLayout.size)
-      home = NSPoint(x: placed.minX, y: placed.maxY)
-      panel.setFrame(placed, display: false)
+      putBox()
     }
     panel.makeKeyAndOrderFront(nil)
     session.isOpen = true
@@ -446,8 +572,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
-  { false }
-  func applicationWillTerminate(_ notification: Notification) { session.stop() }
+  {
+    // Opening Swoop again from the Finder, the Dock or Spotlight shows its window.
+    if !checking { openHub() }
+    return false
+  }
+  func applicationWillTerminate(_ notification: Notification) {
+    session.stop()
+    session.records.finish()
+  }
+}
+
+extension NSScreen {
+  /// The same for this display every time it is connected.
+  var name: String? {
+    guard let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+      let id = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue()
+    else { return nil }
+    return CFUUIDCreateString(nil, id) as String?
+  }
 }
 
 signal(SIGPIPE, SIG_IGN)
@@ -485,6 +628,22 @@ MainActor.assumeIsolated {
       exit(code)
     }
     app.run()
+    return
+  }
+  if CommandLine.arguments.contains("--render-window") {
+    app.setActivationPolicy(.accessory)
+    let delegate = AppDelegate()
+    Task { @MainActor in
+      do {
+        let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        try await HubCheck.pictures(in: folder, delegate, empty: CommandLine.arguments.contains("--empty"))
+        exit(0)
+      } catch {
+        print(error.localizedDescription)
+        exit(1)
+      }
+    }
+    withExtendedLifetime(delegate) { app.run() }
     return
   }
   if let flag = CommandLine.arguments.firstIndex(of: "--dictate") {
