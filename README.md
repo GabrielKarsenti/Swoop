@@ -11,8 +11,8 @@ Most commands run entirely on this Mac. Harder requests go to Claude through the
 You need a Mac with Apple silicon, macOS 14 or later, about 12 GB of free space and [uv](https://docs.astral.sh/uv/). The `claude` command-line tool is optional and handles the harder requests.
 
 1. Download `Swoop-3.2.0.zip` from Releases and open it.
-2. Control-click **Set Up Swoop.command**, choose Open, and allow it in System Settings → Privacy & Security if macOS asks. It says what it will download, about 8 GB, and asks first.
-3. Open Swoop from the Applications folder inside your home folder. Apple hasn’t checked this app, so macOS asks you to allow it once in Privacy & Security.
+2. Open **Set Up Swoop.command**. Apple hasn’t checked Swoop, so macOS blocks it the first time. Go to System Settings → Privacy & Security, scroll to Security and click **Open Anyway**. It says what it will download, about 8 GB, and asks first.
+3. Open Swoop from the Applications folder inside your home folder, and allow it the same way.
 4. Click the paper plane and allow Accessibility and the microphone. For the first minute or so it hears you with a smaller speech model, while macOS prepares the large one.
 
 To build it yourself, clone the project, then run `Tools/setup` and `Tools/package --build --install`. `Tools/share` makes the zip. An app signed without a certificate has to be allowed again after each update.
