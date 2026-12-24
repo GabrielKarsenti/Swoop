@@ -7,9 +7,12 @@ extension Session {
   /// that waits for the person stay up.
   var passing: String? {
     guard !busy, proposal == nil, flow == nil, typist == nil, !openBox, !speaking, pursuit == nil, !lasting, !failed else { return nil }
-    guard !result.isEmpty else { return status.hasPrefix("No speech") || status == "Stopped" ? status : nil }
+    guard !result.isEmpty else {
+      return status.hasPrefix("No speech") || status.contains(Self.notYou) || status == "Stopped" ? status : nil
+    }
     return Notice.passes(result, written: answered, asked: question) ? result : nil
   }
+  static let notYou = "didn’t sound like you"
   /// Takes the text away. The conversation goes on.
   func dismiss() {
     result = ""
@@ -126,7 +129,7 @@ extension AppDelegate {
       self?.pill.sync()
       self?.hub?.model.refresh()
     }
-    return "Turned " + state + " " + title + (later && ["mic", "macMic"].contains(setting.id) ? " for when the mic goes off." : ".")
+    return "Turned " + state + " " + title + (later && ["mic", "macMic", "mine"].contains(setting.id) ? " for when the mic goes off." : ".")
   }
   /// Less access at once. For more, the person confirms it in the window that says what it means.
   func change(_ reach: OwnReach) -> String {

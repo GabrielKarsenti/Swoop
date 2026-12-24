@@ -118,12 +118,12 @@ extension Session {
     }
     var seconds = 0.0
     var said = false
-    let near = NearVoice(microphone, preferences)
+    let near = NearVoice(microphone, preferences, known: known)
     var rate = 48000.0
     var judged = ""
     var whole = false
     do {
-      _ = try await voice.call(Request(op: "begin", names: mind.expected))
+      _ = try await voice.call(Request(op: "begin", names: mind.expected, who: known.isOn && !far))
       for await chunk in stream {
         guard utterance == token else { break }
         seconds += Double(chunk.data.count / 4) / chunk.rate
@@ -144,6 +144,7 @@ extension Session {
         guard utterance == token else { break }
         var text = part.text ?? ""
         let ended = part.ended == true
+        await near.look(voice, ended: ended)
         if ended {
           // Start the next utterance. Words said since the pause are replayed, not lost.
           text = try await voice.call(Request(op: "next")).text ?? text
@@ -202,6 +203,7 @@ extension Session {
         return
       }
       _ = await near.finish(gently: false, rate: rate)
+      await near.look(voice, ended: true)
       var last = try await voice.call(Request(op: "finish")).text ?? ""
       guard utterance == token else { return }
       if !near.isReal { last = "" }
@@ -213,7 +215,7 @@ extension Session {
       if ear.typing { take([.doneTyping]) }
       heard = ""
       if work.isEmpty, pumping == nil, !busy, status == "Finishing…" {
-        status = said ? "Ready on this Mac" : "No speech detected"
+        status = said ? "Ready on this Mac" : near.others.isEmpty ? "No speech detected" : "That " + Self.notYou
       }
       expireCache()
     } catch {

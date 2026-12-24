@@ -42,7 +42,13 @@ enum HubCheck {
     return journal
   }
   static func pictures(in folder: URL, _ app: AppDelegate, empty: Bool = false) async throws {
-    if !empty { app.session.records.use(sample(at: Date())) }
+    if !empty {
+      app.session.records.use(sample(at: Date()))
+      // A made-up voice, in memory only.
+      if let sound = OwnVoice.Sample((0..<192).map { Float($0 % 7) - 3 }, seconds: 3) {
+        app.session.known.learn([OwnVoice.Sample](repeating: sound, count: 5), at: "")
+      }
+    }
     let model = HubModel(app)
     let hub = HubWindow(model)
     hub.window.setFrameAutosaveName("")

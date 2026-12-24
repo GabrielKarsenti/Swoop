@@ -24,7 +24,7 @@ fi
 (( free >= 12 )) || [[ -d "$base/models/qwen" ]] || stop 'Free up 12 GB first.'
 mkdir -p "$base" && chmod 700 "$base"
 UV_PROJECT_ENVIRONMENT="$base/runtime" uv sync --frozen --no-dev --no-install-project
-for model in parakeet-ultra eou kokoro qwen; do
+for model in parakeet-ultra eou kokoro campplus qwen; do
   "$base/runtime/bin/python" -I Tools/models.py "$model"
 done
 if [[ -d Swoop.app ]]; then

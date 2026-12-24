@@ -21,7 +21,7 @@ for f in worker.sb infer.py; do
     cmp "$app/Contents/Resources/$f" "Resources/$f"
 done
 uv --offline pip check --python "$python"
-for name in eou parakeet-ultra kokoro qwen; do
+for name in eou parakeet-ultra kokoro campplus qwen; do
     "$python" -IB Tools/models.py "$name" --check | tail -1
 done
 "$python" -IB - <<'PY'

@@ -328,6 +328,10 @@ extension Session {
   func repeatFlow() {
     guard flow == nil, !lastFlow.isEmpty else { return }
     let text = lastFlow
+    if let refused {
+      known.learn(refused.samples, at: refused.place, claimed: true)
+      self.refused = nil
+    }
     Task {
       do { try await place(text, plain: true) } catch { offer(text, why: error.localizedDescription) }
     }
@@ -376,7 +380,11 @@ extension Session {
     polisher.begin(mind.vault)
     var said = [String]()
     var newest = ""
-    let near = NearVoice(microphone, preferences)
+    let near = NearVoice(microphone, preferences, known: known)
+    refused = nil
+    /// What somebody else said, and the part of it that may have been the person after all.
+    var theirs = [String]()
+    var maybe = [String]()
     var rate = 48000.0
     var seconds = 0.0
     var spoke = 0.0
@@ -388,7 +396,7 @@ extension Session {
       if flow?.words != words { flow?.words = words }
     }
     do {
-      _ = try await voice.call(Request(op: "begin", names: mind.expected))
+      _ = try await voice.call(Request(op: "begin", names: mind.expected, who: known.isOn))
       for await chunk in stream {
         guard !flowDropped.contains(id) else { break }
         seconds += Double(chunk.data.count / 4) / chunk.rate
@@ -396,13 +404,15 @@ extension Session {
         let heard = near.hear(chunk, talking: !newest.isEmpty)
         if flow?.id == id { flowLevel = near.swing }
         // A tap by accident, or someone who walked away.
-        if flow?.id == id, flow?.locked == true, seconds - spoke > (said.isEmpty && newest.isEmpty ? 10 : 60) {
-          if said.isEmpty, newest.isEmpty { cancelFlow() } else { finishFlow() }
+        let nothing = said.isEmpty && (newest.isEmpty || !near.isReal)
+        if flow?.id == id, flow?.locked == true, seconds - spoke > (nothing ? 10 : 60) {
+          if nothing { cancelFlow() } else { finishFlow() }
         }
         for piece in heard {
           talked += Double(piece.data.count / 4) / piece.rate
           let part = try await voice.call(Request(op: "chunk", samples: piece.data, rate: piece.rate))
           let text = part.text ?? ""
+          await near.look(voice, ended: part.ended == true)
           if text != newest, near.isReal { spoke = seconds }
           newest = text
           guard part.ended == true else { continue }
@@ -411,6 +421,9 @@ extension Session {
           if !whole.isEmpty, near.isReal {
             said.append(whole)
             polisher.ahead(said)
+          } else if near.isSomeoneElse {
+            theirs.append(whole)
+            if near.isClose { maybe.append(whole) }
           }
           near.next()
         }
@@ -425,9 +438,15 @@ extension Session {
       // was cancelled above.
       let murmured = await near.finish(gently: said.isEmpty && newest.isEmpty, rate: rate)
       for piece in murmured { _ = try await voice.call(Request(op: "chunk", samples: piece.data, rate: piece.rate)) }
+      await near.look(voice, ended: true)
       let last = try await voice.call(Request(op: "finish")).text ?? ""
       newest = ""
-      if !last.isEmpty, near.isReal { said.append(last) }
+      if !last.isEmpty, near.isReal {
+        said.append(last)
+      } else if !last.isEmpty, near.isSomeoneElse {
+        theirs.append(last)
+        if near.isClose { maybe.append(last) }
+      }
       if !said.isEmpty { near.learn() }
       if flow?.id == id { flow?.cleaning = true }
       show()
@@ -438,6 +457,11 @@ extension Session {
       let scene = await flowScene?.value ?? FlowScene()
       flowScene = nil
       let commanding = flow?.id == id && flow?.commanding == true
+      if said.isEmpty, !theirs.isEmpty, flow?.id == id {
+        // Whoever holds the key and talks expects words, so say why there are none.
+        endFlow(id)
+        return doubt(theirs, near.others, at: near.source, part: false)
+      }
       let heard = said.joined(separator: " ")
       if commanding || (!scene.selected.isEmpty && Edit.isOne(heard)) {
         let ask = Polish.basic(mind.spelled(heard))
@@ -482,6 +506,7 @@ extension Session {
       }
       if press { try await pressReturn(id) }
       endFlow(id)
+      if !maybe.isEmpty { doubt(maybe, near.close, at: near.source, part: true) }
     } catch {
       microphone.stop()
       voice.cancel()
@@ -489,6 +514,15 @@ extension Session {
       endFlow(id)
       if !known { explain("Dictation stopped. " + error.localizedDescription) }
     }
+  }
+
+  /// These words were left out. Control-Command-V types them after all, and teaches Swoop the voice.
+  private func doubt(_ words: [String], _ samples: [OwnVoice.Sample], at place: String, part: Bool) {
+    lastFlow = Polish.basic(mind.spelled(words.joined(separator: " ")))
+    refused = (samples, place)
+    failed = false
+    status = (part ? "Part of that " : "That ") + Self.notYou + ". If it was, press ⌃⌘V."
+    onExplain?()
   }
 
   /// Replaces the selected text with what the user asked for. Command-Z brings it back.

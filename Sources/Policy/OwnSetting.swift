@@ -2,7 +2,7 @@ import Foundation
 
 /// Swoop's own switches, by the words people use for them. The names match the ones in its window.
 public enum OwnSetting: String, CaseIterable, Sendable {
-  case fn, words, polish, names, journal, mic, macMic, streaming, approve, quick, claude, yields, steps, spotlight
+  case fn, words, polish, names, journal, mic, macMic, mine, streaming, approve, quick, claude, yields, steps, spotlight
   case finds, looks, sees, pictures, typing, warm, phone
 
   /// What it does, for Claude.
@@ -15,6 +15,7 @@ public enum OwnSetting: String, CaseIterable, Sendable {
     case .journal: "keep my dictation history"
     case .mic: "keep the mic on until I turn it off"
     case .macMic: "use the Mac's mic with Bluetooth headphones"
+    case .mine: "listen only to my voice and leave out other people"
     case .streaming: "stream voice commands while I talk"
     case .approve: "auto-approve steps without asking"
     case .quick: "quick actions without a review"
@@ -41,6 +42,7 @@ public enum OwnSetting: String, CaseIterable, Sendable {
     case .journal: "(?:keep(?:ing)? )?(?:my |the )?(?:dictation )?history"
     case .mic: "(?:keep(?:ing)? the mic on(?: until i turn it off)?|always on (?:mic|listening)|continuous listening)"
     case .macMic: "(?:us(?:e|ing) )?(?:the |my )?mac(?: s)? mic(?:rophone)? with (?:my )?(?:bluetooth )?headphones"
+    case .mine: "(?:only listen(?:ing)?|listen(?:ing)? only) to (?:me|my voice)|voice (?:matching|recognition)"
     case .streaming: "(?:stream(?:ing)?(?: voice)? commands|voice streaming)"
     case .approve: "auto ?approv(?:e|al|ing)(?: supported actions)?"
     case .quick: "quick actions"
@@ -69,8 +71,11 @@ public enum OwnSetting: String, CaseIterable, Sendable {
       let name = own + "(?:" + setting.said + ")"
       func says(_ shape: String) -> Bool { text.range(of: "^(?:please )?" + shape + end, options: .regularExpression) != nil }
       if says("(?:turn|switch) on " + name) || says("(?:turn|switch) " + name + " (?:back )?on") || says("(?:enable|start) " + name) { return (setting, true) }
+      // This one is a request by itself.
+      if setting == .mine, says(name) { return (setting, true) }
       if says("(?:turn|switch) off " + name) || says("(?:turn|switch) " + name + " off") || says("(?:disable|stop) " + name) { return (setting, false) }
     }
+    if text.range(of: "^(?:please )?(?:listen to|hear) every(?:one|body)(?: again)?" + end, options: .regularExpression) != nil { return (.mine, false) }
     return nil
   }
   /// The request has something to do with this switch. A web page can't flip one by itself.

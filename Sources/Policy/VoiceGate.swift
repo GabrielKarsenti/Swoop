@@ -39,6 +39,8 @@ public struct VoiceGate: Sendable {
   private var waiting: [[Float]] = []
   /// The steps that were let through, for how loud this voice is.
   private var loudness = Loudness()
+  /// The same before this sentence.
+  private var settled = Loudness()
   /// What was said since the last sentence, and the newest 0.6 s of it. The speech model needs
   /// about that long to notice that a sentence is over, and the next one may have begun by then.
   private var sentence = Stretch()
@@ -116,9 +118,15 @@ public struct VoiceGate: Sendable {
     return stood >= 3
   }
 
-  /// The sentence is over. What was said after its last pause belongs to the next one.
-  public mutating func next() {
-    if isReal, let now = sentence.loudness.typical { loudest = max(loudest ?? now, now) }
+  /// The sentence is over. What was said after its last pause belongs to the next one. How loud
+  /// somebody else was says nothing about this person.
+  public mutating func next(own: Bool = true) {
+    if !own {
+      loudness = settled
+    } else if isReal, let now = sentence.loudness.typical {
+      loudest = max(loudest ?? now, now)
+    }
+    settled = loudness
     sentence = Stretch()
     for level in newest { if let level { sentence.hear(level) } }
   }

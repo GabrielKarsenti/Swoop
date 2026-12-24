@@ -92,6 +92,9 @@ final class HubModel {
   private(set) var groups = [(group: Setting.Group, switches: [HubSwitch])]()
   private(set) var permissions = [HubPermission]()
   private(set) var movedBox = false
+  /// How far Swoop is with the person's voice. Empty when it doesn't tell voices apart.
+  private(set) var ownVoice = ""
+  private(set) var knowsVoice = false
   private(set) var problem = ""
   private(set) var phone = HubPhone()
   /// On screen while a phone may pair. Closing it ends that.
@@ -143,6 +146,9 @@ final class HubModel {
     if reach != app.reachLevel { reach = app.reachLevel }
     if opener != app.opener { opener = app.opener }
     movedBox = app.spot != .start
+    let sound = app.session.known
+    knowsVoice = sound.voice.learned > 0
+    ownVoice = sound.isOn || knowsVoice ? sound.story : ""
     let paired = HubPhone(
       devices: app.phone.map { phone in phone.devices.map { .init(id: $0.id, name: $0.device.name, isConnected: phone.isConnected($0.id)) } } ?? [],
       problem: app.phone?.problem ?? "")
@@ -238,6 +244,10 @@ final class HubModel {
   }
   func resetBox() {
     app?.resetSpot()
+    refresh()
+  }
+  func forgetVoice() {
+    app?.session.known.forget()
     refresh()
   }
   func editPhrases() { app?.session.openManner() }

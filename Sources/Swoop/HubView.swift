@@ -501,6 +501,9 @@ private struct SettingsPage: View {
               Text("Short phrases that turn into longer text, and how to write in each app.")
             }
           }
+          if entry.group == .voice, !model.ownVoice.isEmpty {
+            VoiceRow(story: model.ownVoice, isKnown: model.knowsVoice, forget: model.forgetVoice)
+          }
           if entry.group == .memory {
             LabeledContent("What Swoop remembers") {
               Button("Open Memory…") { model.openMemory() }
@@ -578,6 +581,25 @@ private struct PairSheet: View {
       }
     }
     .padding(24).frame(width: 380)
+  }
+}
+private struct VoiceRow: View {
+  let story: String
+  let isKnown: Bool
+  let forget: () -> Void
+  @State private var isAsking = false
+  var body: some View {
+    LabeledContent {
+      Button("Forget…") { isAsking = true }.disabled(!isKnown)
+    } label: {
+      Text("Your voice")
+      Text(story)
+    }
+    .confirmationDialog("Forget how you sound?", isPresented: $isAsking) {
+      Button("Forget", role: .destructive, action: forget)
+    } message: {
+      Text("Swoop hears everyone again until it has learned your voice from your next dictations.")
+    }
   }
 }
 private struct SwitchRow: View {

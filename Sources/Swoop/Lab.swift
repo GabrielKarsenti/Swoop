@@ -388,6 +388,9 @@
               pill.send()
             } else if event.then == "focus" {
               Lab.sent.append("  bar visible=\(panel.isVisible) typing=\(pill.hasTypingFocus) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "")")
+            } else if event.then == "again" {
+              // Control-Command-V.
+              session.repeatFlow()
             } else if event.then == "waiting" {
               for name in ["Waiting (choose one to cancel)", "Recent requests"] {
                 Lab.sent.append("  " + name + ": " + (makeMenu().item(withTitle: name)?.submenu?.items.map(\.title).joined(separator: " | ") ?? "none"))

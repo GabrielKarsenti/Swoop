@@ -26,6 +26,8 @@ struct Request: Encodable, Sendable {
   var quick: Bool?
   /// Names the speech model should expect.
   var names: [String]?
+  /// Get ready to tell voices apart.
+  var who: Bool?
 }
 struct Reply: Decodable, Sendable {
   var id: Int?
@@ -37,6 +39,9 @@ struct Reply: Decodable, Sendable {
   var ended: Bool?
   /// The large speech model is listening. Until it is ready, the small one does.
   var large: Bool?
+  /// Whose voice the sentence so far is, and for how many seconds somebody talked.
+  var voice: [Float]?
+  var seconds: Double?
 }
 
 final class Worker: @unchecked Sendable {

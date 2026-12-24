@@ -1,0 +1,171 @@
+{
+  "id": "FluidInference/campplus-coreml",
+  "sha": "f316edbc70d9023a94aaf8965538aba4330dc28e",
+  "siblings": [
+    {
+      "rfilename": ".gitattributes",
+      "blobId": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+      "size": 1519
+    },
+    {
+      "rfilename": "CamPlusPlus.mlmodelc/analytics/coremldata.bin",
+      "blobId": "d750081fa86a91d80d4db929d084c5c6cd7eb7bd",
+      "size": 243,
+      "lfs": {
+        "sha256": "be20481d48572c431a3ed23606956706d4e224a0c7994ae1ab1920813edafe5f",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "CamPlusPlus.mlmodelc/coremldata.bin",
+      "blobId": "0e67589811f412c76e2e6c5c9ce3fe94d601e158",
+      "size": 337,
+      "lfs": {
+        "sha256": "800dc33d00a27621ead3e315fe93ec15a1800aa5d4a111c064cb1c44aeebbf3a",
+        "size": 337,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "CamPlusPlus.mlmodelc/model.mil",
+      "blobId": "edbb594398b1b882515bf986528e89e5d6a34971",
+      "size": 971728
+    },
+    {
+      "rfilename": "CamPlusPlus.mlmodelc/weights/weight.bin",
+      "blobId": "c84bb26550ed587c533903e49124b0644c553d8d",
+      "size": 13854912,
+      "lfs": {
+        "sha256": "058c317b6a768cac30fcf89b46676d7df1aa1915357c44ecc7ada4e5b7c11590",
+        "size": 13854912,
+        "pointerSize": 133
+      }
+    },
+    {
+      "rfilename": "CamPlusPlus_v2.mlmodelc/analytics/coremldata.bin",
+      "blobId": "aa387bf6cb12aecd9fda1dc27f14ed2536dcd311",
+      "size": 243,
+      "lfs": {
+        "sha256": "d0c5e0bf34974549ebc42431a49122d5cc05222a750a864ae53b9d9f625e0d5a",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "CamPlusPlus_v2.mlmodelc/coremldata.bin",
+      "blobId": "fcae3a790f3d75d7f250ee0e63bced917b619754",
+      "size": 411,
+      "lfs": {
+        "sha256": "6412f16c728165dfbefce470359665ab94e3c0b7784d25febdd58faed035edab",
+        "size": 411,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "CamPlusPlus_v2.mlmodelc/metadata.json",
+      "blobId": "582f206a9d7b4ecf3db1012de9441e6de4943b00",
+      "size": 2325
+    },
+    {
+      "rfilename": "CamPlusPlus_v2.mlmodelc/model.mil",
+      "blobId": "aac98d7031e119d82e6b847924b7c7f6b97a0199",
+      "size": 833242
+    },
+    {
+      "rfilename": "CamPlusPlus_v2.mlmodelc/weights/weight.bin",
+      "blobId": "e89c865ab633e7f9dc79bf2afc0c76e0e7f83920",
+      "size": 27670272,
+      "lfs": {
+        "sha256": "3e5bafbc3d3faa94aff8c72afd22ffae97ce31d87ce70c000585e055cd776c18",
+        "size": 27670272,
+        "pointerSize": 133
+      }
+    },
+    {
+      "rfilename": "CamPlusPreprocessor.mlmodelc/analytics/coremldata.bin",
+      "blobId": "a49688ef546c9177706a9d94673eb958927d12c5",
+      "size": 243,
+      "lfs": {
+        "sha256": "11e99d94be389165098b54c5de6f8745ed44de70f6fd294a20ca9548c626df77",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "CamPlusPreprocessor.mlmodelc/coremldata.bin",
+      "blobId": "69d0c71ea0cde843e896693585f41fc77097628f",
+      "size": 330,
+      "lfs": {
+        "sha256": "64fb697bb216eddb9f691250e45fee44b2ef87b52b047ede0063fe7275571f00",
+        "size": 330,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "CamPlusPreprocessor.mlmodelc/model.mil",
+      "blobId": "b275cbc0530e611265bb7671c2190390e29f757d",
+      "size": 9364
+    },
+    {
+      "rfilename": "CamPlusPreprocessor.mlmodelc/weights/weight.bin",
+      "blobId": "6a4e2cf12a50e1257f3ceba023b7cf9a97c69e6e",
+      "size": 1778432,
+      "lfs": {
+        "sha256": "09f13054339581673c8b5745954471945a61fea54441b6e55f934f041611143a",
+        "size": 1778432,
+        "pointerSize": 132
+      }
+    },
+    {
+      "rfilename": "CamPlusPreprocessor_v2.mlmodelc/analytics/coremldata.bin",
+      "blobId": "d3023033339337ebc6504dbd3139d03e59ae1767",
+      "size": 243,
+      "lfs": {
+        "sha256": "79a870e41d4cb1681d8a6d971f6df7958c06b7532ff5dfe7a6d554a5c18a775d",
+        "size": 243,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "CamPlusPreprocessor_v2.mlmodelc/coremldata.bin",
+      "blobId": "2d13eaf42d17c7e0081e0daab2d6f056fc3fdcab",
+      "size": 384,
+      "lfs": {
+        "sha256": "a455197a14ef8f53a4ef8bc10a0b255660c124618b0c256b8b158896c3bb0e3d",
+        "size": 384,
+        "pointerSize": 128
+      }
+    },
+    {
+      "rfilename": "CamPlusPreprocessor_v2.mlmodelc/metadata.json",
+      "blobId": "e749b60c9b3a612f5ef1964c86343065dfab48a7",
+      "size": 1902
+    },
+    {
+      "rfilename": "CamPlusPreprocessor_v2.mlmodelc/model.mil",
+      "blobId": "7aaedc763b3e8a4b859e0072637080ffa0cbc2a5",
+      "size": 5101
+    },
+    {
+      "rfilename": "CamPlusPreprocessor_v2.mlmodelc/weights/weight.bin",
+      "blobId": "f84fc39d01d388144c480bb8783dd8045aba003c",
+      "size": 904832,
+      "lfs": {
+        "sha256": "24c77ee75e17819622b3a69eeaccd57c6f6f05b0f5747c807a6540f032d3f1fb",
+        "size": 904832,
+        "pointerSize": 131
+      }
+    },
+    {
+      "rfilename": "README.md",
+      "blobId": "6317f440cf89159750b87758566609d5ff39c6f1",
+      "size": 3333
+    },
+    {
+      "rfilename": "config.json",
+      "blobId": "c62857395bae65c5dc8dd02451424921e5689dce",
+      "size": 25
+    }
+  ]
+}

@@ -27,6 +27,8 @@ import Testing
 @Test func swoopFlipsItsOwnSwitches() {
   let vault = Vault(files: [])
   let asks: [(String, OwnSetting, Bool)] = [
+    ("Only listen to my voice", .mine, true), ("turn off voice matching", .mine, false), ("stop only listening to me", .mine, false),
+    ("listen to everyone again please", .mine, false), ("Turn on listening only to my voice", .mine, true),
     ("Turn off quick actions", .quick, false), ("turn on show my words while I dictate", .words, true),
     ("stop learning from my typing", .typing, false), ("Swoop, turn off auto-approve", .approve, false),
     ("switch my iPhone access off", .phone, false), ("disable continuous listening", .mic, false),

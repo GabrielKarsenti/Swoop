@@ -51,6 +51,7 @@ try:
     assert call(op="warmOutput")["text"] == "ready"
     print(f"Warm voice models: {time.monotonic() - init:.3f}s", flush=True)
     endpoints = 0
+    voices = []
     for phrase in [
         "My name is Swoop.",
         "Open Finder.",
@@ -70,7 +71,7 @@ try:
             )
         assert np.max(np.abs(audio)) > 0.02
         spoken = time.monotonic()
-        call(op="begin")
+        call(op="begin", who=True)
         partial = False
         ended = False
         with_silence = np.pad(audio, (0, rate * 2))
@@ -82,6 +83,11 @@ try:
                 ended = True
                 endpoints += 1
                 break
+        found = call(op="voice")
+        if found.get("seconds", 0) >= 0.8:
+            voice = np.array(found["voice"])
+            assert voice.shape == (192,)
+            voices.append(voice / np.linalg.norm(voice))
         heard = call(op="finish")["text"]
         print(
             f"{phrase!r} -> {heard!r}, audio={len(audio) / rate:.2f}s TTS={spoken - start:.3f}s ASR={time.monotonic() - spoken:.3f}s partial={partial} endpoint={ended}",
@@ -89,6 +95,9 @@ try:
         )
         assert normalize(heard) == normalize(phrase), heard
     assert endpoints >= 1, "No speech endpoints detected"
+    alike = [float(a @ b) for i, a in enumerate(voices) for b in voices[:i]]
+    print(f"The same voice in {len(voices)} sentences: {min(alike):.2f} or more alike")
+    assert len(voices) >= 3 and min(alike) > 0.35, "Voices aren't told apart"
 finally:
     proc.stdin.close()
     proc.wait(timeout=15)

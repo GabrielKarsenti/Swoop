@@ -71,6 +71,10 @@ extension AppDelegate {
       plain("mic", .voice, "Keep the mic on until I turn it off", "For Swoop opened with the mic button.", \.continuous, can: still),
       plain("macMic", .voice, "Use the Mac’s mic with Bluetooth headphones", "It hears you better than most headphones do.", \.macMic, can: still),
       plain("streaming", .voice, "Stream voice commands", "Simple steps start while you are still talking.", \.streaming),
+      Setting(
+        id: "mine", group: .voice, title: "Only listen to my voice",
+        note: KnownVoice.canTell ? "Leaves out other people and the TV, once Swoop knows how you sound." : "Needs one more model. Run Tools/setup to add it.",
+        can: { still() && KnownVoice.canTell }, isOn: { session.known.isOn }, flip: { session.known.isOn.toggle() }),
       plain(
         "approve", .work, "Auto-approve supported actions", "Swoop still asks before steps that are hard to undo.", \.autoApprove,
         then: { [weak self] in self?.updateSetupReport(force: true) }),

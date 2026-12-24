@@ -13,6 +13,8 @@ struct Request: Decodable {
   let rate: Double?
   /// The words so far are a whole command, so a short pause ends it.
   let quick: Bool?
+  /// Get ready to tell voices apart.
+  let who: Bool?
 }
 struct Reply: Encodable {
   var text: String?
@@ -21,6 +23,10 @@ struct Reply: Encodable {
   var error: String?
   /// Whether the large speech model is the one listening.
   var large: Bool?
+  /// Whose voice the sentence so far is, as numbers to compare, and for how many seconds
+  /// somebody talked.
+  var voice: [Float]?
+  var seconds: Double?
 }
 enum Failure: Error { case invalidAudio, badRequest, missingResources }
 func emit(_ result: Reply) throws {
@@ -70,6 +76,7 @@ let preparing = Task.detached(priority: .userInitiated) {
 }
 let voice = KokoroAneManager(
   variant: .english, defaultVoice: "af_heart", directory: models, computeUnits: .cpuOnly)
+let speaker = Speaker(models)
 var loadedOutput = false
 var active = false
 /// What the last “begin” asked to listen for, so a better model that arrives later knows it too.
@@ -87,16 +94,20 @@ while let line = readLine() {
       expected = request.names ?? expected
       try await ears.begin(names: expected)
       active = request.op == "begin"
+      await speaker.next()
+      if request.who == true, Speaker.ready(models) { Task.detached { try? await speaker.warm() } }
       try emit(Reply(text: "ready", large: !(ears is Small)))
     case "chunk":
       guard active else { throw Failure.badRequest }
-      let heard = try await ears.hear(
-        pcm(request.samples, rate: request.rate), quick: request.quick == true)
+      let sound = try pcm(request.samples, rate: request.rate)
+      await speaker.hear(sound)
+      let heard = try await ears.hear(sound, quick: request.quick == true)
       try emit(Reply(text: heard.text, ended: heard.ended))
     case "next":
       // Hand over this utterance and keep listening.
       guard active else { throw Failure.badRequest }
       let text = try await ears.next()
+      await speaker.next()
       let small = ears is Small
       await upgrade()
       if small, !(ears is Small) { try await ears.begin(names: expected) }
@@ -109,6 +120,10 @@ while let line = readLine() {
       guard active else { throw Failure.badRequest }
       active = false
       try emit(Reply(text: try await ears.finish()))
+    case "voice":
+      // Whose voice the sentence is that the next “next” or “finish” hands over.
+      let found = Speaker.ready(models) ? try await speaker.tell() : nil
+      try emit(Reply(voice: found?.voice, seconds: found?.seconds))
     case "warmOutput", "speak":
       guard !active else {
         throw Failure.badRequest

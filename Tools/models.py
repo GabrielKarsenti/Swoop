@@ -27,6 +27,10 @@ REPOS = {
         "FluidInference/kokoro-82m-coreml",
         "2a6fab11d9a58509115c37b56a82a1b3357893b9",
     ),
+    "campplus": (
+        "FluidInference/campplus-coreml",
+        "f316edbc70d9023a94aaf8965538aba4330dc28e",
+    ),
 }
 
 
@@ -49,6 +53,11 @@ def include(which, path):
             "parakeet_vocab.json",
             "parakeet_v3_vocab.json",
         }
+    if which == "campplus":
+        # The older version of each model stays behind.
+        return path.startswith(
+            ("CamPlusPlus_v2.mlmodelc/", "CamPlusPreprocessor_v2.mlmodelc/")
+        )
     if path.startswith("ANE/"):
         return path in {"ANE/vocab.json", "ANE/af_heart.bin"} or (
             ".mlmodelc/" in path

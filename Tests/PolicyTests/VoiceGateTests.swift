@@ -146,3 +146,15 @@ private struct Room {
   }
   #expect(silent >= 7)
 }
+
+@Test func someoneLouderDoesNotDrownOutThePerson() {
+  var room = Room()
+  room.play(2, voice: -30)
+  room.play(1)
+  room.gate.next()
+  // A roommate right beside the Mac.
+  room.play(3, voice: -12)
+  room.play(1)
+  room.gate.next(own: false)
+  #expect(room.play(2, voice: -30) > 0.8 && room.gate.isReal)
+}

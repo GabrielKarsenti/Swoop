@@ -25,6 +25,11 @@ final class Session: ObservableObject {
   let waiting: Waiting
   /// What was dictated and asked, and the numbers in Swoop's window.
   let records: Records
+  /// What the person sounds like, so others can be left out.
+  let known: KnownVoice
+  /// The last dictation was left out because it sounded like someone else. If it was the person
+  /// after all, this is what to learn from.
+  var refused: (samples: [OwnVoice.Sample], place: String)?
   /// Requests since Swoop started, oldest first, for the up arrow.
   private(set) var asked = [String]()
   func keep(_ text: String) {
@@ -176,6 +181,11 @@ final class Session: ObservableObject {
     let regular = preferences === UserDefaults.standard && CommandLine.arguments.dropFirst().allSatisfy { $0 == "--setup" }
     waiting = Waiting(regular ? Worker.root.appendingPathComponent("later.json") : nil)
     records = Records(regular ? Worker.root.appendingPathComponent("journal.json") : nil, preferences: preferences)
+    var voiceFile = regular ? Worker.root.appendingPathComponent("voice.json") : nil
+    #if LAB
+      if Lab.isOn { voiceFile = Lab.folder.appendingPathComponent("voice.json") }
+    #endif
+    known = KnownVoice(voiceFile, preferences: preferences)
     layouts = LayoutStore(
       preferences === UserDefaults.standard
         ? Worker.root.appendingPathComponent("layouts.json") : nil)
