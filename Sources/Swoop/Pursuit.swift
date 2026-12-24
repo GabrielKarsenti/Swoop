@@ -52,6 +52,12 @@ final class Pursuit {
   var weighty = false
   /// What the screen showed before the last step.
   var before: Int?
+  /// It drew on the screen, which is an answer of its own.
+  var drew = false
+  /// Pictures of every display, asked for with “look all”.
+  var wantsDesktop = false
+  /// The pictures the user pasted for it.
+  var images = [PastedImage]()
   init(_ said: String) {
     self.said = said
     words = said
@@ -141,6 +147,16 @@ extension Session {
     }
   }
   var canThink: Bool { thinks && brain.available }
+  /// Send Claude a picture of the front window with every step, not only when it asks.
+  var sees: Bool {
+    get { !preferences.bool(forKey: "onlyWords") }
+    set { preferences.set(!newValue, forKey: "onlyWords") }
+  }
+  /// Show each step on the screen for a moment before doing it.
+  var showsSteps: Bool {
+    get { preferences.bool(forKey: "showSteps") }
+    set { preferences.set(newValue, forKey: "showSteps") }
+  }
   /// Wait while the user is using the mouse or keyboard.
   var yields: Bool {
     get { !preferences.bool(forKey: "neverYield") }
@@ -277,13 +293,15 @@ extension Session {
       result = plan.say
       answered = true
       shareable = true
+    } else if completed.isEmpty, pursuit.drew {
+      result = "It’s marked on your screen."
     } else if completed.isEmpty, recording, plan.unknown.isEmpty {
       // The mic picked up something that wasn't meant for Swoop.
       overheard = true
     } else if completed.isEmpty {
       throw Problem("I’m not sure what to do with that. Say it another way.", gap: true)
     }
-    if pursuit.read, answered, pursuit.words == pursuit.said, let url = pursuit.visited.flatMap(Lessons.page), finds,
+    if pursuit.read, answered, pursuit.images.isEmpty, pursuit.words == pursuit.said, let url = pursuit.visited.flatMap(Lessons.page), finds,
       pursuit.said.split(separator: " ").count > 2
     {
       try? notebook.found(pursuit.said, at: url)
@@ -394,14 +412,40 @@ extension Session {
     try check(id)
     self.scene = scene
     var picture: Data?
+    var desktop: (pictures: [(name: String, jpeg: Data)], windows: [String])?
+    if pursuit.wantsDesktop {
+      pursuit.wantsDesktop = false
+      if looks, !live, !share { desktop = await Shot.desktop() } else { desktop = ([], []) }
+    }
     let blind = scene?.view == nil || (scene?.view?.entries.count ?? 0) < 6
     if pursuit.wantsPicture || (blind && pursuit.turns > 1 && chat == nil), let current = target,
       let image = try? await contextImage(current, fresh: true, look: true)
     {
       picture = image.jpeg
       self.scene?.picture = image.rect
+    } else if sees, looks, screen, chat == nil, !live, !share, let view = scene?.view, let current = target, current.pid == view.target.pid,
+      current.eligible, !ActionPolicy.isTerminal(current.bundle),
+      Access.allows(.secrets) || current.app.element("AXFocusedUIElement")?.protectedField != true
+    {
+      // Claude sees the window at every step, as it is now. It costs about a tenth of a second.
+      #if LAB
+        let began = ProcessInfo.processInfo.systemUptime
+      #endif
+      picture = await Shot.window(current.pid, at: view.frame)
+      if picture != nil { self.scene?.picture = view.frame }
+      #if LAB
+        Lab.sent.append(String(format: "  picture %.2f s, %d KB", ProcessInfo.processInfo.systemUptime - began, (picture?.count ?? 0) / 1024))
+      #endif
     }
     try check(id)
+    // Claude remembers a picture for as long as this conversation lasts.
+    let fresh = unsent
+    unsent = []
+    pursuit.images += fresh
+    // What was done with a picture is no example for the same words without it.
+    if !pursuit.images.isEmpty { pursuit.trail = nil }
+    let pasted = (opening ? pursuit.images : fresh).suffix(PastedImage.most).compactMap(\.jpeg)
+    let given = pasted.enumerated().map { i, data in (name: "PASTED IMAGE" + (pasted.count > 1 ? " \(i + 1)" : ""), jpeg: data) } + (desktop?.pictures ?? [])
     let wanted = pursuit.wantsPicture
     pursuit.wantsPicture = false
     if let page = scene?.view?.page { pursuit.visited = page }
@@ -411,6 +455,9 @@ extension Session {
     var text = ""
     if opening {
       text += "SAID: " + (pursuit.turns == 1 ? pursuit.said : pursuit.words) + "\n"
+      if !pasted.isEmpty, !broughtImages {
+        text += "The pasted image is from an earlier request. Use it only if they mean it.\n"
+      }
       if !recent.isEmpty { text += "EARLIER:\n" + recent.map { "- " + $0 }.joined(separator: "\n") + "\n" }
       let facts = mind.vault.brief(for: pursuit.said, app: target.flatMap { mind.vault.note(bundle: $0.bundle)?.name })
       pursuit.facts = facts
@@ -439,6 +486,10 @@ extension Session {
     }
     if let question = pursuit.question { text += "You asked the user: " + question + " They haven’t answered yet.\n" }
     if wanted, picture == nil { text += "No picture is available.\n" }
+    if let desktop {
+      text += desktop.pictures.isEmpty ? "Pictures of the displays aren’t available.\n" : ""
+      if !desktop.windows.isEmpty { text += "OPEN WINDOWS, front to back:\n" + desktop.windows.map { "- " + $0 }.joined(separator: "\n") + "\n" }
+    }
     if picture != nil, let current = target, let area = self.scene?.picture { text += Album.hints(current.bundle, in: area) }
     if let chat, scene == nil {
       text += "FRONT: the chat at " + chat.place + " is behind another app. Write with chat here: TEXT and Swoop goes there.\n"
@@ -456,12 +507,12 @@ extension Session {
     let request = text
     let image = picture
     #if LAB
-      Lab.sent.append("> " + request + (image == nil ? "" : "\n[picture]"))
+      Lab.sent.append("> " + request + (image == nil ? "" : "\n[picture]") + (given.isEmpty ? "" : "\n[" + given.map(\.name).joined(separator: ", ") + "]"))
       let asked = ProcessInfo.processInfo.systemUptime
     #endif
     Task {
       do {
-        let reply = try await brain.ask(request, image: image) { partial in
+        let reply = try await brain.ask(request, image: image, others: given) { partial in
           Task { @MainActor in pursuit.arrive(partial) }
         }
         #if LAB
@@ -470,6 +521,90 @@ extension Session {
         guard let plan = Plan(reply) else { throw Problem("Claude’s answer didn’t make sense. Try again.") }
         pursuit.finish(.success(plan))
       } catch { pursuit.finish(.failure(error)) }
+    }
+  }
+
+  // MARK: Drawing and lessons
+
+  /// The part of the screen Claude means, by number or by its place in the picture.
+  private func place(_ area: Move.Area) throws -> CGRect {
+    switch area {
+    case .item(let n):
+      guard let found = scene?.view?.entries.first(where: { $0.info.id == n }) else {
+        throw Problem("That number isn’t on this screen. Use the new list.")
+      }
+      return found.rect
+    case .spot(let x, let y, let width, let height):
+      guard let area = scene?.picture ?? scene?.view?.frame else { throw Problem("Look first.") }
+      return CGRect(
+        x: area.minX + area.width * x / 1000, y: area.minY + area.height * y / 1000, width: area.width * width / 1000,
+        height: area.height * height / 1000
+      ).intersection(area)
+    }
+  }
+  private func draw(_ drawing: Move.Drawing, _ pursuit: Pursuit) throws {
+    func spot(_ x: Double, _ y: Double) throws -> CGPoint {
+      guard let area = scene?.picture ?? scene?.view?.frame else { throw Problem("Look first.") }
+      return CGPoint(x: area.minX + area.width * x / 1000, y: area.minY + area.height * y / 1000)
+    }
+    switch drawing {
+    case .ring(let area, let text): Sketch.add(.ring(try place(area), text))
+    case .arrow(let from, let to, let text): Sketch.add(.arrow(try spot(from[0], from[1]), try spot(to[0], to[1]), text))
+    case .note(let x, let y, let text): Sketch.add(.note(try spot(x, y), text))
+    }
+    pursuit.drew = true
+    pursuit.trail = nil
+    pursuit.log.append("did: drew it on the screen")
+  }
+  /// The user does this step. Swoop shows where and waits.
+  private func teach(_ words: String, at rect: CGRect, _ pursuit: Pursuit, id: UUID) async throws {
+    guard let current = target else { throw Problem("Nothing is in front.") }
+    Desktop.clear()
+    Sketch.add(.ring(rect, words), lesson: true)
+    pursuit.drew = true
+    pursuit.trail = nil
+    status = words
+    let pupil = Pupil()
+    #if LAB
+      Lab.sent.append("  lesson: \(words) at \(rect)")
+      (Pupil.current, Pupil.place) = (pupil, rect)
+    #endif
+    watchdog?.cancel()
+    defer {
+      pupil.stop()
+      Desktop.clear()
+      allow(150, id)
+    }
+    let start = ProcessInfo.processInfo.systemUptime
+    var happened = ""
+    while happened.isEmpty {
+      try await Task.sleep(for: .milliseconds(100))
+      try check(id)
+      let now = ProcessInfo.processInfo.systemUptime
+      guard steering.isEmpty else { return }
+      guard now - start < 900 else { throw Problem("The user hasn’t done this for 15 minutes. Stop here.") }
+      refresh()
+      if pupil.clicks.contains(where: rect.insetBy(dx: -14, dy: -14).contains) {
+        happened = "the user clicked it"
+      } else if target?.pid != current.pid {
+        happened = (target?.name ?? "another app") + " is in front now"
+      } else if pupil.typed > 0, now - pupil.typed > 2 {
+        happened = "the user typed something"
+      } else if pupil.scrolled > 0, now - pupil.scrolled > 0.7 {
+        happened = "the user scrolled"
+      }
+    }
+    pursuit.log.append("did: showed “" + words + "”, and " + happened)
+    pursuit.outdated()
+    try await Task.sleep(for: .milliseconds(350))
+  }
+  /// What runs later has to come from the user, so a page can't leave something behind.
+  private func own(_ text: String?, _ said: String) throws {
+    guard let text else { return }
+    let spoken = Set(Vault.tokens(said))
+    let words = Vault.tokens(text).filter { $0.count > 2 }
+    guard words.filter(spoken.contains).count * 2 >= words.count else {
+      throw Problem("Use the user’s own words for what happens later.")
     }
   }
 
@@ -493,6 +628,30 @@ extension Session {
     switch move {
     case .look:
       pursuit.wantsPicture = true
+      return nil
+    case .survey:
+      pursuit.wantsDesktop = true
+      return nil
+    case .draw(let drawing):
+      try draw(drawing, pursuit)
+      return nil
+    case .teach(let area, let words):
+      try await teach(words, at: try place(area), pursuit, id: id)
+      return nil
+    case .watch(let wish, let then):
+      let current = try front()
+      try own(then, said)
+      try waiting.add(try Vigil(wish, then: then, target: current))
+      pursuit.trail = nil
+      pursuit.log.append("did: started watching")
+      completed.append("Watching " + current.name + ". I’ll tell you when " + wish)
+      return nil
+    case .later(let later):
+      try own(later.text, said)
+      let set = try waiting.add(later)
+      pursuit.trail = nil
+      pursuit.log.append("did: " + set)
+      completed.append(set)
       return nil
     case .wait:
       status = "Waiting…"
@@ -905,7 +1064,12 @@ extension Session {
       guard seen.insert(line.drop { $0 != " " }.description).inserted else { continue }
       if kind == "box" {
         if Access.allows(.passwordBoxes), entry.element.protectedField { line += " · password box" }
-        if let focus, CFEqual(focus, entry.element) { line += " · cursor is here" }
+        if let focus, CFEqual(focus, entry.element) {
+          line += " · cursor is here"
+          if let length = entry.element.length, length > 1, let cursor = entry.element.value("AXSelectedTextRange", .cfRange, CFRange()), cursor.length == 0 {
+            line += cursor.location == 0 ? ", before all of its text" : cursor.location >= length ? ", at the end" : ""
+          }
+        }
         if let length = entry.element.length { 
           // An empty box in a web page often holds one line break.
           line += length > 1 ? " · has text" : " · empty" }

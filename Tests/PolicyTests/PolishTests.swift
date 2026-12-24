@@ -193,3 +193,44 @@ import Testing
     #expect(Polish.basic(text) == text)
   }
 }
+
+@Test func falseStartsKeepTheSecondTry() {
+  for (said, meant) in [
+    ("Also if you hear, if you see right here.", "Also if you see right here."),
+    ("Also if you hear. If you see right here.", "Also if you see right here."),
+    ("When I open, when I close the window it stops", "When I close the window it stops"),
+    ("I don't like how like it cut off s cut off cuts off these lines.", "I don't like how it cuts off these lines."),
+    ("so that it it'll like go based off of that image", "So that it'll go based off of that image"),
+    ("I it want to do another chat", "I want to do another chat"),
+    ("So like I if I copy an image it works", "If I copy an image it works"),
+    ("we should we should leave now", "We should leave now"),
+  ] { #expect(Polish.basic(said) == meant, "\(said)") }
+}
+
+@Test func whatIsSaidOnPurposeStays() {
+  for text in [
+    "If you eat, if you sleep, if you run, tell me.", "If it rains, if it snows, we stay home.", "I like cats, I like dogs.",
+    "It was very very good.", "Call five five five five.", "If you can and if you want, come.", "Tell me if I can.", "Should I if I can?",
+    "The red one and the blue one.", "I know that that's right.", "Go home. Go home.", "Call me if you can. If you see Sam, say hi.", "The big dog, the big cat.",
+    "She said if you leave, you can take it if you want.", "Show me the show times.", "I asked if I should call when I land.",
+  ] {
+    let kept = Polish.basic(text)
+    #expect(kept == text || text.contains("that that's") && kept == "I know that's right.", "\(text) → \(kept)")
+  }
+}
+
+@Test func emptyLikesGoAndRealOnesStay() {
+  for (said, meant) in [
+    ("just to like be able to help it", "Just to be able to help it"),
+    ("I wanted to like kind of finish its thought", "I wanted to kind of finish its thought"),
+    ("I wanted to do like like some auto organization work", "I wanted to do some auto organization work"),
+    ("So once it's done, like it still has that box open.", "So once it's done, it still has that box open."),
+    ("Also do it so like once it's done we stop", "Also do it so once it's done we stop"),
+    ("Like if you see where it says like full control, tell me", "If you see where it says full control, tell me"),
+  ] { #expect(Polish.basic(said) == meant, "\(said)") }
+  for text in [
+    "I like it.", "I would like to go.", "It looks like if we wait it works.", "Do it like I showed you.", "Make it like in the screenshot.",
+    "People can like posts.", "She wants to like him.", "It says like 3 hours.", "Animals, like the dog, need food.", "He left, like it was nothing.",
+    "What do you like about it?", "Something like that works.", "Like I said, we wait.", "I don't like how it ends.",
+  ] { #expect(Polish.basic(text) == text, "\(text) → \(Polish.basic(text))") }
+}

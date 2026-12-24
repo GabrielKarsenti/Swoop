@@ -41,7 +41,14 @@ extension AppDelegate {
     guard hidden else { return false }
     panel.alphaValue = 0
     panel.animationBehavior = .none
-    defer { hide() }
+    // The same for everyone, whatever this person chose. Nothing is saved.
+    Access.use([])
+    hotkeys.opener = .rightCommand
+    defer {
+      hide()
+      Access.use(session.reach)
+      hotkeys.opener = opener
+    }
     var voice = 0
     hotkeys.onVoice = { voice += 1 }
     var activations = 0
@@ -231,6 +238,11 @@ extension AppDelegate {
       return false
     }
     print("growingBar=pass typingWhileWorking=pass")
+    guard await checkPaste() else {
+      print("Pasting pictures failed")
+      return false
+    }
+    print("pastedPictures=pass")
     guard await checkListening(), await checkQueue() else {
       print("Always-on listening failed")
       return false
@@ -276,10 +288,35 @@ extension AppDelegate {
       box.panel.frame.maxY == panel.frame.minY - 6,
       box.panel.frame.height == PillLayout.answerLimit, box.height > PillLayout.answerLimit
     else { return false }
-    // Asking again removes the previous answer.
+    // The answer stays up while the next request is typed.
     show()
     await settle()
-    guard !box.panel.isVisible, box.message.isEmpty, pill.hasTypingFocus else { return false }
+    guard box.panel.isVisible, box.message == long, pill.hasTypingFocus else {
+      print("The answer went away too early")
+      return false
+    }
+    let still = box.panel.frame
+    pill.write("And what about the other one, does it need the same thing or something else?")
+    await settle()
+    guard box.panel.isVisible, panel.frame.width == PillLayout.wide, abs(box.panel.frame.minX - still.minX) < 1 else {
+      print("The answer moved from \(still) to \(box.panel.frame)")
+      return false
+    }
+    // Lines that can finish on one row do, and short ones stay in a small box.
+    hide()
+    let sample = "- Full computer control for testing the app (9 min ago)\n- Short one"
+    await open(sample, answered: true)
+    guard box.panel.frame.width > PillLayout.answerWidth, box.height < 70, box.message == sample else {
+      print("The box is \(box.panel.frame.size) with text \(box.height)")
+      return false
+    }
+    hide()
+    // A short report leaves its place in the bar to the next request.
+    await open("Opened Finder.", answered: false)
+    show()
+    await settle()
+    guard !box.panel.isVisible, pill.hasTypingFocus, session.result == "Opened Finder." else { return false }
+    hide()
     await open("144", answered: true)
     guard box.panel.isVisible, box.message == "144" else { return false }
     hide()
@@ -303,6 +340,55 @@ extension AppDelegate {
     session.failed = false
     hide()
     return shown && !box.panel.isVisible && box.message.isEmpty
+  }
+
+  /// Pictures on a clipboard of its own, so the user's stays as it is.
+  private func checkPaste() async -> Bool {
+    func settle() async { try? await Task.sleep(for: .milliseconds(60)) }
+    let board = NSPasteboard(name: .init("local.swoop.assistant.check"))
+    defer {
+      board.releaseGlobally()
+      hide()
+    }
+    func picture(_ side: Int) -> Data {
+      let area = CGContext(
+        data: nil, width: side * 2, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      return NSBitmapImageRep(cgImage: area.makeImage()!).representation(using: .png, properties: [:])!
+    }
+    show()
+    board.clearContents()
+    board.setData(picture(1200), forType: .png)
+    pill.paste(from: board)
+    await settle()
+    guard session.pasted.count == 1, session.pasted[0].picture.width == 1568, pill.hasTypingFocus,
+      let jpeg = session.pasted[0].jpeg, let seen = NSBitmapImageRep(data: jpeg)?.colorAt(x: 5, y: 5), seen.brightnessComponent > 0.95
+    else {
+      print("The picture wasn't pasted")
+      return false
+    }
+    // Words still paste as words, beside the picture.
+    board.clearContents()
+    board.setString("What is this?", forType: .string)
+    pill.paste(from: board)
+    await settle()
+    guard session.pasted.count == 1, session.prompt == "What is this?" else {
+      print("Pasted words gave \(session.prompt)")
+      return false
+    }
+    for _ in 0..<5 {
+      board.clearContents()
+      board.setData(picture(40), forType: .png)
+      pill.paste(from: board)
+    }
+    await settle()
+    guard session.pasted.count == PastedImage.most, panel.frame.width == PillLayout.wide else { return false }
+    hide()
+    guard session.pasted.isEmpty, session.about.isEmpty, session.unsent.isEmpty else {
+      print("Pictures outlived the bar")
+      return false
+    }
+    return true
   }
 
   /// Fn with Control, and which keys reach the part that learns from typing.

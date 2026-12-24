@@ -34,6 +34,40 @@ public enum Move: Equatable, Sendable {
   case ask(String)
   /// Give up on the chat because the user wants something else.
   case leave
+  /// Pictures of every display and a list of the open windows.
+  case survey
+  /// Draw on the screen, over everything, without touching it.
+  case draw(Drawing)
+  /// Mark one spot, say what to do there and wait until the user has done it.
+  case teach(Area, String)
+  /// Keep an eye on the front window and speak up when this is true. Then maybe carry on.
+  case watch(String, then: String?)
+  case later(Later)
+
+  /// A numbered item, or a part of the picture: left, top, width and height from 0 to 1000.
+  public enum Area: Equatable, Sendable {
+    case item(Int)
+    case spot(Double, Double, Double, Double)
+  }
+  public enum Drawing: Equatable, Sendable {
+    case ring(Area, String)
+    case arrow(from: [Double], to: [Double], String)
+    case note(Double, Double, String)
+  }
+  /// “4” or “120 300 80 40” before the colon, and the words after it.
+  private static func marked(_ rest: String) -> (numbers: [Double], text: String)? {
+    guard let colon = rest.firstIndex(of: ":") else { return nil }
+    let parts = rest[..<colon].split(separator: " ")
+    let numbers = parts.compactMap { Double($0) }
+    let text = rest[rest.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+    guard numbers.count == parts.count, !numbers.isEmpty, text.count <= 160 else { return nil }
+    return (numbers, text)
+  }
+  private static func area(_ numbers: [Double]) -> Area? {
+    if numbers.count == 1 { return Int(exactly: numbers[0]).map { .item($0) } }
+    guard numbers.count == 4, numbers.allSatisfy((0...1000).contains), numbers[2] > 0, numbers[3] > 0 else { return nil }
+    return .spot(numbers[0], numbers[1], numbers[2], numbers[3])
+  }
 
   public static func parse(_ raw: String) -> Move? {
     let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -93,7 +127,30 @@ public enum Move: Equatable, Sendable {
       case "right": return .scroll(-amount, 0)
       default: return nil
       }
-    case "look": return .look
+    case "look": return ["all", "desktop", "everywhere"].contains(rest.lowercased()) ? .survey : .look
+    case "circle":
+      guard let (numbers, text) = marked(rest), let area = area(numbers) else { return nil }
+      return .draw(.ring(area, text))
+    case "arrow":
+      guard let (numbers, text) = marked(rest), numbers.count == 4, numbers.allSatisfy((0...1000).contains) else { return nil }
+      return .draw(.arrow(from: Array(numbers[0...1]), to: Array(numbers[2...3]), text))
+    case "note":
+      guard let (numbers, text) = marked(rest), numbers.count == 2, numbers.allSatisfy((0...1000).contains), !text.isEmpty else { return nil }
+      return .draw(.note(numbers[0], numbers[1], text))
+    case "teach":
+      guard let (numbers, text) = marked(rest), let area = area(numbers), !text.isEmpty else { return nil }
+      return .teach(area, text)
+    case "watch", "watch:":
+      let parts = rest.components(separatedBy: " THEN: ")
+      let wish = parts[0].trimmingCharacters(in: .whitespaces)
+      let next = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+      return wish.isEmpty || wish.count > 300 || parts.count > 2 || next.count > 400 ? nil : .watch(wish, then: next.isEmpty ? nil : next)
+    case "later":
+      guard let gap = rest.range(of: ": "), let when = Later.moment(String(rest[..<gap.lowerBound])) else { return nil }
+      let text = rest[gap.upperBound...].trimmingCharacters(in: .whitespaces)
+      let says = text.lowercased().hasPrefix("say ")
+      let words = says ? text.dropFirst(4).trimmingCharacters(in: .whitespaces) : text
+      return words.isEmpty || words.count > 400 ? nil : .later(Later(when, words, says: says))
     case "wait": return .wait
     case "send": return .send(Int(rest))
     case "delete": return .delete(Int(rest))
@@ -242,7 +299,11 @@ public struct Plan: Equatable, Sendable {
     for line in (raw.do ?? []).prefix(12) {
       if let move = Move.parse(line) { moves.append(move) } else { unknown.append(line) }
     }
-    if moves.contains(.look) { more = true }
+    let looks = moves.contains {
+      if case .teach = $0 { return true }
+      return $0 == .look || $0 == .survey
+    }
+    if looks { more = true }
   }
   /// Moves that are already complete while the reply is still arriving.
   public static func ready(in partial: String) -> [Move] {

@@ -38,7 +38,7 @@ final class AnswerBox {
   private let text = AnswerText(
     frame: NSRect(x: 0, y: 0, width: PillLayout.answerWidth, height: 60))
   private unowned let pill: PillView
-  var message: String { text.string }
+  private(set) var message = ""
 
   init(pill: PillView) {
     self.pill = pill
@@ -58,6 +58,7 @@ final class AnswerBox {
     panel.isRestorable = false
     panel.appearance = NSAppearance(named: .darkAqua)
     panel.contentView = surface
+    panel.bar = pill
 
     text.isEditable = false
     text.isSelectable = true
@@ -103,8 +104,49 @@ final class AnswerBox {
   }
 
   func fill(_ message: String) {
-    text.string = message
+    self.message = message
+    text.textStorage?.setAttributedString(Self.styled(message))
     text.scroll(.zero)
+  }
+  /// The rest of a list item lines up with its first words.
+  private static func styled(_ message: String) -> NSAttributedString {
+    let out = NSMutableAttributedString()
+    let font = NSFont.systemFont(ofSize: 13)
+    let lines = message.components(separatedBy: "\n")
+    for (i, line) in lines.enumerated() {
+      var line = line
+      let style = NSMutableParagraphStyle()
+      if let mark = line.range(of: #"^\s*([-*•]|\d{1,3}[.)])\s+"#, options: .regularExpression) {
+        let point = line[mark].trimmingCharacters(in: .whitespaces)
+        let indent = String(line[mark].prefix { $0.isWhitespace })
+        let lead = indent + (point == "-" || point == "*" ? "•" : point) + " "
+        line = lead + line[mark.upperBound...]
+        style.headIndent = ceil((lead as NSString).size(withAttributes: [.font: font]).width)
+      }
+      out.append(
+        NSAttributedString(
+          string: line + (i + 1 < lines.count ? "\n" : ""),
+          attributes: [.font: font, .foregroundColor: tone(236), .paragraphStyle: style]))
+    }
+    return out
+  }
+  /// What the box adds on both sides of its text.
+  private static let sides: CGFloat = 2 + 14 * 2
+  /// As narrow as its lines allow.
+  func width(in room: CGFloat) -> CGFloat {
+    guard let words = text.textStorage else { return PillLayout.answerWidth }
+    let whole = words.string as NSString
+    var lines = [CGFloat]()
+    whole.enumerateSubstrings(in: NSRange(location: 0, length: whole.length), options: .byParagraphs) { _, range, _, _ in
+      lines.append(ceil(words.attributedSubstring(from: range).size().width) + 2)
+    }
+    return PillLayout.answerWidth(lines: lines, sides: Self.sides, in: room) { width in
+      ceil(
+        words.boundingRect(
+          with: NSSize(width: width - Self.sides, height: .greatestFiniteMagnitude),
+          options: [.usesLineFragmentOrigin, .usesFontLeading]
+        ).height) + self.text.textContainerInset.height * 2 + 6
+    }
   }
 
   /// Text height at the box width, including the space around it.
@@ -118,14 +160,18 @@ final class AnswerBox {
     guard let host = pill.window, !message.isEmpty,
       let screen = host.screen ?? NSScreen.main
     else { return }
+    let width = width(in: screen.visibleFrame.width)
+    // The text wraps at the new width first, and then its height is known.
+    if panel.frame.width != width { panel.setContentSize(NSSize(width: width, height: panel.frame.height)) }
     panel.setFrame(
-      PillLayout.answer(height: height, by: host.frame, in: screen.visibleFrame), display: true)
+      PillLayout.answer(height: height, width: width, by: host.frame, in: screen.visibleFrame), display: true)
   }
 
   func close() {
     guard panel.parent != nil || !message.isEmpty else { return }
     panel.parent?.removeChildWindow(panel)
     panel.orderOut(nil)
+    message = ""
     text.string = ""
   }
 }

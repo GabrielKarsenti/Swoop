@@ -133,6 +133,10 @@ final class Shortcuts {
   private var local = PanelChord()
   private var global = ShortcutFilter()
   private var panelFilter = ShortcutFilter()
+  var opener: ShortcutFilter.Opener {
+    get { global.opener }
+    set { (global.opener, panelFilter.opener) = (newValue, newValue) }
+  }
   private var tap: CFMachPort?
   private var source: CFRunLoopSource?
   private var paused = false
@@ -146,7 +150,7 @@ final class Shortcuts {
   }
 
   // Side-specific shortcuts require event flags. Reserve only the accepted
-  // key press. Never intercept the global Space key or register an all-Command shortcut.
+  // key press. Never intercept a plain Space or register an all-Command shortcut.
   func refreshGlobal(retry: Bool = false) {
     if retry { paused = false }
     guard !paused else { return }
@@ -301,7 +305,7 @@ final class Shortcuts {
     }
     if handleFn(type, event, code: code) { return true }
     guard type != .flagsChanged else { return false }
-    guard code == kVK_ANSI_S || code == kVK_ANSI_X || code == kVK_Escape else { return false }
+    guard ShortcutFilter.watches(code) else { return false }
     if IsSecureEventInputEnabled() {
       resetGlobal()
       return false

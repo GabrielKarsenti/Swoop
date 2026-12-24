@@ -3,12 +3,14 @@ import Combine
 import Policy
 
 final class SwoopPanel: NSPanel {
+  /// Where ⌘V goes, from the bar and from the answer under it.
+  weak var bar: PillView?
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-      event.charactersIgnoringModifiers == "v", !(firstResponder is NSTextView),
-      let pill = contentView as? PillView
+      event.charactersIgnoringModifiers == "v", let bar
     {
-      pill.beginEditing()
+      bar.paste()
+      return true
     }
     if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
       let editor = firstResponder as? NSTextView
@@ -49,9 +51,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var placed = NSRect.zero
   private let checking = CommandLine.arguments.contains("--check-shortcuts")
   private var permissionRetry: Timer?
+  /// Watches for the user going somewhere else while a typed request runs.
+  private var elsewhere: Any?
   /// The bar is only on screen because of a dictation.
   private var flowOnly = false
   weak var trackingMenu: NSMenu?
+  private var news = [(text: String, then: String?)]()
+  private var courier: Timer?
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
     Access.use(session.reach)
@@ -81,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     panel.isRestorable = false
     panel.delegate = self
     panel.contentView = pill
+    panel.bar = pill
     panel.initialFirstResponder = pill
     panel.setContentSize(PillLayout.size)
     pill.onVoice = { [weak self] in self?.toggleVoice() }
@@ -103,7 +110,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     pill.onSync = { [weak self] in
       self?.fit()
       self?.answerBox.update()
+      self?.stayOpen()
     }
+    pill.onEnter = { [weak self] in self?.follow() }
     hotkeys.onOpen = { [weak self] in self?.show() }
     hotkeys.onVoice = { [weak self] in self?.toggleVoice() }
     hotkeys.onHide = { [weak self] in self?.hide() }
@@ -136,6 +145,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     session.onDictated = { [weak self] text in self?.pill.insert(text) == true }
     session.onYield = { [weak self] in self?.yieldKeyboard() }
     session.composing = { [weak self] in self?.pill.composing == true }
+    session.waiting.onNews = { [weak self] text, then in
+      self?.news.append((text, then))
+      self?.deliver()
+    }
+    hotkeys.opener = opener
     hotkeys.install(for: panel)
     let notifications = NSWorkspace.shared.notificationCenter
     notifications.addObserver(
@@ -176,6 +190,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   func windowDidResignKey(_ notification: Notification) {
     hotkeys.resetPanel()
+  }
+  /// The user typed a request in the bar. Unless they click or type somewhere else meanwhile, the
+  /// bar is ready for the next one when it is done.
+  private func follow() {
+    stopFollowing()
+    elsewhere = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) {
+      [weak self] event in
+      // Swoop's own clicks and keys carry its process ID. The person's carry none.
+      guard event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0 == 0 else { return }
+      MainActor.assumeIsolated { self?.stopFollowing() }
+    }
+  }
+  func stopFollowing() {
+    if let elsewhere { NSEvent.removeMonitor(elsewhere) }
+    elsewhere = nil
+  }
+  /// Nothing is left to do, or Swoop needs an answer.
+  private var free: Bool {
+    guard panel.isVisible, !session.recording, session.flow == nil, session.typist == nil, !session.openBox else { return false }
+    return !session.busy || session.pursuit?.question != nil && session.pursuit?.chat == nil
+  }
+  private func stayOpen() {
+    guard elsewhere != nil, free, !pill.hasTypingFocus else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+      guard let self, self.elsewhere != nil, self.free, !self.pill.hasTypingFocus else { return }
+      // A request waiting for “send it” isn't over yet.
+      if !self.session.busy, self.session.proposal == nil { self.stopFollowing() }
+      self.panel.makeKey()
+      self.pill.beginEditing()
+    }
   }
   /// Leave the pill on screen and return the keyboard to the app in front.
   func yieldKeyboard() {
@@ -281,6 +325,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       session.take([.command(text, done: [])])
     }
   }
+  /// A timer went off, or a window Swoop was watching changed. It waits its turn, and it never takes
+  /// the keyboard from what the user is doing.
+  func deliver() {
+    courier?.invalidate()
+    courier = nil
+    guard let (text, then) = news.first else { return }
+    guard !session.busy, session.proposal == nil, session.flow == nil, session.typist == nil, session.pumping == nil, !pill.composing, !Self.locked
+    else {
+      courier = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+        MainActor.assumeIsolated { self?.deliver() }
+      }
+      return
+    }
+    news.removeFirst()
+    explainFlow()
+    if !text.isEmpty {
+      NSSound(named: "Glass")?.play()
+      session.announce(text)
+      pill.sync()
+    }
+    if let then { request(then) }
+    if !news.isEmpty { deliver() }
+  }
+  private static var locked: Bool {
+    let now = CGSessionCopyCurrentDictionary() as? [String: Any]
+    return now?["CGSSessionScreenIsLocked"] as? Bool == true
+  }
+  var opener: ShortcutFilter.Opener {
+    get { session.preferences.string(forKey: "opener").flatMap(ShortcutFilter.Opener.init) ?? .rightCommand }
+    set {
+      session.preferences.set(newValue.rawValue, forKey: "opener")
+      hotkeys.opener = newValue
+    }
+  }
   func toggleVoice() {
     guard panel.isVisible else { return }
     if session.flow != nil {
@@ -303,6 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     hotkeys.resetPanel()
     reviewPanel.close()
     reviewPanel.contentViewController = nil
+    stopFollowing()
     pill.endEditing(keeping: false)
     session.clear()
     session.target = nil

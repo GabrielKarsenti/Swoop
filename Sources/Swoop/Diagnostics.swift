@@ -82,8 +82,23 @@ enum Diagnostics {
     mind.refresh()
     let polisher = Polisher()
     Polisher.warm()
-    _ = try await voice.call(Request(op: "warm"))
+    if files.contains(where: FileManager.default.fileExists) { _ = try await voice.call(Request(op: "warm")) }
     for file in files {
+      guard FileManager.default.fileExists(atPath: file) else {
+        // Words instead of a recording, to try only the cleanup.
+        polisher.begin(mind.vault)
+        let start = ProcessInfo.processInfo.systemUptime
+        let (rest, send) = Polish.enter(file)
+        let clean = await polisher.finish([rest])
+        print("HEARD " + file)
+        print(String(format: "TYPED %.2fs ", ProcessInfo.processInfo.systemUptime - start) + clean + (send ? " [sends]" : "") + "\n")
+        #if LAB
+          print("  " + Polisher.log.joined(separator: "\n  "))
+          Polisher.log = []
+        #endif
+        fflush(stdout)
+        continue
+      }
       let audio = try AVAudioFile(forReading: URL(fileURLWithPath: file))
       let rate = audio.processingFormat.sampleRate
       guard let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(audio.length))
@@ -363,7 +378,7 @@ enum Diagnostics {
     for state in [
       "ready", "listening", "review", "response", "live", "share", "typing", "prompt", "wide", "long", "longest",
       "asked", "heard", "busy", "update", "updating", "flow", "flowtap", "flowtalk", "flowclean",
-      "flowask", "flowedit", "flowsend",
+      "flowask", "flowedit", "flowsend", "image", "images", "imageasked", "following", "followingfail",
     ] {
       panel.endEditing(keeping: false)
       session.prompt = texts[state] ?? ""
@@ -376,6 +391,7 @@ enum Diagnostics {
           locked: state == "flowtap", cleaning: ["flowclean", "flowedit", "flowsend"].contains(state),
           commanding: ["flowask", "flowedit"].contains(state), sending: state == "flowsend" ? 3 : 0,
           words: state == "flowtalk" ? long : "") : nil
+      session.pasted = state.hasPrefix("image") ? Array(repeating: try fixture(), count: state == "images" ? 3 : 1) : []
       session.live = state == "live"
       session.share = state == "share"
       session.recording = ["listening", "heard"].contains(state)
@@ -383,10 +399,16 @@ enum Diagnostics {
       session.proposal =
         state == "review"
         ? Proposal(action: .open("com.apple.finder"), state: nil, title: "Open Finder") : nil
-      session.result = state == "response" ? "Opened Finder." : state == "asked" ? "An answer in the box below." : ""
+      session.result = state == "response" ? "Opened Finder." : state == "asked" ? "An answer in the box below."
+        : state == "following" ? "Opened Finder." : ""
+      session.failed = state == "followingfail"
+      if session.failed { session.status = "Couldn’t find “lamp” in Notes." }
+      if state == "imageasked" { session.prompt = "Why does this error show up?" }
       window.setContentSize(PillLayout.size)
       panel.sync()
-      if ["typing", "prompt", "wide", "long", "longest", "update", "updating"].contains(state) { panel.beginEditing() }
+      if ["typing", "prompt", "wide", "long", "longest", "update", "updating"].contains(state) || state.hasPrefix("image") || state.hasPrefix("following") {
+        panel.beginEditing()
+      }
       if state == "updating" { panel.write("Tell them I also need a receipt") }
       window.setContentSize(panel.wanted)
       window.setContentSize(panel.wanted)
@@ -407,14 +429,25 @@ enum Diagnostics {
         "A heat pump moves heat instead of making it. A refrigerant absorbs heat outside, a compressor raises its temperature, and a coil releases that heat indoors."
       ),
       (
+        "list",
+        "Finished in the last 2 hours:\n- Full computer control for testing the app (9 min ago)\n- Marketing plan (41 min ago)\n- Bakery website, order page and the new footer (1 h ago)\nStill open:\n- Sort the reading list (new reply)"
+      ),
+      (
+        "mixed",
+        "The error means the app can’t find the settings file, because the path in the second line has a space that isn’t escaped.\n\n1. Put the whole path in quotes.\n2. Run the command again from the project folder, and check that the file is still where the first line of the log says it should be."
+      ),
+      (
         "long",
         (1...30).map { "\($0). A sample line that is long enough to wrap in the box." }
           .joined(separator: "\n")
       ),
     ] {
       box.fill(sample)
+      let width = box.width(in: 1440)
+      box.panel.setContentSize(NSSize(width: width, height: 60))
+      box.surface.layoutSubtreeIfNeeded()
       let frame = PillLayout.answer(
-        height: box.height, by: NSRect(x: 600, y: 900, width: 240, height: 36),
+        height: box.height, width: width, by: NSRect(x: 600, y: 900, width: 240, height: 36),
         in: NSRect(x: 0, y: 0, width: 1440, height: 950))
       box.panel.setContentSize(frame.size)
       box.surface.layoutSubtreeIfNeeded()
@@ -424,8 +457,28 @@ enum Diagnostics {
       box.surface.cacheDisplay(in: box.surface.bounds, to: rep)
       try rep.representation(using: .png, properties: [:])?.write(
         to: area.appendingPathComponent("answer-" + name + ".png"))
-      print("answer-\(name) text=\(box.height) box=\(frame.height)")
+      print("answer-\(name) \(Int(width)) text=\(box.height) box=\(frame.height)")
     }
+    // What Swoop draws on the screen, over a made-up window with a bright and a dark half.
+    let sketch = SketchView(frame: NSRect(x: 0, y: 0, width: 900, height: 520))
+    for shape in [
+      Sketch.Shape.ring(CGRect(x: 60, y: 60, width: 26, height: 26), "Click Export"),
+      .ring(CGRect(x: 60, y: 200, width: 260, height: 34), "Your layers are listed here"),
+      .ring(CGRect(x: 840, y: 30, width: 40, height: 30), "Close it when you are done with everything in this window"),
+      .arrow(CGPoint(x: 420, y: 420), CGPoint(x: 700, y: 300), "Drag it here"),
+      .note(CGPoint(x: 640, y: 160), "This is the toolbar"), .ring(CGRect(x: 60, y: 470, width: 90, height: 34), "And save"),
+      // A toolbar, with buttons right next to each other.
+      .ring(CGRect(x: 60, y: 320, width: 60, height: 24), "Opens the calendar"), .ring(CGRect(x: 130, y: 320, width: 60, height: 24), "Opens the map"),
+      .ring(CGRect(x: 200, y: 320, width: 60, height: 24), "Adds a mask"), .ring(CGRect(x: 270, y: 320, width: 60, height: 24), "Exports a copy"),
+    ] { sketch.add(shape, moved: .zero) }
+    window.setContentSize(sketch.frame.size)
+    window.contentView = sketch
+    try picture(of: sketch) { context in
+      context.setFillColor(CGColor(gray: 0.96, alpha: 1))
+      context.fill(CGRect(x: 0, y: 0, width: 450, height: 520))
+      context.setFillColor(CGColor(gray: 0.13, alpha: 1))
+      context.fill(CGRect(x: 450, y: 0, width: 450, height: 520))
+    }.write(to: area.appendingPathComponent("drawing.png"))
     let review = ReviewController(
       Proposal(
         action: .insert("A sample line."), state: nil,
@@ -440,6 +493,40 @@ enum Diagnostics {
     review.view.cacheDisplay(in: review.view.bounds, to: rep)
     try rep.representation(using: .png, properties: [:])?.write(
       to: area.appendingPathComponent("review.png"))
+  }
+
+  /// What was drawn on the screen, as a picture.
+  @MainActor static func picture(of sketch: SketchView, over paper: (CGContext) -> Void = { _ in }) throws -> Data {
+    sketch.layoutSubtreeIfNeeded()
+    sketch.displayIfNeeded()
+    CATransaction.flush()
+    let size = sketch.bounds.size
+    guard
+      let image = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+        isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+      let context = NSGraphicsContext(bitmapImageRep: image)?.cgContext, let layer = sketch.layer
+    else { throw Problem("Missing drawing.") }
+    paper(context)
+    context.translateBy(x: 0, y: size.height)
+    context.scaleBy(x: 1, y: -1)
+    layer.render(in: context)
+    return image.representation(using: .png, properties: [:]) ?? Data()
+  }
+
+  /// A made-up picture: a sky over a hill.
+  private static func fixture() throws -> PastedImage {
+    let picture = NSImage(size: NSSize(width: 320, height: 200), flipped: false) { area in
+      NSColor(red: 0.45, green: 0.7, blue: 0.95, alpha: 1).setFill()
+      area.fill()
+      NSColor(red: 0.2, green: 0.5, blue: 0.25, alpha: 1).setFill()
+      NSBezierPath(ovalIn: NSRect(x: -40, y: -140, width: 400, height: 240)).fill()
+      return true
+    }
+    guard let data = picture.tiffRepresentation, let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let image = PastedImage(source)
+    else { throw Problem("No fixture picture") }
+    return image
   }
 
   /// Ask Claude four made-up requests. Nothing is done with the answers.

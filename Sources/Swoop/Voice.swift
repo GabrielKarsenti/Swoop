@@ -224,7 +224,8 @@ extension Session {
   /// Return in the bar, at any time. It starts a request, or adds to, answers, changes or stops
   /// the one that is running.
   func enter(_ raw: String) {
-    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.isEmpty, !pasted.isEmpty { text = pasted.count > 1 ? "Help me with these images." : "Help me with this image." }
     guard !text.isEmpty else { return }
     let working = busy || proposal != nil || pumping != nil
     if Rules.isStop(text), working || speaking || typist != nil {
@@ -254,6 +255,7 @@ extension Session {
       steer(text)
     } else if busy, canThink, !goal.isEmpty, !live, !share, mode == .auto {
       // A plain command is running. Let the brain fit the two together.
+      attach()
       steering.append(text)
       sequence = [.pursue(goal)]
     } else {
@@ -273,6 +275,7 @@ extension Session {
 
   /// Something said while the brain is working changes what it does next.
   private func steer(_ text: String) {
+    attach()
     steering.append(mind.vault.fix(text))
     guard proposal != nil, !busy else { return }
     // It was waiting for “send it” and got a change instead.

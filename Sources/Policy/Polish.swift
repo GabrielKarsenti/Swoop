@@ -305,6 +305,100 @@ public enum Polish {
     }
     return out
   }
+  // MARK: False starts
+
+  private static let clauses: Set<String> = ["if", "when", "because", "once", "since", "while", "unless"]
+  private static let pronouns: Set<String> = ["i", "it", "you", "we", "he", "she", "they", "that", "there", "what", "who"]
+  private static func ends(_ word: String) -> Bool { word.last.map { ".?!".contains($0) } ?? false }
+  /// “Cut” and “cuts”, “show” and “showed”.
+  private static func kin(_ a: String, _ b: String) -> Bool {
+    let (short, long) = a.count < b.count ? (a, b) : (b, a)
+    return a == b || (short.count > 2 && long.hasPrefix(short) && ["s", "es", "ed", "ing", "d", "t"].contains(String(long.dropFirst(short.count))))
+  }
+  /// People begin a phrase, stop and begin it again. The second try is the one they meant:
+  /// “if you hear, if you see right here” and “it cut off s cut off cuts off these lines”.
+  static func restarted(_ said: [String]) -> [String] {
+    var out = said
+    var i = 0
+    while i < out.count {
+      let plain = out.map(Dictation.plain)
+      func at(_ n: Int) -> String { n >= 0 && n < plain.count ? plain[n] : "" }
+      // “It it'll”.
+      if pronouns.contains(plain[i]), at(i + 1).hasPrefix(plain[i] + "'"), Dictation.plain(out[i]).count == out[i].count {
+        out[i + 1] = matched(out[i + 1], to: out[i])
+        out.remove(at: i)
+        continue
+      }
+      // “I it want to”, and “I if I copy”.
+      if plain[i] == "i", at(i + 1) == "it", ["want", "need", "think", "would", "will", "can", "could", "should", "just", "don't"].contains(at(i + 2)) {
+        out.remove(at: i + 1)
+        continue
+      }
+      if ["i", "we", "you"].contains(plain[i]), clauses.contains(at(i + 1)), at(i + 2) == plain[i], !ends(out[i]),
+        i == 0 || ends(out[i - 1]) || !asking.contains(at(i - 1))
+      {
+        out[i + 1] = matched(out[i + 1], to: out[i])
+        out.remove(at: i)
+        continue
+      }
+      if let next = again(out, plain, i) {
+        out[next] = matched(out[next], to: out[i])
+        out.removeSubrange(i..<next)
+        // The words before may now be a try of their own.
+        i = max(0, i - 5)
+        continue
+      }
+      i += 1
+    }
+    return out
+  }
+  private static let asking: Set<String> = [
+    "can", "could", "should", "do", "did", "may", "will", "would", "am", "was", "had", "have", "must", "and", "than", "or", "as", "to", "for", "with",
+    "are", "were", "tell", "ask", "call", "let", "help", "give", "show",
+  ]
+  /// The second try takes the capital of the first, or loses its own in the middle of a sentence.
+  private static func matched(_ word: String, to first: String) -> String {
+    guard !Dictation.plain(word).hasPrefix("i'"), Dictation.plain(word) != "i", !word.dropFirst().contains(where: \.isUppercase) else { return word }
+    return first.first?.isUppercase == true && Dictation.plain(first) != "i" ? word.prefix(1).uppercased() + word.dropFirst() : word.prefix(1).lowercased() + word.dropFirst()
+  }
+  /// Where the second try of the phrase at `i` begins.
+  private static func again(_ said: [String], _ plain: [String], _ i: Int) -> Int? {
+    for size in stride(from: 5, through: 2, by: -1) where i + size * 2 <= said.count {
+      let first = Array(plain[i..<(i + size)])
+      // “Five five” may be part of a number, and “Go home. Go home.” is said on purpose.
+      guard !first.contains(where: { kind($0) != nil }), !said[i..<(i + size)].contains(where: ends) else { continue }
+      for gap in 0...1 where i + size * 2 + gap <= said.count {
+        let from = i + size + gap
+        // A piece of a word in between: “cut off s cut off”.
+        if gap == 1, plain[from - 1].count != 1 || ["a", "i"].contains(plain[from - 1]) || plain[from - 1].first?.isLetter != true { continue }
+        let second = Array(plain[from..<(from + size)])
+        if first == second { return from }
+        if gap == 0 || size > 2, first.last == second.last, zip(first, second).filter({ $0 != $1 }).count == 1, zip(first, second).allSatisfy(kin),
+          first[0].count > 2, !said[from - 1].hasSuffix(",")
+        {
+          return from
+        }
+      }
+    }
+    // A short clause that is dropped for one with the same beginning.
+    guard clauses.contains(plain[i]), i + 4 < said.count, ["i", "you", "we", "they", "he", "she"].contains(plain[i + 1]), !["and", "or"].contains(i > 0 ? plain[i - 1] : "") else { return nil }
+    let start = Array(plain[i...(i + 1)])
+    guard let next = ((i + 2)...min(i + 5, said.count - 3)).first(where: { Array(plain[$0...($0 + 1)]) == start }), next > i + 2,
+      !["and", "or", "but", "then"].contains(plain[next - 1])
+    else { return nil }
+    // Only one word may end the first try, and nothing may have ended before it.
+    guard !said[i..<(next - 1)].contains(where: { ends($0) || $0.hasSuffix(",") }) else { return nil }
+    // “If you eat, if you sleep, if you run” is a list.
+    let near = Array(plain[max(0, i - 6)..<i]) + [""] + plain.dropFirst(next + 2).prefix(8)
+    if zip(near, near.dropFirst()).contains(where: { [$0, $1] == start }) { return nil }
+    // “Call me if you can. If you see Sam, say hi.” The first one ends a real sentence.
+    if ends(said[next - 1]) {
+      let opening = said[..<i].reversed().prefix { !ends($0) }
+      guard opening.allSatisfy({ ["also", "and", "so", "but", "now", "okay", "ok", "well"].contains(Dictation.plain($0)) }) else { return nil }
+    }
+    return next
+  }
+
   private static let subjects: Set<String> = ["i", "i'm", "we", "you", "he", "she", "they", "the", "it", "it's", "my"]
   /// “Um, so like I want” starts at “I want”, and “to, uh, move” needs no commas.
   private static func hushed(_ said: [String]) -> [String] {
@@ -313,6 +407,8 @@ public enum Polish {
     let lead = plain.prefix { Filler.hesitations.contains($0) || ["so", "okay", "ok", "yeah", "well", "like"].contains($0) }
     if lead.contains(where: { Filler.hesitations.contains($0) || $0 == "like" }), lead.count < plain.count,
       !lead.contains("like") || subjects.contains(plain[lead.count])
+        // “Like I said” keeps its “like”.
+        && !(plain.count > lead.count + 1 && Filler.telling.contains(plain[lead.count + 1]))
     {
       out.removeFirst(lead.count)
     }
@@ -371,7 +467,7 @@ public enum Polish {
   /// none or its answer went wrong.
   public static func basic(_ text: String) -> String {
     var kept = [String]()
-    for word in settle(withoutYeah(Filler.strip(hushed(words(text)), ended: true))) {
+    for word in settle(restarted(withoutYeah(Filler.strip(hushed(words(text)), ended: true)))) {
       let plain = Dictation.plain(word)
       if let last = kept.last, stutters.contains(plain), Dictation.plain(last) == plain, !last.hasSuffix(".") {
         kept.removeLast()

@@ -21,6 +21,28 @@ final class Session: ObservableObject {
   /// Swoop's own memory: Markdown notes the user can edit.
   let mind: Mind
   let coach: TypingCoach
+  /// Timers and windows being watched.
+  let waiting: Waiting
+  /// Requests since Swoop started, oldest first, for the up arrow. Never written to disk.
+  private(set) var asked = [String]()
+  func keep(_ text: String) {
+    guard Lessons.savable(text) || text.split(separator: " ").count < 3 && !text.contains(where: \.isNumber) else { return }
+    asked.removeAll { $0 == text }
+    asked = Array((asked + [text]).suffix(40))
+  }
+  func forget() { asked = [] }
+  /// Something the user was waiting for, shown like an answer.
+  func announce(_ text: String) {
+    failed = false
+    prompt = ""
+    completed = []
+    result = text
+    answered = true
+    status = "Done"
+    #if LAB
+      Lab.sent.append("news: " + text)
+    #endif
+  }
   let brain = Brain()
   let driver = Driver()
   /// The request the brain is working on now.
@@ -115,6 +137,9 @@ final class Session: ObservableObject {
     notebook = Notebook(preferences)
     mind = Mind(preferences, learned: notebook.url)
     coach = TypingCoach(mind: mind, preferences: preferences)
+    // A copy that only runs checks leaves the real timers alone.
+    let regular = preferences === UserDefaults.standard && CommandLine.arguments.dropFirst().allSatisfy { $0 == "--setup" }
+    waiting = Waiting(regular ? Worker.root.appendingPathComponent("later.json") : nil)
     layouts = LayoutStore(
       preferences === UserDefaults.standard
         ? Worker.root.appendingPathComponent("layouts.json") : nil)
@@ -131,6 +156,14 @@ final class Session: ObservableObject {
   @Published var speaking = false
   @Published var proposal: Proposal?
   @Published var target: Target?
+  /// Pictures pasted in the bar that wait for the request.
+  @Published var pasted = [PastedImage]()
+  /// Pictures of this request that Claude hasn't seen yet, and the ones being talked about.
+  var unsent = [PastedImage]()
+  var about = [PastedImage]()
+  var aboutSince = -1000.0
+  /// This request came with a picture, and not the one before it.
+  var broughtImages = false
   @Published var share = false
   @Published var mic = false
   @Published var screen = false
@@ -328,6 +361,7 @@ final class Session: ObservableObject {
     notice = ""
     recentQA = ""
     lastActions = []
+    dropImages()
     target = nil
     Desktop.previous = nil
     expireCache()

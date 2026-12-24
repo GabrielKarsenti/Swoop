@@ -26,6 +26,7 @@ public enum Intent: Equatable, Sendable {
   case insight(Insight)
   /// Press something in an app without bringing it forward.
   case backstage(Backstage)
+  case later(Later)
 }
 
 public struct RoutingError: LocalizedError {
@@ -361,6 +362,10 @@ public enum Router {
       return .selected("Rewrite this text " + task, replace: true)
     }
     if let name = after(["show me ", "where is ", "where s ", "highlight ", "locate "], text) {
+      // “Show me how to add a mask” is a lesson, not a thing on screen.
+      if ["how ", "what ", "where ", "which ", "when ", "why "].contains(where: name.lowercased().hasPrefix) {
+        throw RoutingError("I need Claude to show you that.")
+      }
       return .guide(name)
     }
     if let name = after(["focus on ", "focus ", "select field ", "click into "], text) {

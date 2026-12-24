@@ -107,7 +107,7 @@ final class Brain: @unchecked Sendable {
     let is_error: Bool?
   }
   /// `arriving` gets the reply so far each time more of it comes in.
-  func ask(_ text: String, image: Data? = nil, arriving: @escaping @Sendable (String) -> Void)
+  func ask(_ text: String, image: Data? = nil, others: [(name: String, jpeg: Data)] = [], arriving: @escaping @Sendable (String) -> Void)
     async throws -> String
   {
     let (version, ticket) = lock.withLock {
@@ -115,16 +115,14 @@ final class Brain: @unchecked Sendable {
       asks += 1
       return (epoch, asks)
     }
-    var content: [[String: Any]] = [["type": "text", "text": text]]
-    if let image {
-      content.insert(
-        [
-          "type": "image",
-          "source": [
-            "type": "base64", "media_type": "image/jpeg", "data": image.base64EncodedString(),
-          ],
-        ], at: 0)
+    func words(_ text: String) -> [String: Any] { ["type": "text", "text": text] }
+    func picture(_ data: Data) -> [String: Any] {
+      ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": data.base64EncodedString()]]
     }
+    var content = [[String: Any]]()
+    for other in others { content += [words(other.name + ":"), picture(other.jpeg)] }
+    if let image { content += [words("THE PICTURE, of the window in front:"), picture(image)] }
+    content.append(words(text))
     var data = try JSONSerialization.data(withJSONObject: [
       "type": "user", "message": ["role": "user", "content": content],
     ])
@@ -133,7 +131,7 @@ final class Brain: @unchecked Sendable {
     // Without a connection the tool keeps retrying for minutes. The first words normally
     // take one second, so stop waiting early and let this Mac carry on alone.
     let limit = Task {
-      try await Task.sleep(for: .seconds(image == nil ? 10 : 15))
+      try await Task.sleep(for: .seconds(!others.isEmpty ? 25 : image == nil ? 10 : 15))
       if !self.lock.withLock({ self.speaking == ticket }) { return self.giveUp(version, ticket) }
       try await Task.sleep(for: .seconds(30))
       self.giveUp(version, ticket)

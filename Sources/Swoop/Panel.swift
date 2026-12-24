@@ -183,6 +183,13 @@ final class PillView: NSView, NSTextFieldDelegate {
   private var draft = ""
   private var touched = -100.0
   private var displayText = ""
+  /// Typing after an answer. The answer stays up until the next request is sent.
+  private var following = false
+  /// Which earlier request the up arrow brought back.
+  private var past: Int?
+  /// The request that answer belongs to.
+  private var asked = ""
+  private var chips = [ImageChip]()
   /// More lines than this move to the box below.
   private static let most = 4
   var onVoice: (() -> Void)?
@@ -190,6 +197,8 @@ final class PillView: NSView, NSTextFieldDelegate {
   var onReview: ((Proposal) -> Void)?
   var onHide: (() -> Void)?
   var onSync: (() -> Void)?
+  /// The user pressed Return on something they typed.
+  var onEnter: (() -> Void)?
   override var acceptsFirstResponder: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   init(session: Session) {
@@ -243,9 +252,20 @@ final class PillView: NSView, NSTextFieldDelegate {
     let idle = ProcessInfo.processInfo.systemUptime - touched
     return idle < (input.stringValue.isEmpty ? 4 : 20)
   }
+  /// What pasted pictures take from the room for words.
+  private var pictures: CGFloat { CGFloat(session.pasted.count) * (ImageChip.side + 4) }
+  /// A short report such as “Opened Notes.” It shows where the hint is, behind the cursor.
+  private var note: String? {
+    guard editing, following, !session.answered || session.failed else { return nil }
+    let message = session.failed ? session.status : session.result
+    guard !message.isEmpty, !message.contains(where: \.isNewline),
+      PillText.height(message, PillText.typed, PillLayout.wide - PillLayout.sides - pictures - 6) < PillText.line(PillText.typed) * 1.5
+    else { return nil }
+    return message
+  }
   /// Text for the box below, or nil when the bar can show everything.
   var overflow: String? {
-    guard !editing || alongside, session.typist == nil, session.flow == nil else { return nil }
+    guard !editing || alongside || following, session.typist == nil, session.flow == nil else { return nil }
     if let pending = session.proposal {
       // Show exactly what would be sent or deleted.
       guard let yes = pending.yes else { return nil }
@@ -254,6 +274,7 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
     let message = session.failed ? session.status : session.result
     guard !message.isEmpty else { return nil }
+    if following { return note == nil ? message : nil }
     // While the bar holds what the user is typing, there is no room in it for anything else.
     if editing || session.answered && !session.failed { return message }
     let line = PillText.line(PillText.shown)
@@ -308,15 +329,50 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
     microphone.activity = state
     microphone.setAccessibilityLabel(label)
-    let hint = working ? "Add to it or stop it…" : "Type anything…"
+    let hint =
+      !session.pasted.isEmpty
+      ? (session.pasted.count > 1 ? "Ask about these images…" : "Ask about this image…")
+      : working ? "Add to it or stop it…" : note ?? "Type anything…"
     if input.placeholderAttributedString?.string != hint {
       input.placeholderAttributedString = NSAttributedString(
         string: hint, attributes: [.foregroundColor: tone(176), .font: PillText.typed])
     }
     let sharing = session.live ? "Live window sharing. " : (session.share ? "Share once. " : "")
+    if chips.count != session.pasted.count || !zip(shownPictures, session.pasted).allSatisfy({ $0 === $1.picture }) { fillChips() }
     setAccessibilityLabel(sharing + (displayText.isEmpty ? "Swoop" : displayText))
     arrange()
     needsDisplay = true
+  }
+
+  private var shownPictures = [CGImage]()
+  private func fillChips() {
+    chips.forEach { $0.removeFromSuperview() }
+    shownPictures = session.pasted.map(\.picture)
+    chips = session.pasted.enumerated().map { i, image in
+      let chip = ImageChip(image, number: i + 1)
+      chip.tag = i
+      chip.target = self
+      chip.action = #selector(removeImage)
+      addSubview(chip)
+      return chip
+    }
+  }
+  @objc private func removeImage(_ chip: ImageChip) {
+    guard session.pasted.indices.contains(chip.tag) else { return }
+    session.pasted.remove(at: chip.tag)
+    beginEditing()
+  }
+  /// ⌘V. A picture goes with the request, and words go where the cursor is.
+  func paste(from board: NSPasteboard = .general) {
+    let found = PastedImage.read(board)
+    window?.makeKey()
+    beginEditing()
+    guard found.isEmpty else {
+      session.pasted = Array((session.pasted + found).suffix(PastedImage.most))
+      return
+    }
+    guard let editor = input.currentEditor() as? NSTextView, let text = board.string(forType: .string) else { return }
+    editor.insertText(text, replacementRange: editor.selectedRange())
   }
 
   // MARK: Size
@@ -330,16 +386,17 @@ final class PillView: NSView, NSTextFieldDelegate {
   var wanted: NSSize {
     if editing {
       // The field keeps 2 points free on each side of its text.
+      let words = input.stringValue.isEmpty ? note ?? "" : input.stringValue
       return PillLayout.fit(
         line: PillText.line(PillText.typed), limit: 10,
-        wide: bounds.width > PillLayout.size.width && !input.stringValue.isEmpty
-      ) { PillText.height(self.input.stringValue, PillText.typed, $0 - 5) }
+        wide: bounds.width > PillLayout.size.width && !input.stringValue.isEmpty || session.pasted.count > 1, extra: pictures
+      ) { PillText.height(words, PillText.typed, $0 - 5) }
     }
     guard !shown.isEmpty else { return PillLayout.size }
     let text = shown
     // Steps come and go quickly, so don't jump back and forth between them.
     let steady = session.busy && bounds.width > PillLayout.size.width
-    return PillLayout.fit(line: PillText.line(PillText.shown), limit: rows, wide: steady) {
+    return PillLayout.fit(line: PillText.line(PillText.shown), limit: rows, wide: steady, extra: pictures) {
       PillText.height(text, PillText.shown, $0 - 1)
     }
   }
@@ -348,7 +405,12 @@ final class PillView: NSView, NSTextFieldDelegate {
     let top = bounds.height - PillLayout.size.height
     closeButton.setFrameOrigin(NSPoint(x: 3, y: top + 7))
     microphone.setFrameOrigin(NSPoint(x: bounds.width - 36, y: top))
-    let room = bounds.width - PillLayout.sides - (session.live || session.share ? 7 : 0)
+    let dot: CGFloat = session.live || session.share ? 7 : 0
+    let room = bounds.width - PillLayout.sides - dot - pictures
+    for (i, chip) in chips.enumerated() {
+      chip.setFrameOrigin(
+        NSPoint(x: bounds.width - 38 - dot - pictures + CGFloat(i) * (ImageChip.side + 4) + 2, y: top + 7))
+    }
     // Whole lines only, so half a line never shows at the bottom.
     let line = PillText.line(PillText.typed)
     let rows = floor((bounds.height - 18) / line)
@@ -423,8 +485,8 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
     window?.makeFirstResponder(self)
     window?.performDrag(with: event)
-    // One click is enough when there is no answer on show that typing would replace.
-    if editing || working || displayText.isEmpty, window?.isVisible == true { beginEditing() }
+    // An answer stays up while the next request is typed, so one click is always enough.
+    if window?.isVisible == true { beginEditing() }
   }
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53 {
@@ -449,11 +511,10 @@ final class PillView: NSView, NSTextFieldDelegate {
         input.stringValue = draft
       } else {
         if session.speaking { session.stop() }
-        let newQuestion = !session.result.isEmpty || session.failed
-        if newQuestion {
+        following = !session.result.isEmpty || session.failed
+        if following {
+          asked = session.prompt
           session.prompt = ""
-          session.result = ""
-          session.failed = false
         }
         alongside = false
         input.stringValue = draft.isEmpty ? session.prompt : draft
@@ -462,8 +523,8 @@ final class PillView: NSView, NSTextFieldDelegate {
       draft = ""
       editing = true
       input.isHidden = false
-      needsDisplay = true
-      onSync?()
+      past = nil
+      sync()
     }
     if hasTypingFocus { return }
     window?.makeFirstResponder(input)
@@ -476,9 +537,11 @@ final class PillView: NSView, NSTextFieldDelegate {
     if !keeping { draft = "" }
     guard editing else { return }
     // Words typed to a working Swoop are still there when the user comes back to the bar.
-    if keeping, alongside { draft = input.stringValue }
+    if keeping, alongside || following { draft = input.stringValue }
+    if keeping, following { session.prompt = asked }
     editing = false
     alongside = false
+    following = false
     if input.currentEditor() != nil { window?.makeFirstResponder(self) }
     input.isHidden = true
     input.stringValue = ""
@@ -498,7 +561,26 @@ final class PillView: NSView, NSTextFieldDelegate {
     input.stringValue = text
     controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
   }
+  func send() {
+    let text = input.stringValue
+    guard !session.pasted.isEmpty || text.contains(where: { !$0.isWhitespace }) else { return }
+    endEditing(keeping: false)
+    onEnter?()
+    session.enter(text)
+  }
+  /// ↑ brings back earlier requests, as in a terminal. ↓ goes forward again.
+  private func browse(back: Bool) -> Bool {
+    let all = session.asked
+    guard back ? past != nil || input.stringValue.isEmpty : past != nil, !all.isEmpty else { return false }
+    let next = (past ?? all.count) + (back ? -1 : 1)
+    guard next >= 0 else { return true }
+    write(next < all.count ? all[next] : "")
+    past = next < all.count ? next : nil
+    input.currentEditor()?.selectedRange = NSRange(location: (input.stringValue as NSString).length, length: 0)
+    return true
+  }
   func controlTextDidChange(_ obj: Notification) {
+    past = nil
     if input.stringValue.count > 5 { session.peek(input.stringValue) }
     touched = ProcessInfo.processInfo.systemUptime
     // The request that is running keeps its own words.
@@ -507,10 +589,16 @@ final class PillView: NSView, NSTextFieldDelegate {
   }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
     if selector == #selector(NSResponder.insertNewline(_:)) {
-      let text = input.stringValue
-      endEditing(keeping: false)
-      session.enter(text)
+      send()
       return true
+    }
+    // Backspace in an empty bar takes out the last picture.
+    if selector == #selector(NSResponder.deleteBackward(_:)), input.stringValue.isEmpty, !session.pasted.isEmpty {
+      session.pasted.removeLast()
+      return true
+    }
+    if selector == #selector(NSResponder.moveUp(_:)) || selector == #selector(NSResponder.moveDown(_:)) {
+      return browse(back: selector == #selector(NSResponder.moveUp(_:)))
     }
     if selector == #selector(NSResponder.cancelOperation(_:)) {
       onHide?()

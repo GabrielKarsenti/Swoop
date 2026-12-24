@@ -23,6 +23,14 @@
       suite.set(true, forKey: "autoApproveSupported")
       return suite
     }
+    /// Save what Swoop drew, so it can be looked at.
+    @MainActor static func draw() {
+      for (i, window) in NSApp.windows.filter({ $0.title == "Swoop drawing" && $0.isVisible }).enumerated() {
+        guard let view = window.contentView as? SketchView else { continue }
+        try? Diagnostics.picture(of: view).write(to: folder.appendingPathComponent("drawing\(i).png"))
+        sent.append("  drew on \(window.frame.size)")
+      }
+    }
     @MainActor static func open(_ bundle: String, _ url: URL?) async throws -> Outcome {
       let id = doubles[bundle]!
       let app = folder.appendingPathComponent(bundle.contains("Chrome") ? "Chrome.app" : "Claude.app")
@@ -321,6 +329,35 @@
               _ = full.target?.perform(full.action)
               close.invalidate()
               Lab.sent.append("  access after closing the question: \(session.reach.rawValue)")
+            } else if event.then == "learn" {
+              // The user does what the lesson says.
+              let spot = CGPoint(x: Pupil.place.midX, y: Pupil.place.midY)
+              var found: AXUIElement?
+              if let target = Target(NSWorkspace.shared.frontmostApplication) {
+                AXUIElementCopyElementAtPosition(target.app, Float(spot.x), Float(spot.y), &found)
+              }
+              if let found { Lab.sent.append("  user pressed \(found.label): \(AXUIElementPerformAction(found, kAXPressAction as CFString) == .success)") }
+              Pupil.current?.act(spot)
+            } else if event.then.hasPrefix("paste:") {
+              // Like ⌘V, from a clipboard of its own. The real one is left alone.
+              let board = NSPasteboard(name: .init("local.swoop.lab"))
+              board.clearContents()
+              if let image = NSImage(contentsOfFile: String(event.then.dropFirst(6))) { board.writeObjects([image]) }
+              pill.paste(from: board)
+              board.releaseGlobally()
+              Lab.sent.append("  pasted=\(session.pasted.count)")
+            } else if event.then.hasPrefix("return:") {
+              if !panel.isVisible || !pill.hasTypingFocus { show() }
+              pill.write(String(event.then.dropFirst(7)))
+              pill.send()
+            } else if event.then == "focus" {
+              Lab.sent.append("  bar visible=\(panel.isVisible) typing=\(pill.hasTypingFocus) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "")")
+            } else if event.then == "waiting" {
+              for name in ["Waiting (choose one to cancel)", "Recent requests"] {
+                Lab.sent.append("  " + name + ": " + (makeMenu().item(withTitle: name)?.submenu?.items.map(\.title).joined(separator: " | ") ?? "none"))
+              }
+            } else if event.then == "drawing" {
+              Lab.draw()
             } else if event.then == "bar" {
               show()
               Lab.sent.append("  bar focus=\(pill.hasTypingFocus) composing=\(pill.composing)")

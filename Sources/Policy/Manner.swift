@@ -195,25 +195,58 @@ extension Polish {
     return text
   }
 
-  /// “Sounds good. Press enter.” ends with a wish to send. In the middle of a sentence the words
-  /// are just words.
+  /// “Sounds good. Press enter.” and “… Send this prompt.” end with a wish to send. In the middle
+  /// of a sentence the words are just words.
   public static func enter(_ text: String) -> (text: String, press: Bool) {
-    guard let found = text.range(of: #"(?i)(^|(?<=[.!?…,]))\s*(press|hit) (enter|return)\s*[.!]?\s*$"#, options: .regularExpression)
-    else { return (text, false) }
-    if text[..<found.lowerBound].last == "," {
-      // Speech often comes out with a comma there: “That sounds good to me, press enter.” But “When
-      // you're done, press enter” and “Type your name, press enter” explain something.
-      let last = text[..<found.lowerBound].dropLast().split(whereSeparator: { ".!?…\n".contains($0) }).last ?? ""
-      let words = Rules.normal(String(last)).split(separator: " ").map(String.init)
-      let explains: Set<String> = [
-        "when", "once", "after", "if", "to", "then", "type", "click", "select", "choose", "first", "next", "now", "just",
-        "open", "go", "log", "sign", "finally", "don", "dont", "do", "pick", "fill", "write", "paste", "copy", "enter", "add",
-        "scroll", "before", "until", "and", "or",
-      ]
-      guard words.count > 2, !explains.contains(words[0]) else { return (text, false) }
-      return (String(text[..<found.lowerBound].dropLast()) + ".", true)
+    var rest = text
+    var press = false
+    // “Send this prompt. Now send the prompt.” says it twice.
+    while let shorter = parting(rest, again: press) { (rest, press) = (shorter, true) }
+    return (rest, press)
+  }
+  private static let explains: Set<String> = [
+    "when", "once", "after", "if", "to", "then", "type", "click", "select", "choose", "first", "next", "now", "just",
+    "open", "go", "log", "sign", "finally", "don", "dont", "do", "pick", "fill", "write", "paste", "copy", "enter", "add",
+    "scroll", "before", "until", "and", "or",
+  ]
+  /// Things “send it” could be about, other than the words being dictated.
+  private static let parcels: Set<String> = [
+    "email", "emails", "mail", "message", "messages", "reply", "letter", "invite", "invitation", "invoice", "file", "files", "report",
+    "text", "note", "link", "photo", "picture", "document", "form", "draft", "application", "package", "money", "order", "prompt", "prompts",
+  ]
+  /// The text without a wish to send at its end, or nil when there is none.
+  private static func parting(_ text: String, again: Bool) -> String? {
+    let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let open = String(body.reversed().drop { ".!?… ".contains($0) }.reversed())
+    func after(_ marks: String) -> (rest: String, wish: String) {
+      let cut = open.lastIndex { marks.contains($0) }.map { open.index(after: $0) } ?? open.startIndex
+      return (String(open[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines), Rules.normal(String(open[cut...])))
     }
-    return (String(text[..<found.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines), true)
+    func wishes(_ wish: String, after rest: String) -> Bool {
+      func matches(_ shape: String) -> Bool { wish.range(of: shape, options: .regularExpression) != nil }
+      if matches("^(?:press|hit) (?:enter|return|send)$") || matches(Dictation.sendsPrompt) { return true }
+      // “Now send a prompt” is “now send the prompt”. “Then send a prompt” explains something.
+      if matches("^(?:(?:ok|okay|and|now|please) )*send a prompt(?: now)?$") { return again || wish.contains("now") || wish.hasPrefix("ok") }
+      guard matches("^(?:(?:ok|okay|now|please|yes|alright|go ahead and) )*send (?:it|this|that|(?:this|the) message)(?: now| off| please)*$") else { return false }
+      // “Write an email to Sam. Send it.” is about the email.
+      let last = rest.split(whereSeparator: { ".!?…\n".contains($0) }).suffix(2).joined(separator: " ")
+      return again || !Rules.normal(last).split(separator: " ").contains { parcels.contains(String($0)) }
+    }
+    let sentence = after(".!?…\n")
+    if wishes(sentence.wish, after: sentence.rest) { return sentence.rest }
+    // Speech often comes out with a comma there: “That sounds good to me, press enter.” But “When
+    // you're done, press enter” and “Type your name, press enter” explain something.
+    let clause = after(".!?…\n,")
+    if clause.rest.hasSuffix(","), wishes(clause.wish, after: clause.rest) {
+      let last = clause.rest.dropLast().split(whereSeparator: { ".!?…\n".contains($0) }).last ?? ""
+      let words = Rules.normal(String(last)).split(separator: " ").map(String.init)
+      if words.count > 2, !explains.contains(words[0]) { return clause.rest.dropLast() + "." }
+    }
+    // “… as compact as possible and send this prompt.”
+    if let joined = open.range(of: #"(?i),? and (?:then )?send (?:this|us) prompt(?: now)?$"#, options: .regularExpression) {
+      return open[..<joined.lowerBound] + "."
+    }
+    return nil
   }
 
   /// Names in the text on screen: words with a capital that aren't ordinary words.

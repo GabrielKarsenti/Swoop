@@ -48,6 +48,14 @@ struct Proposal {
       action, bundle: state?.target.bundle ?? "", controls: state?.controls ?? [],
       app: app, explicit: explicit, quick: quick)
   }
+  /// Where on the screen it happens.
+  var spotlight: CGRect? {
+    if let spot { return CGRect(x: spot.x - 16, y: spot.y - 16, width: 32, height: 32) }
+    switch action {
+    case .press(let n), .focus(let n): return state?.entries.first { $0.info.id == n }?.rect
+    default: return box?.rect
+    }
+  }
   /// The button, menu item or link this presses.
   var label: String? {
     switch action {
@@ -113,6 +121,7 @@ enum Desktop {
   static func clear() {
     outline?.orderOut(nil)
     outline = nil
+    Sketch.clear()
   }
   static func highlight(_ rect: CGRect) {
     clear()
@@ -131,7 +140,7 @@ enum Desktop {
     panel.contentView?.layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.13).cgColor
     outline = panel
     panel.orderFrontRegardless()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if outline === panel { clear() } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { if outline === panel { panel.orderOut(nil); outline = nil } }
   }
 
   static var previous: (pid: pid_t, window: AXUIElement, before: CGRect, after: CGRect)?

@@ -15,6 +15,22 @@ public struct ShortcutFilter {
   }
   public static let leftCommand = CGEventFlags(rawValue: UInt64(NX_DEVICELCMDKEYMASK))
   public static let rightCommand = CGEventFlags(rawValue: UInt64(NX_DEVICERCMDKEYMASK))
+  /// What opens Swoop. The user picks one in the menu.
+  public enum Opener: String, CaseIterable, Sendable {
+    case rightCommand, controlSpace, optionSpace
+    public var title: String {
+      switch self {
+      case .rightCommand: return "Right ⌘ ⇧ S"
+      case .controlSpace: return "⌃ Space"
+      case .optionSpace: return "⌥ Space"
+      }
+    }
+    var flags: CGEventFlags { self == .controlSpace ? .maskControl : .maskAlternate }
+  }
+  public var opener = Opener.rightCommand
+  public static func watches(_ code: Int) -> Bool {
+    [kVK_ANSI_S, kVK_ANSI_X, kVK_Escape, kVK_Space].contains(code)
+  }
   private var captured = Set<Int>()
   private var escaped = -10.0
   public init() {}
@@ -27,11 +43,17 @@ public struct ShortcutFilter {
     relaxed: Bool = false, at time: Double = 0,
     fallback: () -> Sides = { Sides(left: false, right: false) }
   ) -> Action {
-    guard code == kVK_ANSI_S || code == kVK_ANSI_X || code == kVK_Escape else { return .pass }
+    guard Self.watches(code) else { return .pass }
     if !down { return captured.remove(code) != nil ? .consume : .pass }
     if repeated { return captured.contains(code) ? .consume : .pass }
     // A lost key-up must never swallow a later, unrelated press.
     captured.remove(code)
+    if code == kVK_Space {
+      let held = flags.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate, .maskSecondaryFn])
+      guard opener != .rightCommand, held == opener.flags else { return .pass }
+      captured.insert(code)
+      return .type
+    }
     guard flags.intersection([.maskControl, .maskAlternate, .maskSecondaryFn, .maskHelp]).isEmpty
     else { return .pass }
     // While Swoop listens beside another app, one Escape belongs to that app. Two close Swoop.
@@ -49,7 +71,7 @@ public struct ShortcutFilter {
       captured.insert(code)
       return .hide
     }
-    guard code == kVK_ANSI_S, !flags.contains(Self.leftCommand) else { return .pass }
+    guard code == kVK_ANSI_S, opener == .rightCommand, !flags.contains(Self.leftCommand) else { return .pass }
     if !flags.contains(Self.rightCommand) {
       let state = fallback()
       guard state.right, !state.left else { return .pass }

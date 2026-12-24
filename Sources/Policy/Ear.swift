@@ -142,7 +142,8 @@ public struct Ear: Sendable {
     "yes install it", "accept it", "yes accept it", "allow it", "yes allow it", "run it", "yes run it",
   ]
   private static func assent(_ phrase: String) -> Assent? {
-    sends.contains(phrase) ? .send : deletes.contains(phrase) ? .delete : acts.contains(phrase) ? .act : nil
+    sends.contains(phrase) || phrase.range(of: Dictation.sendsPrompt, options: .regularExpression) != nil
+      ? .send : deletes.contains(phrase) ? .delete : acts.contains(phrase) ? .act : nil
   }
   /// The same words, typed in the bar. Nil is something else.
   public static func confirms(_ text: String) -> Assent? {

@@ -131,6 +131,22 @@ func page(_ url: URL) -> String {
   if place.hasPrefix("notes.example.com") { return notes() }
   if place.hasPrefix("login.example.com") { return login() }
   if place.hasPrefix("tools.example.com") { return terms() }
+  if place.hasPrefix("export.example.com") {
+    // Counts up for a while. “/bar” only moves a drawing, without any words.
+    let drawn = url.path.hasPrefix("/bar")
+    return style + """
+      <title>Export</title><main><h1>Trip film</h1><p id=now>\(drawn ? "" : "Exporting 0%")</p><canvas id=c width=600 height=60></canvas></main>
+      <script>let n=0;const x=document.getElementById('c').getContext('2d');const t=setInterval(()=>{n+=4;x.fillStyle='#ddd';x.fillRect(0,0,600,60);x.fillStyle='#2a9d4a';x.fillRect(0,0,6*n,60);
+      if(!\(drawn))document.getElementById('now').textContent=n<100?'Exporting '+n+'%':'Export finished. Saved to Movies.';if(n>=100)clearInterval(t)},900)</script>
+      """
+  }
+  if place.hasPrefix("lamp.example.com") {
+    // Two steps for the user to learn: open Settings, then turn on Night light.
+    return style + """
+      <title>Lamp</title><nav><button onclick="document.getElementById('s').hidden=false;document.title='Settings'">Settings</button><br><button>Rooms</button></nav>
+      <main><h1>Lamp</h1><p>The desk lamp is on.</p><div id=s hidden><h2>Settings</h2><button>Rename lamp</button><button onclick="document.title='Night light on';this.textContent='Night light: on'">Night light: off</button></div></main>
+      """
+  }
   if place.contains("canvas") {
     return style + "<title>Dashboard</title><nav><a href='#'>Account</a><br><a href='#'>Dashboard</a><br><a href='#'>Calendar</a></nav><main><h1>Dashboard</h1><a href='#chem'>Chemistry 101</a><h2>To do</h2><p>Problem set 9, Chemistry 101, due December 26 at 11:59 PM</p></main>"
   }

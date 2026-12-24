@@ -44,8 +44,11 @@ public struct Dictation: Equatable, Sendable {
     }
     return nil
   }
+  /// “Send this prompt” and the ways it gets misheard: “send us prompt”, “sent the prompt”.
+  static let sendsPrompt =
+    #"^(?:(?:ok|okay|alright|and|now|please|yes|yeah|so|to|just|go ahead and) )*(?:send|sent|submit|post) (?:off )?(?:(?:this|the|that|my|us|is|his|these) )?prompts?(?: (?:now|please|off|to claude|to chatgpt|to chat gpt|for me))*$"#
   private static let sending =
-    #"^(?:(?:and|then|now|please|just|go ahead and) )*(?:(?:send|post|submit) (?:it|this|that)|(?:hit|press) (?:send|enter|return))(?: now| right away| right now| for me| please| off| to (?:claude|chatgpt|chat gpt))*$"#
+    #"^(?:(?:and|then|now|please|just|go ahead and) )*(?:(?:send|post|submit) (?:it|this|that|(?:this|the|us|my) (?:prompt|message))|(?:hit|press) (?:send|enter|return))(?: now| right away| right now| for me| please| off| to (?:claude|chatgpt|chat gpt))*$"#
   private static let holding =
     #"^(?:(?:and|but|then|please|just) )*(?:(?:don t|do not|never) (?:send|post|submit) (?:it|this|that)(?: yet| though| now)*|(?:send|post|submit) (?:it|this|that) (?:only )?(?:when|once|after|if) i (?:say so|say go|say it|say ok|say okay|say send it|tell you(?: to)?)|let me (?:see|read|check|review|look at|look over|approve) (?:it|this|that)(?: first| before(?: \w+){1,4})?|show (?:me|it to me) first|wait for me(?: to \w+)?)$"#
   /// The text without that ending. A comma before it goes too.
@@ -301,7 +304,7 @@ public enum Filler {
   private static let joins: Set<String> = ["and", "but", "so"]
   private static let subjects: Set<String> = ["i", "we", "he", "she", "they", "the", "it's", "my"]
   /// “So, like I said” is a phrase of its own.
-  private static let telling: Set<String> = [
+  static let telling: Set<String> = [
     "said", "say", "told", "mentioned", "wrote", "do", "did", "always", "asked", "promised",
   ]
   /// “I was like going home” is filler. “It was like going home” compares.
@@ -318,6 +321,38 @@ public enum Filler {
     "i", "you", "we", "they", "would", "i'd", "look", "looks", "feel", "feels", "sound",
     "sounds", "just", "something", "really",
   ]
+
+  /// “To like be able” and “it'll like go”: a helper word, “like” and then the real verb.
+  private static let helpers: Set<String> = [
+    "to", "will", "won't", "can", "can't", "could", "couldn't", "shouldn't", "it'll", "i'll", "we'll", "you'll", "they'll", "that'll", "it",
+  ]
+  private static let verbs: Set<String> = [
+    "be", "kind", "sort", "go", "get", "do", "make", "have", "see", "try", "say", "use", "put", "take", "keep", "help", "actually",
+    "really", "just", "show", "finish", "know", "move", "open", "start", "change", "add", "fix", "find", "give", "tell", "run",
+    "turn", "come", "let", "expand", "switch",
+  ]
+  /// “How like it cut off”: nothing here can like anything.
+  private static let links: Set<String> = ["how", "why", "where", "because", "if", "when", "once", "says"]
+  private static let verbless: Set<String> = [
+    "do", "does", "did", "don't", "doesn't", "didn't", "not", "is", "was", "be", "been", "it's", "that's", "are", "were", "much", "more",
+    "exactly", "nothing", "anything", "also", "always", "never", "still", "act", "acts", "seem", "seems", "works", "work", "to", "it",
+  ]
+  /// “Like” that says nothing, told from the words around it.
+  private static func idle(_ said: String, _ earlier: String, _ next: String, _ later: String, opens: Bool) -> Bool {
+    guard !next.isEmpty else { return false }
+    // “Like I said” and “like you told me”.
+    if ["i", "you", "we", "he", "she", "they"].contains(next), telling.contains(later) { return false }
+    if next == "like" { return true }
+    if ["if", "once", "because", "maybe", "basically"].contains(next) || (next == "when" && opens) {
+      return opens || !(verbless.contains(said) || likers.contains(said))
+    }
+    if helpers.contains(said), said != "it", verbs.contains(next) { return true }
+    if links.contains(said), next.first?.isNumber != true { return true }
+    if said == "do", earlier == "to", ["some", "a", "an"].contains(next) { return true }
+    // “…, like it still has the box open.”
+    return opens && ["it", "it's", "we", "you", "they", "he", "she"].contains(next)
+      && ["still", "just", "doesn't", "don't", "can't", "keeps", "shows", "only", "also"].contains(later)
+  }
 
   public static func strip(_ words: [String], ended: Bool) -> [String] {
     let plain = words.map(Dictation.plain)
@@ -342,6 +377,7 @@ public enum Filler {
               || (next.hasSuffix("ing") && (people.contains(said) || people.contains(earlier)))))
           || ["should", "gonna"].contains(said) && !next.isEmpty && !liked.contains(next)
           || joins.contains(said) && subjects.contains(next) && !later.isEmpty && !telling.contains(later)
+          || idle(said, earlier, next, later, opens: before.isEmpty || ",.?!".contains(before.last ?? " "))
         // The next words decide, so wait for them.
         if !drop, !ended, next.isEmpty || (joins.contains(said) && subjects.contains(next) && later.isEmpty) { break }
       }

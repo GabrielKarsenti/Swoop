@@ -265,7 +265,7 @@ public struct Lessons: Equatable, Sendable {
       case .bookmark, .find: return true
       case .insight: return true
       case .key(let key): return key.care(inField: false, searching: false) == .free
-      case .selected, .question, .plan, .write, .draft, .pursue: return false
+      case .selected, .question, .plan, .write, .draft, .pursue, .later: return false
       }
     }
   }

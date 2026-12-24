@@ -53,7 +53,7 @@ extension AppDelegate {
       if self.panel.isVisible { self.hide() } else { self.show() }
     }
     if !hotkeys.available {
-      menu.command(session.access ? "Retry Right ⌘ ⇧ S" : "Enable Right ⌘ ⇧ S…") { [weak self] in
+      menu.command((session.access ? "Retry " : "Enable ") + opener.title + (session.access ? "" : "…")) { [weak self] in
         guard let self else { return }
         if self.session.access {
           self.refreshPermissions(retry: true)
@@ -91,6 +91,28 @@ extension AppDelegate {
         guard let text = self?.session.lastFlow, !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+      }
+    }
+    if !session.asked.isEmpty {
+      let earlier = menu.submenu("Recent requests")
+      for text in session.asked.suffix(12).reversed() {
+        earlier.command(text.count > 60 ? text.prefix(58) + "…" : text, enabled: idle) { [weak self] in
+          self?.show()
+          self?.pill.write(text)
+        }
+      }
+      earlier.addItem(.separator())
+      earlier.command("Forget them") { [weak self] in self?.session.forget() }
+    }
+    if !session.waiting.isEmpty {
+      let later = menu.submenu("Waiting (choose one to cancel)")
+      for vigil in session.waiting.vigils {
+        later.command("Watching " + vigil.place + ": " + vigil.wish) { [weak self] in self?.session.waiting.cancel(vigil.id) }
+      }
+      for item in session.waiting.items {
+        later.command((item.says ? "Reminder " : "Request ") + Waiting.name(item.at) + ": " + item.text) { [weak self] in
+          self?.session.waiting.cancel(item.id)
+        }
       }
     }
     let modes = menu.submenu("Mode")
@@ -145,6 +167,12 @@ extension AppDelegate {
       self.session.looks.toggle()
       if self.session.looks, !self.session.screen { self.session.requestScreen() }
     }
+    behavior.command("Show Claude the window at every step", checked: session.sees && session.looks, enabled: idle && session.looks) {
+      [weak self] in self?.session.sees.toggle()
+    }
+    behavior.command("Show me each step before doing it", checked: session.showsSteps, enabled: idle) {
+      [weak self] in self?.session.showsSteps.toggle()
+    }
     behavior.command("Remember what my apps look like", checked: session.pictures, enabled: idle) {
       [weak self] in self?.session.pictures.toggle()
     }
@@ -190,6 +218,10 @@ extension AppDelegate {
     ) {
       [weak self] in self?.session.unloadModels()
     }
+    let openers = menu.submenu("Open Swoop with")
+    for choice in ShortcutFilter.Opener.allCases {
+      openers.command(choice.title, checked: opener == choice) { [weak self] in self?.opener = choice }
+    }
     reachMenu(menu.submenu("Access"), idle: idle)
     let permissions = menu.submenu("Permissions")
     permissions.command("Accessibility", checked: session.access) { [weak self] in
@@ -215,7 +247,7 @@ extension AppDelegate {
     permissions.addItem(.separator())
     permissions.command("Recheck") { [weak self] in self?.refreshPermissions() }
     let more = menu.submenu("More")
-    more.command("Right ⌘ ⇧ S     Open for typing", enabled: false) {}
+    more.command(opener.title + "     Open for typing", enabled: false) {}
     more.command("Hold Fn     Dictate at the cursor (tap Fn to keep listening)", enabled: false) {}
     more.command("Space + S     Voice in an empty pill", enabled: false) {}
     more.command("Esc or ⌘ ⇧ X     Clear and hide (Esc twice while listening)", enabled: false) {}

@@ -12,6 +12,10 @@ extension Session {
       return
     }
     refresh()
+    // A new picture means the request is about it, so the built-in rules don't guess.
+    let pictured = attach()
+    keep(text)
+    if !pictured { recallImages() }
     if sealed { (sealed, earlier, missed) = (false, nil, nil) }
     showed = (result, answered)
     overheard = false
@@ -34,7 +38,7 @@ extension Session {
     didOnRequest = []
     practiced = nil
     worked = nil
-    let feedback = done.isEmpty ? Feedback.parse(text) : nil
+    let feedback = done.isEmpty && !pictured ? Feedback.parse(text) : nil
     if feedback == nil { earlier = Earlier(text: text) }
     let id = begin("Working locally…")
     job = Task {
@@ -42,6 +46,22 @@ extension Session {
         try check(id)
         guard text.count <= 4000 else { throw Problem("Use at most 4,000 characters.") }
         var text = text
+        if done.isEmpty, let later = Later.parse(text) {
+          sequence = [.later(later)]
+          try await advance(id)
+          return
+        }
+        if done.isEmpty, Later.cancels(text), !waiting.isEmpty {
+          let count = waiting.cancelAll()
+          result = count == 1 ? "Cancelled it." : "Cancelled all \(count)."
+          end("Cancelled")
+          return
+        }
+        if pictured {
+          sequence = [canThink && !live && !share ? .pursue(text) : .question(text)]
+          try await advance(id)
+          return
+        }
         if let feedback, actsOn(feedback, text) {
           sequence = [.pursue(text)]
           try await advance(id)
@@ -189,6 +209,10 @@ extension Session {
         try check(id)
         endPursuit()
         notice = error.message
+        if broughtImages, !about.isEmpty {
+          sequence = [.question(chasing ?? "")]
+          continue
+        }
         sequence = (try? Router.route(chasing ?? "", spoken: true)) ?? [.question(chasing ?? "")]
         continue
       }
@@ -405,6 +429,13 @@ extension Session {
     }
     try await letThemType(id)
     status = request.title + "…"
+    if showsSteps {
+      // Slow enough to follow.
+      if let place = request.spotlight { Sketch.add(.ring(place, request.title)) }
+      try await Task.sleep(for: .milliseconds(1100))
+      try check(id)
+      Desktop.clear()
+    }
     switch request.action {
     // Spotlight and typing need the keyboard to be with the app, not the pill.
     case .open, .dictate, .key, .click, .pick, .send, .reveal: onYield?()
@@ -623,6 +654,9 @@ extension Session {
     case .draft(let task, let field):
       try await draft(task, field: field, id: id)
       return nil
+    case .question(let text) where broughtImages && !about.isEmpty:
+      try await describe(text, id: id)
+      return nil
     case .question(let text):
       let onScreen = Router.aboutScreen(text)
       if !onScreen, !live, !share {
@@ -653,6 +687,9 @@ extension Session {
       recentQA =
         useHistory
         ? String(("Previous user: " + text + "\nPrevious answer: " + result).suffix(2600)) : ""
+      return nil
+    case .later(let later):
+      completed.append(try waiting.add(later))
       return nil
     case .plan(let text): return try await planned(text, current: current, id: id)
     case .insight(.study(let app)):

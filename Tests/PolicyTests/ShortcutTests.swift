@@ -143,7 +143,7 @@ private let left = chord.union(ShortcutFilter.leftCommand)
     let bounds = CGRect(x: minX, y: 37, width: 1728, height: 1000)
     let pill = CGRect(x: minX + 1100, y: 995, width: 240, height: 36)
     let box = PillLayout.answer(height: 90, by: pill, in: bounds)
-    #expect(box.midX == pill.midX && box.maxY == pill.minY - 6)
+    #expect(box.minX == pill.minX && box.maxY == pill.minY - 6)
     #expect(box.width == 340 && box.height == 90)
     #expect(PillLayout.answer(height: 4000, by: pill, in: bounds).height == PillLayout.answerLimit)
     for x in [bounds.minX, bounds.maxX - 240] {
@@ -229,4 +229,46 @@ private let left = chord.union(ShortcutFilter.leftCommand)
   // At the right and bottom edges it moves just enough to stay on screen.
   let corner = PillLayout.frame(CGSize(width: 380, height: 84), home: CGPoint(x: 1190, y: 50), in: screen)
   #expect(corner.maxX == 1434 && corner.minY == 6)
+}
+
+@Test func answersAreAsWideAsTheirLines() {
+  // Boxes of 16-point rows with 30 points beside the text and 28 above and below it.
+  func width(_ lines: [CGFloat], room: CGFloat = 1440) -> CGFloat {
+    PillLayout.answerWidth(lines: lines, sides: 30, in: room) { width in
+      28 + 16 * lines.reduce(0) { $0 + max(1, ($1 / (width - 30)).rounded(.up)) }
+    }
+  }
+  // Short text stays small, and a line that just missed the old box now finishes.
+  #expect(width([40]) == PillLayout.size.width)
+  #expect(width([120, 377, 210]) == 407)
+  #expect(width([529.5]) == 560)
+  // One long paragraph doesn't cut the lines that can finish.
+  #expect(width([1500, 480]) >= 510)
+  // A paragraph leaves no word alone on the last row.
+  let paragraph = width([1000])
+  let rows = 1000 / (paragraph - 30)
+  #expect(paragraph <= PillLayout.answerWide && rows.rounded(.up) - rows < 0.75)
+  // More than fits is easier to read wide, and nothing is wider than the screen.
+  #expect(width(Array(repeating: 1000, count: 30)) > 500)
+  #expect(width([500, 2000], room: 420) <= 408 && width([370, 2000], room: 420) == 400)
+  let pill = CGRect(x: 1180, y: 860, width: 240, height: 36)
+  let box = PillLayout.answer(height: 90, width: 560, by: pill, in: CGRect(x: 0, y: 0, width: 1440, height: 900))
+  #expect(box.maxX == 1434 && box.width == 560)
+}
+
+@Test func thumbnailsTakeTheirRoomFromTheWords() {
+  // 160 points of words fit the small bar, but not beside a picture.
+  let one: (CGFloat) -> CGFloat = { $0 >= 160 ? 16 : 32 }
+  #expect(PillLayout.fit(line: 16, limit: 4, height: one) == PillLayout.size)
+  #expect(PillLayout.fit(line: 16, limit: 4, extra: 26, height: one).width == PillLayout.wide)
+}
+
+@Test func theClipboardKnowsWordsFromPictures() {
+  for text in [nil, "", " \n", "https://example.com/cat.png?w=200", "Screenshot 2026-12-23 at 10.02.11.png", "file:///Users/me/cat.jpg"] {
+    #expect(Clip.prefersImage(over: text), "\(text ?? "nothing")")
+  }
+  for text in ["Buy milk", "See https://example.com/cat.png", "Name\tPrice\nMilk\t2", "notes.txt"] {
+    #expect(!Clip.prefersImage(over: text), "\(text)")
+  }
+  #expect(Clip.isPicture(file: "/a/B.HEIC") && !Clip.isPicture(file: "/a/b.pdf"))
 }

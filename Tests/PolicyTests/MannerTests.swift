@@ -180,3 +180,23 @@ private let note = """
   #expect(key.control() == .none)
   #expect(key.press(down: true, others: true, control: true, at: 9) == .none)
 }
+
+@Test func sendThisPromptSends() {
+  let body = "Try to keep it as compact as possible."
+  for end in [
+    "Send us prompt. Now send a prompt.", "Send this prompt.", "Send the prompt now.", "Okay, send this prompt.", "Now send it.", "Send it.",
+    "Send prompt", "Sent this prompt.", "And now send this prompt.", "Hit send.", "Press enter.",
+  ] {
+    #expect(Polish.enter(body + " " + end) == (body, true), "\(end)")
+    #expect(Ear.confirms("send this prompt") == .send)
+  }
+  #expect(Polish.enter("Try to keep it as compact as possible, send this prompt.") == (body, true))
+  #expect(Polish.enter("Try to keep it as compact as possible and send this prompt.") == (body, true))
+  #expect(Polish.enter("Send this prompt.") == ("", true))
+  // Here the words are part of the message.
+  for text in [
+    "Write an email to Sam about lunch. Send it.", "Open the app. Then send a prompt.", "Tell me how to send a prompt.", "I will send it.",
+    "When you are done, send the prompt.", "Paste the text and send the prompt.", "Did you send it?", "Draft a reply to Maya. Send the message.",
+    "I never got the prompt.", "Make a button that says send this prompt.",
+  ] { #expect(Polish.enter(text) == (text, false), "\(text)") }
+}
