@@ -348,11 +348,11 @@ enum Diagnostics {
       Request(
         op: "read", text: "Do I have anything tomorrow?",
         context:
-          "Today is Tuesday, December 22, 2026.\n\nTue 22\nSwim class 10:15 AM\nWed 23\nDentist 2 PM"))
+          "Today is Tuesday, December 22, 2026.\n\nTue 22\nTeam lunch 12:30 PM\nWed 23\nDentist 2 PM"))
     let missing = try await model.call(
       Request(op: "read", text: "When is my dentist appointment?", context: page))
     guard read.text?.contains("61") == true, read.text?.contains("left") != true,
-      week.text?.lowercased().contains("dentist") == true, week.text?.contains("Swim") != true,
+      week.text?.lowercased().contains("dentist") == true, week.text?.contains("lunch") != true,
       missing.text?.uppercased().contains("NOT HERE") == true
     else { 
       throw Problem(
