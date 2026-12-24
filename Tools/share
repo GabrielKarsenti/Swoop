@@ -28,7 +28,9 @@ for word in "$HOME" "$(id -un)" "$(id -F)" "$(git config user.email || echo none
   [[ -z "$word" ]] && continue
   if found=$(grep -rlF -- "$word" "$folder"); then echo "“$word” is in: $found" >&2; exit 3; fi
 done
-(cd "$out" && rm -f "Swoop-$version.zip" && ditto -c -k --keepParent "Swoop $version" "Swoop-$version.zip")
+# No file times or macOS extras from this Mac.
+find "$folder" -exec touch -h -t 202601010000 {} +
+(cd "$out" && rm -f "Swoop-$version.zip" && ditto -c -k --norsrc --noextattr --keepParent "Swoop $version" "Swoop-$version.zip")
 # A second Swoop.app on disk could be opened by mistake.
 rm -rf "$folder"
 echo "$out/Swoop-$version.zip"
