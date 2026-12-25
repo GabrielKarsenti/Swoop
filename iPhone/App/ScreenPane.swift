@@ -1,17 +1,34 @@
 import SwiftUI
 import UIKit
 
+/// Lets buttons move the picture closer, and knows whether it is.
+@MainActor
+@Observable
+final class ScreenZoom {
+  /// Closer than the whole screen, so the picture may be under the buttons.
+  fileprivate(set) var isCloser = false
+  /// Counts up, so what waits for the person can start waiting again.
+  private(set) var steps = 0
+  @ObservationIgnored fileprivate weak var zoomer: Zoomer?
+  func move(closer: Bool) {
+    steps += 1
+    zoomer?.step(closer: closer)
+  }
+}
+
 /// The Mac's screen, or the button that turns it on.
 struct ScreenPane: View {
   let screen: ScreenFeed
+  let zoom: ScreenZoom
   let canShow: Bool
   let canZoom: Bool
+  let fills: Bool
   let show: () -> Void
   let tap: () -> Void
   var body: some View {
     ZStack {
       Color(white: canZoom && screen.phase == .live ? 0 : 0.09)
-      ZoomableScreen(canvas: screen.canvas, size: screen.size, canZoom: canZoom, tap: tap)
+      ZoomableScreen(canvas: screen.canvas, zoom: zoom, size: screen.size, canZoom: canZoom, fills: fills, tap: tap)
         .opacity(screen.phase == .live ? 1 : 0)
       if screen.phase != .live {
         ScreenCover(phase: screen.phase, canShow: canShow, show: show)
@@ -56,12 +73,16 @@ private struct ShowButton: View {
 /// Pinch or double-tap to read small text.
 private struct ZoomableScreen: UIViewRepresentable {
   let canvas: ScreenCanvas
+  let zoom: ScreenZoom
   let size: CGSize
   let canZoom: Bool
+  let fills: Bool
   let tap: () -> Void
   func makeCoordinator() -> Coordinator { Coordinator() }
   func makeUIView(context: Context) -> Zoomer {
     let zoomer = Zoomer(canvas)
+    zoom.zoomer = zoomer
+    zoomer.onCloser = { [weak zoom] in zoom?.isCloser = $0 }
     let once = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.once))
     let twice = UITapGestureRecognizer(target: zoomer, action: #selector(Zoomer.magnify))
     twice.numberOfTapsRequired = 2
@@ -72,33 +93,34 @@ private struct ZoomableScreen: UIViewRepresentable {
   }
   func updateUIView(_ zoomer: Zoomer, context: Context) {
     context.coordinator.tap = tap
-    zoomer.canZoom = canZoom
-    zoomer.picture = size
+    zoomer.show(size, canZoom: canZoom, fills: fills)
   }
   final class Coordinator: NSObject {
     var tap: () -> Void = {}
     @objc func once() { tap() }
   }
 }
+/// The picture keeps one size and is only scaled. A video layer that changes size while the device
+/// turns can keep showing the picture in its old size.
 private final class Zoomer: UIScrollView, UIScrollViewDelegate {
   private let canvas: ScreenCanvas
   private var laid = CGSize.zero
-  var picture = CGSize(width: 16, height: 10) { didSet { if picture != oldValue { fit() } } }
-  var canZoom = false {
-    didSet {
-      guard canZoom != oldValue else { return }
-      maximumZoomScale = canZoom ? 6 : 1
-      isScrollEnabled = canZoom
-      if !canZoom { setZoomScale(1, animated: false) }
-      fit()
-    }
+  private var picture = CGSize.zero
+  private var canZoom = false
+  private var fills = false
+  var onCloser: (Bool) -> Void = { _ in }
+  private var isCloser = false
+  /// The scale at which the whole screen just fits.
+  private var whole = 1.0
+  /// Where it is before anyone zooms: all of the screen, or no black at the edges.
+  private var rest: Double {
+    guard canZoom, fills else { return whole }
+    return max(bounds.width / canvas.bounds.width, bounds.height / canvas.bounds.height)
   }
   init(_ canvas: ScreenCanvas) {
     self.canvas = canvas
     super.init(frame: .zero)
     delegate = self
-    minimumZoomScale = 1
-    maximumZoomScale = 1
     isScrollEnabled = false
     showsHorizontalScrollIndicator = false
     showsVerticalScrollIndicator = false
@@ -107,21 +129,55 @@ private final class Zoomer: UIScrollView, UIScrollViewDelegate {
     addSubview(canvas)
   }
   required init?(coder: NSCoder) { nil }
+
+  func show(_ size: CGSize, canZoom: Bool, fills: Bool) {
+    let isNew = size != picture && size.width > 0 && size.height > 0
+    guard isNew || canZoom != self.canZoom || fills != self.fills else { return }
+    let isChoice = !isNew && canZoom == self.canZoom
+    (self.canZoom, self.fills) = (canZoom, fills)
+    isScrollEnabled = canZoom
+    if isNew {
+      picture = size
+      (minimumZoomScale, maximumZoomScale) = (min(whole, 1), max(whole, 1))
+      setZoomScale(1, animated: false)
+      canvas.frame = CGRect(x: 0, y: 0, width: 1000, height: 1000 * size.height / size.width)
+      contentSize = canvas.frame.size
+    }
+    fit(again: true, animated: isChoice)
+  }
   override func layoutSubviews() {
     super.layoutSubviews()
-    if bounds.size != laid { fit() }
+    if bounds.size != laid { fit(again: (laid.width > laid.height) != (bounds.width > bounds.height)) }
   }
-  /// The whole screen inside the view, in the middle.
-  private func fit() {
+  /// `again` starts over. Otherwise it stays as close as the person zoomed.
+  private func fit(again: Bool, animated: Bool = false) {
+    guard bounds.width > 0, bounds.height > 0, picture.width > 0 else { return }
     laid = bounds.size
-    guard laid.width > 0, laid.height > 0, picture.width > 0 else { return }
-    let zoom = zoomScale
-    setZoomScale(1, animated: false)
-    let scale = min(laid.width / picture.width, laid.height / picture.height)
-    canvas.frame = CGRect(x: 0, y: 0, width: picture.width * scale, height: picture.height * scale)
-    contentSize = canvas.frame.size
-    setZoomScale(zoom, animated: false)
+    let nearer = zoomScale / whole
+    whole = min(bounds.width / canvas.bounds.width, bounds.height / canvas.bounds.height)
+    maximumZoomScale = canZoom ? whole * 6 : whole
+    minimumZoomScale = whole
+    let scale = again ? rest : min(max(whole * nearer, whole), maximumZoomScale)
+    guard !animated else { return glide { self.setZoomScale(scale, animated: false) } }
+    setZoomScale(scale, animated: false)
     center()
+    if again { contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top) }
+    tell()
+  }
+  func step(closer: Bool) {
+    guard canZoom else { return }
+    glide { self.setZoomScale(min(max(self.zoomScale * (closer ? 1.6 : 1 / 1.6), self.minimumZoomScale), self.maximumZoomScale), animated: false) }
+  }
+  /// The scroll view's own zoom animation loses every touch until it ends, on other buttons too.
+  private func glide(_ change: @escaping () -> Void) {
+    UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: change)
+  }
+  /// Told a moment later, because this can happen while SwiftUI is laying out.
+  private func tell() {
+    let now = zoomScale > whole * 1.02
+    guard now != isCloser else { return }
+    isCloser = now
+    DispatchQueue.main.async { [weak self] in self?.onCloser(now) }
   }
   private func center() {
     contentInset = UIEdgeInsets(
@@ -129,11 +185,16 @@ private final class Zoomer: UIScrollView, UIScrollViewDelegate {
   }
   @objc func magnify(_ gesture: UITapGestureRecognizer) {
     guard canZoom else { return }
-    guard zoomScale < 1.05 else { return setZoomScale(1, animated: true) }
+    guard zoomScale < rest * 1.05 else { return glide { self.setZoomScale(self.rest, animated: false) } }
     let point = gesture.location(in: canvas)
-    let size = CGSize(width: bounds.width / 2.6, height: bounds.height / 2.6)
-    zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
+    let scale = whole * 2.6
+    let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
+    let area = CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height)
+    glide { self.zoom(to: area, animated: false) }
   }
   func viewForZooming(in scrollView: UIScrollView) -> UIView? { canvas }
-  func scrollViewDidZoom(_ scrollView: UIScrollView) { center() }
+  func scrollViewDidZoom(_ scrollView: UIScrollView) {
+    center()
+    tell()
+  }
 }

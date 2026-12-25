@@ -46,6 +46,10 @@ final class Mac {
       wire?.send(.aloud(speaksAnswers))
     }
   }
+  /// The bar on a call with what is being said.
+  var showsWords = UserDefaults.standard.object(forKey: "showsWords") as? Bool ?? true {
+    didSet { UserDefaults.standard.set(showsWords, forKey: "showsWords") }
+  }
   /// Show the screen as soon as the app opens.
   var opensScreen = UserDefaults.standard.bool(forKey: "opensScreen") {
     didSet { UserDefaults.standard.set(opensScreen, forKey: "opensScreen") }
@@ -128,15 +132,18 @@ final class Mac {
     guard on != isActive else { return }
     isActive = on
     if on {
-      if link == nil { connect() }
-      if hadScreen { showScreen() }
-      hadScreen = false
+      // A new connection brings the screen back once it is there.
+      if link == nil { connect() } else if isConnected { bringScreenBack() }
     } else {
       // Nobody can see it, so the Mac doesn't have to send it.
-      hadScreen = screen.phase == .live || screen.phase == .starting
+      hadScreen = hadScreen || screen.phase == .live || screen.phase == .starting
       screen.stop()
       if !isCalling { disconnect() }
     }
+  }
+  private func bringScreenBack() {
+    if hadScreen, screen.phase == .off { showScreen() }
+    hadScreen = false
   }
   private func disconnect() {
     link?.cancel()
@@ -193,8 +200,11 @@ final class Mac {
     if case .live = call { stopWaiting() }
     wire.send(.aloud(speaksAnswers))
     if case .none = call {} else { wire.send(.call(true)) }
-    if opensScreen, !hasOpenedScreen, isActive, screen.phase == .off { showScreen() }
-    hasOpenedScreen = true
+    if isActive {
+      hadScreen = hadScreen || (opensScreen && !hasOpenedScreen)
+      hasOpenedScreen = true
+      bringScreenBack()
+    }
     try await withTaskCancellationHandler {
       for try await packet in wire.packets { receive(packet) }
     } onCancel: {

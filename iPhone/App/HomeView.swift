@@ -11,7 +11,11 @@ struct HomeView: View {
   @State private var showsControls = true
   @State private var showsSettings = false
   @State private var draft = ""
+  @State private var zoom = ScreenZoom()
+  @AppStorage("fillsScreen") private var fillsScreen = false
   private var isStage: Bool { isExpanded || height == .compact }
+  /// Upright, a filled iPhone would show only a slice of the Mac.
+  private var canFill: Bool { isStage && (height == .compact || width == .regular) }
   private var isSide: Bool { !isStage && isWide && width == .regular }
   var body: some View {
     // One layout that changes, so the picture goes on while the device turns.
@@ -21,10 +25,11 @@ struct HomeView: View {
         MacHeader(name: mac.name, phase: mac.phase, call: mac.call) { showsSettings = true }
       }
       ScreenPane(
-        screen: mac.screen, canShow: mac.isConnected, canZoom: isStage || isSide, show: mac.showScreen,
+        screen: mac.screen, zoom: zoom, canShow: mac.isConnected, canZoom: isStage || isSide,
+        fills: fillsScreen && canFill, show: mac.showScreen,
         tap: { withAnimation(.smooth) { if isStage { showsControls.toggle() } else { isExpanded = true } } }
       )
-      .aspectRatio(isStage ? nil : mac.screen.size.width / mac.screen.size.height, contentMode: .fit)
+      .modifier(Shaped(ratio: isStage ? nil : mac.screen.size.width / mac.screen.size.height))
       // Small corners, so the Mac's own menus aren't cut.
       .clipShape(.rect(cornerRadius: isStage ? 0 : 10, style: .continuous))
       .overlay(alignment: .topTrailing) {
@@ -46,13 +51,44 @@ struct HomeView: View {
       }
     }
     .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { isWide = $0 }
-    .overlay { if isStage { Stage(mac: mac, isExpanded: $isExpanded, showsControls: $showsControls, canClose: height != .compact) } }
+    .overlay {
+      if isStage {
+        Stage(
+          mac: mac, zoom: zoom, isExpanded: $isExpanded, showsControls: $showsControls, fills: $fillsScreen, draft: $draft,
+          isSideways: height == .compact, canFill: canFill)
+      }
+    }
     .background(isStage ? Color.black : Color(.systemBackground), ignoresSafeAreaEdges: .all)
     .statusBarHidden(isStage)
     .persistentSystemOverlays(isStage ? .hidden : .automatic)
     .animation(.smooth(duration: 0.35), value: isStage)
+    // An iPhone is turned to look at the Mac.
+    .onChange(of: height == .compact && mac.isConnected, initial: true) { _, looks in
+      if looks, mac.screen.phase == .off { mac.showScreen() }
+    }
+    .onChange(of: mac.isCalling || mac.screen.phase == .live, initial: true) { _, inUse in
+      UIApplication.shared.isIdleTimerDisabled = inUse
+    }
     .sheet(isPresented: $showsSettings) { SettingsView(mac: mac) }
     .modifier(Feedback(mac: mac))
+  }
+}
+
+/// Keeps the shape of the Mac's screen, or takes all the room without one. `aspectRatio(nil)` isn't
+/// that: it keeps the shape the view would have by itself.
+private struct Shaped: ViewModifier {
+  let ratio: CGFloat?
+  func body(content: Content) -> some View { Frame(ratio: ratio) { content } }
+  private struct Frame: Layout {
+    let ratio: CGFloat?
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+      guard let ratio else { return proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: 200)) }
+      let width = min(proposal.width ?? .infinity, (proposal.height ?? .infinity) * ratio)
+      return width.isFinite ? CGSize(width: width, height: width / ratio) : CGSize(width: 320, height: 320 / ratio)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+      for view in subviews { view.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
+    }
   }
 }
 
@@ -124,12 +160,7 @@ private struct Conversation: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
-        if let notice = mac.notice {
-          Banner(text: Text(notice), symbol: "exclamationmark.circle") { mac.notice = nil }
-        }
-        if mac.isLocked, mac.isConnected {
-          Banner(text: Text("Your Mac is locked. Swoop can answer, but it can’t click or type until you unlock it."), symbol: "lock")
-        }
+        Notices(mac: mac)
         if mac.turns.isEmpty {
           Examples { draft = $0 }
         } else {
@@ -143,6 +174,18 @@ private struct Conversation: View {
     .defaultScrollAnchor(mac.turns.isEmpty ? .top : .bottom)
     .scrollDismissesKeyboard(.interactively)
     .scrollEdgeEffectStyle(.soft, for: .all)
+  }
+}
+/// What the person should know before going on.
+struct Notices: View {
+  let mac: Mac
+  var body: some View {
+    if let notice = mac.notice {
+      Banner(text: Text(notice), symbol: "exclamationmark.circle") { mac.notice = nil }
+    }
+    if mac.isLocked, mac.isConnected {
+      Banner(text: Text("Your Mac is locked. Swoop can answer, but it can’t click or type until you unlock it."), symbol: "lock")
+    }
   }
 }
 private struct Banner: View {

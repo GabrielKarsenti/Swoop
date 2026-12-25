@@ -51,6 +51,14 @@ final class ScreenFeed {
     let painter = Painter(canvas.renderer) { wire.send(.redraw) }
     // Sharp enough to zoom in, and lighter where data costs money.
     wire.send(.watch(pixels: wire.isExpensive ? 1600 : 3024, display: display))
+    // A busy Mac can lose the start. Asking again beats waiting for a picture that never comes.
+    let patience = Task { [weak self] in
+      try await Task.sleep(for: .seconds(5))
+      if self?.phase != .live { wire.send(.redraw) }
+      try await Task.sleep(for: .seconds(10))
+      if self?.phase != .live { wire.close() }
+    }
+    defer { patience.cancel() }
     try await withTaskCancellationHandler {
       for try await packet in wire.packets {
         if let format = PictureFormat(packet) {

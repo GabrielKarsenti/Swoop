@@ -12,7 +12,9 @@ struct Dock: View {
         QuestionCard(question: question) { mac.answer(question, $0) }
       }
       if mac.isCalling {
-        VoiceLine(heard: mac.heard, isListening: mac.isListening, isMuted: mac.isMuted, loudness: { mac.loudness })
+        if mac.showsWords {
+          VoiceLine(heard: mac.heard, isListening: mac.isListening, isMuted: mac.isMuted, loudness: { mac.loudness })
+        }
         if isTyping { AskBar(mac: mac, draft: $draft) }
         CallControls(mac: mac, isTyping: $isTyping)
       } else {
@@ -27,9 +29,11 @@ struct Dock: View {
   }
 }
 
-private struct AskBar: View {
+struct AskBar: View {
   let mac: Mac
   @Binding var draft: String
+  /// Opens the keyboard at once, and tells when there is nothing more to type.
+  var onDone: (() -> Void)?
   @FocusState private var isFocused: Bool
   private var isEmpty: Bool { draft.allSatisfy(\.isWhitespace) }
   var body: some View {
@@ -44,20 +48,23 @@ private struct AskBar: View {
           .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 27, style: .continuous))
         if mac.isBusy, isEmpty {
           RoundButton(title: "Stop", symbol: "stop.fill", color: .red, action: mac.stop)
-        } else if !isEmpty || mac.isCalling {
+        } else if !isEmpty || mac.isCalling || onDone != nil {
           RoundButton(title: "Send", symbol: "arrow.up", color: .swoop, action: send).disabled(isEmpty)
         }
-        if !mac.isCalling, isEmpty {
+        if !mac.isCalling, isEmpty, onDone == nil {
           RoundButton(title: "Call Mac", symbol: "phone.fill", color: .green, action: mac.startCall)
         }
       }
     }
+    .onAppear { if onDone != nil { isFocused = true } }
   }
   private func send() {
+    guard !isEmpty else { return onDone?() ?? () }
     let text = draft
     draft = ""
     isFocused = false
     mac.say(text)
+    onDone?()
   }
 }
 struct RoundButton: View {
@@ -100,7 +107,8 @@ struct CallControls: View {
   @Binding var isTyping: Bool
   var body: some View {
     GlassEffectContainer(spacing: 18) {
-      HStack(spacing: 22) {
+      HStack(spacing: 14) {
+        WordsToggle(mac: mac)
         RoundToggle(title: "Mute", symbol: mac.isMuted ? "mic.slash.fill" : "mic.fill", isOn: mac.isMuted, action: mac.toggleMute)
         RouteButton().frame(width: 60, height: 60).glassEffect(.regular.interactive(), in: .circle)
           .accessibilityLabel("Speaker")
