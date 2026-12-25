@@ -10,12 +10,12 @@ import Policy
 @MainActor
 final class PhoneLink {
   private weak var app: AppDelegate?
-  private let session: Session
+  let session: Session
   private let store: PhoneStore
   private let port: UInt16
   /// One for each secret, by the name it is announced with.
   private var doors = [String: NWListener]()
-  private var guests = [UUID: Guest]()
+  private(set) var guests = [UUID: Guest]()
   private(set) var devices = [PairedDevice]()
   /// A code on screen that no device has used yet.
   private(set) var offer: (pairing: Pairing, until: Date)?
@@ -26,8 +26,10 @@ final class PhoneLink {
 
   // The call. There is one at a time.
   private var callerID: UUID?
-  private var caller: Guest? { callerID.flatMap { guests[$0] } }
+  var caller: Guest? { callerID.flatMap { guests[$0] } }
   var calling: Bool { callerID != nil }
+  /// The password card on a phone. There is one at a time.
+  var card: PasswordCard?
   private let talker = Worker(.speech)
   private var saying: Task<Void, Never>?
   private var said = ""
@@ -157,6 +159,7 @@ final class PhoneLink {
     offer = nil
     lapse?.cancel()
     endCall(nil)
+    if let card { close(card, "") }
     guests.values.forEach { $0.close() }
     guests = [:]
     refresh()
@@ -179,6 +182,7 @@ final class PhoneLink {
   private func gone(_ guest: Guest) {
     guard guests.removeValue(forKey: guest.id) != nil else { return }
     guest.close()
+    if let card, card.guest == guest.id { close(card, "") }
     if guest.id == callerID { endCall(nil) }
     if talks.isEmpty { following = nil }
     refresh()
@@ -230,6 +234,9 @@ final class PhoneLink {
       if !on, guest.id == callerID { hush() }
     case .stop: stop()
     case .answer(let id, let yes): answer(id, yes, guest)
+    case .askPassword: askPassword(guest)
+    case .password(let id, let text): fill(id, text, guest)
+    case .leavePassword(let id): if let card, card.id == id, card.guest == guest.id { close(card, "") }
     case .unpair: forget(guest.pairing.name)
     case .hello, .watch, .redraw, .press: break
     }
@@ -295,6 +302,8 @@ final class PhoneLink {
     let text = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
     guard !text.isEmpty, let app else { return }
     if Rules.isStop(text) { return stop() }
+    // Typed out, it is exactly the password, so nothing is read into it.
+    if let rest = SpokenPassword.opens(text) { return askPassword(guest, rest.isEmpty ? [] : [.add(rest)]) }
     guard session.flow == nil else { return guest.send(.trouble("Your Mac is in the middle of a dictation. Try again in a moment.")) }
     wake()
     hush()
@@ -341,6 +350,10 @@ final class PhoneLink {
     let old = state
     state = next
     talks.forEach { $0.send(.state(next)) }
+    if let question = next.question, question.yes.isEmpty, question.id != old.question?.id, ActionPolicy.secret(question.title), card == nil, let caller {
+      // The answer is a password, so it goes on the card and not to Claude.
+      askPassword(caller, quietly: true)
+    }
     if caller?.aloud == true, let line = CallVoice.line(old, next) { speak(line) }
     let works = next.busy || next.question != nil
     guard works != (old.busy || old.question != nil) else { return }
@@ -428,6 +441,7 @@ final class PhoneLink {
   }
   /// Words from the phone, before Swoop acts on them.
   private func hears(_ text: String, _ ended: Bool) -> Bool {
+    if let taken = keepsPrivate(text, ended) { return taken }
     #if LAB
       Lab.note("hears \(ended ? "whole" : "part") “\(text)”, talking \(ProcessInfo.processInfo.systemUptime < playing), said “\(said)”")
     #endif
@@ -447,7 +461,33 @@ final class PhoneLink {
     }
     return false
   }
-  private func speak(_ line: String) {
+  /// True for words that may be a password. They are handled here and go no further.
+  private func keepsPrivate(_ text: String, _ ended: Bool) -> Bool? {
+    guard let caller else { return nil }
+    if let card, card.guest == caller.id {
+      if ProcessInfo.processInfo.systemUptime < playing {
+        if CallVoice.isEcho(text, of: said) { return true }
+        hush()
+      }
+      guard ended else { return true }
+      if CallVoice.endsCall(text) { Task { self.endCall("") } } else { spell(text, card) }
+      return true
+    }
+    if SpokenPassword.mayOpen(text) {
+      guard ended else { return true }
+      guard let rest = SpokenPassword.opens(text) else { return nil }
+      hush()
+      askPassword(caller, SpokenPassword.read(rest))
+      return true
+    }
+    if ended, let words = SpokenPassword.fills(text) {
+      hush()
+      askPassword(caller, SpokenPassword.read(words))
+      return true
+    }
+    return nil
+  }
+  func speak(_ line: String) {
     saying?.cancel()
     said = line
     #if LAB

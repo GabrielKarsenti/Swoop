@@ -38,6 +38,10 @@ final class Mac {
   private(set) var displays = [Welcome.Display]()
   /// Said once, at the top, and gone when it is tapped.
   var notice: String?
+  /// The password card, while it is open.
+  private(set) var password: PasswordEntry?
+  /// Swoop on the Mac is new enough for it.
+  private(set) var takesPasswords = false
   let screen = ScreenFeed()
 
   var speaksAnswers = UserDefaults.standard.object(forKey: "aloud") as? Bool ?? true {
@@ -151,6 +155,7 @@ final class Mac {
     link = nil
     wire?.close()
     wire = nil
+    password = nil
     if pairing != nil { phase = .looking }
   }
   func connect() {
@@ -170,6 +175,7 @@ final class Mac {
         } catch {
           guard !Task.isCancelled, let self else { return }
           self.wire = nil
+          self.password = nil
           self.isListening = false
           if self.isCode, (error as? Wire.Failure)?.isRefusal == true { return self.dropCode() }
           tries += 1
@@ -195,7 +201,7 @@ final class Mac {
     if welcome.renewed != nil { wire.send(.kept) }
     self.wire = wire
     isFirst = turns.isEmpty
-    (name, displays) = (welcome.mac, welcome.displays)
+    (name, displays, takesPasswords) = (welcome.mac, welcome.displays, welcome.takesPasswords == true)
     phase = .connected
     if notice != Self.badCode { notice = nil }
     if case .live = call { stopWaiting() }
@@ -227,6 +233,13 @@ final class Mac {
     // Presses go with the picture.
     case .unpressed: break
     case .trouble(let text): notice = text
+    case .passwordBox(let box): password = PasswordEntry(box)
+    case .passwordSaid(let id, let edits):
+      guard let entry = password, entry.box.id == id, !entry.isSending else { break }
+      for edit in edits where entry.draft.apply(edit) { typePassword() }
+    case .passwordOver(let id, let why):
+      if password?.box.id == id { password = nil }
+      if !why.isEmpty { notice = why }
     case .welcome, nil: break
     }
   }
@@ -266,6 +279,25 @@ final class Mac {
   }
   func stop() { wire?.send(.stop) }
   func answer(_ question: Question, _ yes: Bool) { wire?.send(.answer(question.id, yes)) }
+
+  /// Asks the Mac which password box is in front. The card opens when there is one.
+  func askPassword() {
+    guard let wire else { return notice = Wire.Failure.unreachable.localizedDescription }
+    notice = nil
+    wire.send(.askPassword)
+  }
+  /// Sends it once and forgets it here, whatever comes of it.
+  func typePassword() {
+    guard let wire, let entry = password, !entry.isSending, !entry.draft.text.isEmpty else { return }
+    entry.isSending = true
+    wire.send(.password(entry.box.id, entry.draft.text))
+    entry.draft = PasswordDraft()
+  }
+  func leavePassword() {
+    guard let entry = password else { return }
+    wire?.send(.leavePassword(entry.box.id))
+    password = nil
+  }
 
   func showScreen() {
     guard let pairing, isConnected else { return }

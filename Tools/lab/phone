@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Open a test copy of Swoop that an iPhone or the Simulator can pair with. It has its own pairing,
 # port and notes, and full access is off. `Tools/lab/phone stop` removes it.
-#   Tools/lab/phone [--skip-build]
+# With --passwords it may type in password boxes.
+#   Tools/lab/phone [--skip-build] [--passwords]
 set -euo pipefail
 cd "${0:A:h:h:h}"
 lab="$HOME/Library/Application Support/Swoop/lab"
@@ -16,7 +17,7 @@ if [[ ${1:-} == stop ]]; then
 fi
 identity=-
 [[ -s .local/signing-identity ]] && identity="$(<.local/signing-identity)"
-if [[ ${1:-} != --skip-build ]]; then
+if [[ " $* " != *' --skip-build '* ]]; then
   swift build -c release --scratch-path .build-lab -Xswiftc -DLAB --disable-automatic-resolution --product Swoop -j 8 2>&1 | grep -E 'error|Build' | tail -3
 fi
 mkdir -p "$lab/notes"
@@ -30,7 +31,9 @@ cp Resources/Info.plist "$app/Contents/"
 cp Resources/{infer.py,worker.sb} "$app/Contents/Resources/"
 codesign --force --sign "$identity" --identifier local.swoop.assistant.speech "$app/Contents/MacOS/VoiceWorker" 2>/dev/null
 codesign --force --sign "$identity" "$app" 2>/dev/null
-open -g -n "$app" --args --lab --phone
+more=()
+[[ " $* " == *' --passwords '* ]] && more=(--passwords)
+open -g -n "$app" --args --lab --phone $more
 for i in {1..60}; do [[ -s "$code" ]] && break; sleep 0.25; done
 [[ -s "$code" ]] || { echo 'The test copy did not open.' >&2; exit 1; }
 echo "Ready. The code is in $code"

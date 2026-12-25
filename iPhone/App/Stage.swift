@@ -15,7 +15,7 @@ struct Stage: View {
   @State private var isTyping = false
   private var isLive: Bool { mac.screen.phase == .live }
   /// Beside the picture they are in nobody's way, and a tap that presses the Mac can't bring them back.
-  private var stays: Bool { touches || isSideways && !zoom.isCloser }
+  private var stays: Bool { touches || mac.password != nil || isSideways && !zoom.isCloser }
   var body: some View {
     ZStack {
       if !isTyping, showsControls || !isLive {
@@ -26,6 +26,7 @@ struct Stage: View {
                 if isLive {
                   if canFill { FillToggle(fills: $fills) }
                   Spacer()
+                  if mac.takesPasswords { PasswordToggle(mac: mac) }
                   TouchToggle(touches: $touches)
                   ZoomButtons(zoom: zoom, isUpright: true)
                 }
@@ -43,6 +44,7 @@ struct Stage: View {
                 RoundToggle(title: "Close", symbol: "xmark", isOn: false) { isExpanded = false }
                 Spacer()
                 if isLive {
+                  if mac.takesPasswords { PasswordToggle(mac: mac) }
                   TouchToggle(touches: $touches)
                   if canFill { FillToggle(fills: $fills) }
                   ZoomButtons(zoom: zoom, isUpright: false)
@@ -62,7 +64,9 @@ struct Stage: View {
       VStack(spacing: 10) {
         Notices(mac: mac).frame(maxWidth: 440).background(.black.opacity(0.7), in: .rect(cornerRadius: 16, style: .continuous))
         Spacer()
-        if let question = mac.question, !question.yes.isEmpty {
+        if let entry = mac.password {
+          PasswordCard(mac: mac, entry: entry, isFlat: isSideways).id(entry.id).frame(maxWidth: isSideways ? 540 : 440)
+        } else if let question = mac.question, !question.yes.isEmpty {
           // To the side, so the Mac stays in view.
           QuestionCard(question: question) { mac.answer(question, $0) }.frame(maxWidth: 330)
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -79,6 +83,7 @@ struct Stage: View {
       }
       .padding(20)
     }
+    .animation(.smooth(duration: 0.3), value: mac.password?.id)
     .environment(\.colorScheme, .dark)
     .task(id: Rest(isShown: showsControls, stays: stays, steps: zoom.steps)) {
       guard showsControls, !stays else { return }

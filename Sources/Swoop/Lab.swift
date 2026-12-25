@@ -156,8 +156,9 @@
       return (window.text("AXTitle"), String((target.app.element("AXFocusedUIElement")?.text("AXValue") ?? "").prefix(2000)))
     }
     /// A Swoop to try the iPhone app with. It has its own pairing and port, and full access is off.
+    /// `--passwords` lets it type in password boxes.
     func runLabPhone() async {
-      session.reach = []
+      session.reach = CommandLine.arguments.contains("--passwords") ? .passwordBoxes : []
       session.autoApprove = false
       session.quick = false
       session.refreshPermissions()

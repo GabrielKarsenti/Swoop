@@ -28,6 +28,11 @@ public enum PhoneMessage: Codable, Equatable, Sendable {
   case redraw
   /// The person put their own finger on the picture. Only this makes a press, never a request.
   case press(Press)
+  /// Is there a password box in front?
+  case askPassword
+  /// For the box with this ID only. It is typed there once and kept nowhere.
+  case password(UUID, String)
+  case leavePassword(UUID)
   /// The person forgot this Mac on the phone, so the Mac forgets the phone.
   case unpair
 }
@@ -78,6 +83,11 @@ public enum MacMessage: Codable, Equatable, Sendable {
   case trouble(String)
   /// A press that wasn’t made, and why. The picture goes on.
   case unpressed(String)
+  /// Opens the password card, on the device that asked and on no other.
+  case passwordBox(PasswordBox)
+  case passwordSaid(UUID, [PasswordEdit])
+  /// Closes the card, with why if it wasn’t typed.
+  case passwordOver(UUID, String)
 }
 
 public struct Welcome: Codable, Equatable, Sendable {
@@ -93,8 +103,13 @@ public struct Welcome: Codable, Equatable, Sendable {
   public var displays: [Display]
   /// Only after a code was used: what to connect with from now on.
   public var renewed: Pairing?
-  public init(version: Int = Link.version, mac: String, hosts: [String], port: UInt16, displays: [Display], renewed: Pairing? = nil) {
-    (self.version, self.mac, self.hosts, self.port, self.displays, self.renewed) = (version, mac, hosts, port, displays, renewed)
+  /// Knows the password card. A Mac from before it doesn’t say.
+  public var takesPasswords: Bool?
+  public init(
+    version: Int = Link.version, mac: String, hosts: [String], port: UInt16, displays: [Display], renewed: Pairing? = nil, takesPasswords: Bool? = true
+  ) {
+    (self.version, self.mac, self.hosts, self.port, self.displays) = (version, mac, hosts, port, displays)
+    (self.renewed, self.takesPasswords) = (renewed, takesPasswords)
   }
 }
 

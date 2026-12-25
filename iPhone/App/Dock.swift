@@ -11,8 +11,9 @@ struct Dock: View {
       if let question = mac.question, !question.yes.isEmpty {
         QuestionCard(question: question) { mac.answer(question, $0) }
       }
+      if let entry = mac.password { PasswordCard(mac: mac, entry: entry, isFlat: false).id(entry.id) }
       if mac.isCalling {
-        if mac.showsWords {
+        if mac.showsWords, mac.password == nil {
           VoiceLine(heard: mac.heard, isListening: mac.isListening, isMuted: mac.isMuted, loudness: { mac.loudness })
         }
         if isTyping { AskBar(mac: mac, draft: $draft) }
@@ -25,6 +26,7 @@ struct Dock: View {
     .animation(.smooth(duration: 0.3), value: mac.isCalling)
     .animation(.smooth(duration: 0.3), value: mac.question)
     .animation(.smooth(duration: 0.3), value: isTyping)
+    .animation(.smooth(duration: 0.3), value: mac.password?.id)
     .onChange(of: mac.isCalling) { isTyping = false }
   }
 }
@@ -39,13 +41,19 @@ struct AskBar: View {
   var body: some View {
     GlassEffectContainer(spacing: 10) {
       HStack(alignment: .bottom, spacing: 10) {
-        TextField(mac.question.map { $0.yes.isEmpty } == true ? "Answer your Mac" : "Ask your Mac", text: $draft, axis: .vertical)
-          .lineLimit(1...5)
-          .focused($isFocused)
-          .submitLabel(.send)
-          .onChange(of: draft) { if draft.last == "\n" { send() } }
-          .padding(.horizontal, 20).padding(.vertical, 15)
-          .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 27, style: .continuous))
+        HStack(alignment: .bottom, spacing: 0) {
+          TextField(mac.question.map { $0.yes.isEmpty } == true ? "Answer your Mac" : "Ask your Mac", text: $draft, axis: .vertical)
+            .lineLimit(1...5)
+            .focused($isFocused)
+            .submitLabel(.send)
+            .onChange(of: draft) { if draft.last == "\n" { send() } }
+            .padding(.leading, 20).padding(.trailing, isEmpty ? 0 : 20).padding(.vertical, 15)
+          if isEmpty, mac.password == nil, mac.isConnected, mac.takesPasswords {
+            Button("Password", systemImage: "key.fill", action: mac.askPassword)
+              .labelStyle(.iconOnly).foregroundStyle(.secondary).frame(width: 52, height: 52).contentShape(.rect)
+          }
+        }
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 27, style: .continuous))
         if mac.isBusy, isEmpty {
           RoundButton(title: "Stop", symbol: "stop.fill", color: .red, action: mac.stop)
         } else if !isEmpty || mac.isCalling || onDone != nil {

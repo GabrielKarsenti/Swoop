@@ -170,6 +170,25 @@ final class Typist {
     current = text
   }
 
+  /// Put a password in place of what is in a protected box, exactly as it is. False when the box shows
+  /// another number of characters. Nothing is remembered.
+  func fill(_ text: String) async throws -> Bool {
+    guard ActionPolicy.clean(text) else { throw Problem("I only type plain words.") }
+    guard try ready(), field.protectedField else { throw Problem("The password box isn’t in front any more.") }
+    if field.length != 0 {
+      post(key: CGKeyCode(kVK_ANSI_A), flags: .maskCommand)
+      try await Task.sleep(for: .milliseconds(90))
+      guard try ready(), field.protectedField else { throw Problem("The password box isn’t in front any more.") }
+    }
+    try await insert(text)
+    for _ in 0..<15 {
+      guard let length = field.length else { return true }
+      if length == text.utf16.count { return true }
+      try await Task.sleep(for: .milliseconds(30))
+    }
+    return false
+  }
+
   /// One space between existing text and new text, none in an empty box.
   private func spaced(_ words: String) -> String {
     let bare = words.hasPrefix(" ") ? String(words.dropFirst()) : words
