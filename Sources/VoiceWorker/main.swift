@@ -2,6 +2,7 @@ import AVFoundation
 import CoreML
 import FluidAudio
 import Foundation
+import Policy
 import os
 
 struct Request: Decodable {
@@ -145,7 +146,7 @@ while let line = readLine() {
       guard let text = request.text, (1...400).contains(text.count) else {
         throw Failure.badRequest
       }
-      let data = try await voice.synthesize(text: text)
+      let data = try await voice.synthesize(text: Aloud.text(text))
       try emit(Reply(audio: data))
     default: throw Failure.badRequest
     }

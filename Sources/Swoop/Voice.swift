@@ -108,8 +108,9 @@ extension Session {
   }
 
   private func follow(_ stream: AsyncStream<Microphone.Chunk>, _ token: UUID, once: Bool, far: Bool = false) async {
-    let apps = await Task.detached { Set(AppInventory.installed().map { Rules.normal($0.name) }) }
-      .value
+    let installed = await Task.detached { AppInventory.installed().map(\.name) }.value
+    let apps = Set(installed.map(Rules.normal))
+    mind.apps = installed
     let vault = mind.vault
     var ear = Ear(eager: eagerness) { name in
       // “Open Swoop” may still become “open Swoop settings”.
@@ -137,7 +138,7 @@ extension Session {
         if heard != judged {
           judged = heard
           // While typing into a box, a short pause isn't the end of anything.
-          whole = !ear.typing && Finished.command(heard, names: apps)
+          whole = !ear.typing && (Finished.command(heard, names: apps) || far && Goodbye.rest(of: heard) != nil)
         }
         let part = try await voice.call(
           Request(op: "chunk", samples: newest.data, rate: newest.rate, quick: whole))

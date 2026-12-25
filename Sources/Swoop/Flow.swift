@@ -209,7 +209,8 @@ final class Polisher {
       lines.append(line.mark + (line.mark.isEmpty ? Polish.join(parts) : Polish.item(Polish.join(parts))))
     }
     // A line break at the start or end was asked for, so it stays.
-    return Polish.nearby(lines.joined(separator: "\n"), names: listed, isWord: Self.isWord).trimmingCharacters(in: .whitespaces)
+    let whole = SplitNames.mend(lines.joined(separator: "\n"), names: listed, commanding: false)
+    return Polish.nearby(whole, names: listed, isWord: Self.isWord).trimmingCharacters(in: .whitespaces)
   }
   private func value(of job: Task<String, Never>, within seconds: Double) async -> String? {
     let once = Once()

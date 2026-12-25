@@ -70,10 +70,6 @@ public enum CallVoice {
     return pieces
   }
 
-  private static let goodbyes: Set<String> = [
-    "hang up", "end the call", "end call", "goodbye", "bye", "bye swoop", "goodbye swoop", "hang up the phone", "hang up now",
-    "ok bye", "okay bye", "thanks bye", "thank you bye",
-  ]
   private static let agrees: Set<String> = ["yes", "yeah", "yep", "yup", "sure", "correct", "yes please", "yes it is", "yes do that"]
   private static let refuses: Set<String> = ["no", "nope", "no thanks", "no thank you", "don t", "no don t", "no cancel", "cancel", "cancel that", "never mind"]
   /// The plain answer to “Is that right?”.
@@ -81,7 +77,6 @@ public enum CallVoice {
     let text = Rules.normal(text)
     return agrees.contains(text) ? true : refuses.contains(text) ? false : nil
   }
-  public static func endsCall(_ text: String) -> Bool { goodbyes.contains(Rules.normal(text)) }
 
   /// Whether the phone’s microphone picked up Swoop itself. Everything it says could also be a
   /// command, so words that Swoop just said don’t count. “Stop” always does.

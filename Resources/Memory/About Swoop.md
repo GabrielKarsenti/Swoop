@@ -45,6 +45,8 @@ This folder is Swoop’s memory. Swoop reads it before it acts, and rereads a no
 - **Reports go away** · “Opened Messages” and the like leave after five seconds. Lists, answers, questions and problems stay until they are closed with the button in their top left corner
 - **Background noise** · Swoop learns how loud its person usually is at each microphone and leaves out fans, typing, music and people further away. · also: noise, sensitive, wave
 - **Only listen to my voice** · A switch in Swoop’s window under Settings, Voice, or by asking. “Listen to everyone” turns it off. Swoop learns how its person sounds from about 12 seconds of dictation and then leaves out everyone else and the TV. If it left out its person by mistake, ⌃⌘V types those words and teaches it. Forget… deletes what it learned · also: voice matching, other people, my voice
+- **Call from the iPhone or iPad** · Swoop’s phone app calls this Mac, shows its screen and can press it. Saying bye, hang up or end the call hangs up. Work that was going on continues · also: phone, call, remote
+- **Passwords on a call** · With a password box open, tap the key in the phone app or say type my password. It is filled in here and kept nowhere. Needs Type in password boxes under Access
 - **Change Swoop’s own settings** · Say turn off quick actions, turn on show my words while I dictate, or any other name in Settings. More access is confirmed in a window first · also: your settings, yourself, permissions
 - **Change Swoop itself** · Its code is the project Swoop in [[Projects]]. Say what should be different, and Swoop writes it as a prompt in Claude · also: edit yourself, your code
 - **Type the last dictation again** · Control Command V

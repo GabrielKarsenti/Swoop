@@ -95,16 +95,22 @@ public struct AppChoice: Equatable, Sendable {
     ]
     let phrase = Rules.normal(raw)
     let name = aliases[phrase] ?? phrase
-    return choices.filter { choice in
-      guard choice.eligible else { return false }
-      return [
-        choice.name, choice.url.deletingPathExtension().lastPathComponent,
-        Rules.apps[choice.bundle] ?? "",
-      ].contains {
-        let item = Rules.normal($0)
-        return !item.isEmpty && (aliases[item] ?? item) == name
+    func found(_ isName: (String) -> Bool) -> [Self] {
+      choices.filter { choice in
+        choice.eligible
+          && [
+            choice.name, choice.url.deletingPathExtension().lastPathComponent,
+            Rules.apps[choice.bundle] ?? "",
+          ].contains {
+            let item = Rules.normal($0)
+            return !item.isEmpty && isName(aliases[item] ?? item)
+          }
       }
     }
+    let exact = found { $0 == name }
+    // “Hammer spoon” and “nord vpn” are heard as two words.
+    let whole = name.replacingOccurrences(of: " ", with: "")
+    return !exact.isEmpty || whole.count < 5 ? exact : found { $0.replacingOccurrences(of: " ", with: "") == whole }
   }
 }
 

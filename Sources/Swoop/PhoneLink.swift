@@ -302,6 +302,7 @@ final class PhoneLink {
     let text = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
     guard !text.isEmpty, let app else { return }
     if Rules.isStop(text) { return stop() }
+    if calling, guest.id == callerID, Goodbye.rest(of: text, moment) == "" { return endCall("") }
     // Typed out, it is exactly the password, so nothing is read into it.
     if let rest = SpokenPassword.opens(text) { return askPassword(guest, rest.isEmpty ? [] : [.add(rest)]) }
     guard session.flow == nil else { return guest.send(.trouble("Your Mac is in the middle of a dictation. Try again in a moment.")) }
@@ -370,9 +371,9 @@ final class PhoneLink {
   private var now: MacState {
     var now = MacState()
     if !session.goal.isEmpty { request = session.goal }
-    now.request = request
+    now.request = session.mind.shown(request)
     now.status = session.status
-    now.heard = session.microphone.isFar ? session.heard : ""
+    now.heard = session.microphone.isFar ? session.mind.shown(session.heard) : ""
     now.answer = String(session.result.prefix(6000))
     now.busy = session.busy
     now.listening = session.recording && session.microphone.isFar
@@ -451,8 +452,12 @@ final class PhoneLink {
       if text.split(separator: " ").count > 1 || Rules.isStop(text) { hush() }
     }
     guard ended else { return false }
-    if CallVoice.endsCall(text) {
-      Task { self.endCall("") }
+    if let rest = Goodbye.rest(of: text, moment), let caller {
+      Task {
+        self.endCall("")
+        // “Open Safari and then hang up.”
+        if !rest.isEmpty { self.say(Spoken.fix(self.session.mind.spelled(rest)), caller) }
+      }
       return true
     }
     if let waiting = session.proposal, let yes = CallVoice.reply(text) {
@@ -460,6 +465,10 @@ final class PhoneLink {
       return true
     }
     return false
+  }
+  /// What a goodbye could be besides the end of the call.
+  private var moment: Goodbye.Moment {
+    session.typist != nil ? .typing : session.pursuit?.question != nil ? .answering : .open
   }
   /// True for words that may be a password. They are handled here and go no further.
   private func keepsPrivate(_ text: String, _ ended: Bool) -> Bool? {
@@ -470,7 +479,7 @@ final class PhoneLink {
         hush()
       }
       guard ended else { return true }
-      if CallVoice.endsCall(text) { Task { self.endCall("") } } else { spell(text, card) }
+      if Goodbye.rest(of: text, .answering) == "" { Task { self.endCall("") } } else { spell(text, card) }
       return true
     }
     if SpokenPassword.mayOpen(text) {

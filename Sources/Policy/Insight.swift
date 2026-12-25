@@ -224,11 +224,18 @@ extension Vault {
   }
   /// What the speech model should expect to hear. Everything in the Words note, and other names
   /// that can't be taken for ordinary words, since expecting “Notes” would put it everywhere.
-  public func expected(isWord: (String) -> Bool) -> [String] {
+  public func expected(apps: [String] = [], isWord: (String) -> Bool) -> [String] {
+    let known = Set(words.map { $0.lowercased() })
     let rest = names.filter { name in
       !words.contains(name) && name.count > 4 && name.split(separator: " ").contains { !isWord($0.lowercased()) }
     }
-    return Array((words + rest).prefix(100))
+    // An app counts by itself only when each of its words is one nobody says otherwise.
+    let own = apps.filter { name in
+      let parts = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+      return (5...24).contains(name.count) && (1...2).contains(parts.count) && !known.contains(name.lowercased()) && !rest.contains(name)
+        && parts.allSatisfy { $0.count > 3 && $0.allSatisfy(\.isLetter) && !isWord($0.lowercased()) }
+    }
+    return Array((words + rest + own).prefix(100))
   }
   /// Names worth listening for: projects, apps and the Words note.
   public var names: [String] {

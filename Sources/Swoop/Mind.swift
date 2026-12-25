@@ -77,14 +77,21 @@ final class Mind {
 
   /// Spoken words with the person's own names spelled their way.
   func spelled(_ text: String) -> String {
-    Polish.nearby(vault.fix(text), names: vault.words, isWord: Polisher.isWord)
+    let text = SplitNames.mend(text, names: vault.words, commanding: true)
+    return Polish.nearby(vault.fix(text), names: vault.words, isWord: Polisher.isWord)
   }
+  /// The same without the slow part, for words that are still coming in.
+  func shown(_ text: String) -> String {
+    text.isEmpty ? text : vault.fix(SplitNames.mend(text, names: vault.words, commanding: true))
+  }
+  /// What the apps on this Mac are called. Set whenever Swoop looks them up.
+  var apps = [String]()
   private var expecting: (from: [String], names: [String])?
   /// Names for the speech model to expect.
   var expected: [String] {
-    let from = vault.words + vault.names
+    let from = vault.words + vault.names + apps
     if let expecting, expecting.from == from { return expecting.names }
-    let names = vault.expected(isWord: Polisher.isWord)
+    let names = vault.expected(apps: apps, isWord: Polisher.isWord)
     expecting = (from, names)
     return names
   }

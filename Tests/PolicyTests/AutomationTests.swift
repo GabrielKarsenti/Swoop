@@ -101,6 +101,8 @@ private func decision(
   }
   #expect(AppChoice.matching("Paper", in: [findApp, custom]) == [custom])
   #expect(AppChoice.matching("Paper", in: [custom, custom]).count == 2)
+  // Names are often heard as two words.
+  #expect(AppChoice.matching("pa per", in: [findApp, custom]) == [custom] && AppChoice.matching("pap", in: [findApp, custom]).isEmpty)
   #expect(
     ActionPolicy.decide(.open(finder), bundle: "", app: findApp, explicit: true, quick: true)
       == .quick)

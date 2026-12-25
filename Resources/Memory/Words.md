@@ -13,3 +13,5 @@ Names Swoop should recognize, and how they get misheard. The bold name is the ri
 - **Codex** · also: codecs, code x
 - **Obsidian** · also: obsidean
 - **Swoop** · also: swoup, swoope, slu, sloo, slew, slue, sloop
+- **OpenClaw** · also: openclau, openclu, openclew
+- **README** · also: ree adane, readem, reedme

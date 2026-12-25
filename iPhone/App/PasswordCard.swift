@@ -30,7 +30,7 @@ struct PasswordCard: View {
         }
         if mac.isCalling {
           Text(mac.isMuted ? "You’re muted. Type it here." : "Say it, with “capital” before a big letter. Then say “type it”.")
-            .font(.footnote).foregroundStyle(.secondary)
+            .font(.footnote).foregroundStyle(.secondary).lineLimit(isFlat ? 1 : 3).fixedSize(horizontal: false, vertical: true)
         }
       }
       if isFlat {

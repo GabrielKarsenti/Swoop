@@ -134,7 +134,6 @@ private func state(_ change: (inout MacState) -> Void) -> MacState {
   #expect(!CallVoice.isEcho("", of: spoken) && !CallVoice.isEcho("delete it", of: ""))
   #expect(CallVoice.reply("Yes.") == true && CallVoice.reply("No, don’t.") == false && CallVoice.reply("yes but later") == nil)
   #expect(!CallVoice.isEcho("yes", of: spoken) && !CallVoice.isEcho("no", of: spoken))
-  #expect(CallVoice.endsCall("Goodbye.") && CallVoice.endsCall("hang up") && !CallVoice.endsCall("say goodbye to Sam"))
 }
 
 @Test func picturesGiveWayOnASlowConnection() {

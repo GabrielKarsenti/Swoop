@@ -233,7 +233,9 @@ final class Mac {
     // Presses go with the picture.
     case .unpressed: break
     case .trouble(let text): notice = text
-    case .passwordBox(let box): password = PasswordEntry(box)
+    case .passwordBox(let box):
+      notice = nil
+      password = PasswordEntry(box)
     case .passwordSaid(let id, let edits):
       guard let entry = password, entry.box.id == id, !entry.isSending else { break }
       for edit in edits where entry.draft.apply(edit) { typePassword() }
@@ -316,6 +318,7 @@ final class Mac {
       }
       guard !isCalling else { return }
       call = .connecting
+      notice = nil
       isMuted = false
       if link == nil { connect() }
       wait(15)
