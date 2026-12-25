@@ -3,7 +3,7 @@ import Foundation
 /// Swoop's own switches, by the words people use for them. The names match the ones in its window.
 public enum OwnSetting: String, CaseIterable, Sendable {
   case fn, words, polish, names, journal, mic, macMic, mine, streaming, approve, quick, claude, yields, steps, spotlight
-  case finds, looks, sees, pictures, typing, warm, phone
+  case finds, looks, sees, pictures, typing, warm, phone, touch
 
   /// What it does, for Claude.
   public var about: String {
@@ -30,6 +30,7 @@ public enum OwnSetting: String, CaseIterable, Sendable {
     case .typing: "learn from my typing"
     case .warm: "keep models warm"
     case .phone: "let my iPhone and iPad reach this Mac"
+    case .touch: "let me press this Mac's screen from my iPhone and iPad"
     }
   }
   /// How somebody says it after “turn on”. Only clear ones: “turn on the mic” means something else.
@@ -57,6 +58,7 @@ public enum OwnSetting: String, CaseIterable, Sendable {
     case .typing: "learn(?:ing)? from my typing"
     case .warm: "keep(?:ing)? (?:the )?models warm(?: for 10 minutes)?"
     case .phone: "(?:(?:my )?(?:phone|iphone|ipad|iphone and ipad) access|let(?:ting)? my (?:iphone|ipad|iphone and ipad|phone) reach (?:this|my) mac)"
+    case .touch: "(?:(?:screen )?touch(?:ing)?|press(?:ing)?(?: things)?(?: on)?(?: (?:this|my) mac(?: s)?(?: screen)?)?) from my (?:iphone|ipad|phone|iphone and ipad)"
     }
   }
   public init?(name: String) {

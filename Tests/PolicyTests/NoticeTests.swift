@@ -32,6 +32,7 @@ import Testing
     ("Turn off quick actions", .quick, false), ("turn on show my words while I dictate", .words, true),
     ("stop learning from my typing", .typing, false), ("Swoop, turn off auto-approve", .approve, false),
     ("switch my iPhone access off", .phone, false), ("disable continuous listening", .mic, false),
+    ("turn off touch from my iPhone", .touch, false), ("turn on pressing my Mac's screen from my iPad", .touch, true),
     ("turn on dictation cleanup in your settings please", .polish, true), ("stop using Claude", .claude, false),
   ]
   for (said, setting, on) in asks {

@@ -175,7 +175,9 @@ Swoop for iPhone and iPad lets you call your Mac: talk to Swoop, have it do thin
 
 **Call.** Tap the green button, say “Call Swoop” to Siri, or put **Call Mac** on the Action button. On an iPhone it is a real call, with the Dynamic Island and the lock screen. Say “stop” to interrupt, and “goodbye” to hang up. You can also type. If you call from the other device, the call moves there.
 
-**Watch.** Tap **Show Mac Screen**. Turn the iPhone sideways for a full screen and pinch to zoom. The picture needs Screen Recording to be on for Swoop on the Mac. You can watch, not click. Ask Swoop for that.
+**Watch.** Tap **Show Mac Screen**. Turn the iPhone sideways for a full screen. Zoom with the buttons, a pinch or a double tap. The picture needs Screen Recording to be on for Swoop on the Mac.
+
+**Press.** Tap the hand button, then tap the picture, and your Mac is pressed there. When things are too small to hit, the first tap comes closer and the next one presses. Hold for a right click, drag to move around. This is your own finger, so it works on macOS’s pop-ups too, such as **Allow** and **Don’t Allow**. Swoop and Claude can’t use it, and still never answer those pop-ups for you. It is off again each time you close the screen, does nothing while the Mac is locked, and **Press this Mac’s screen from my iPhone and iPad** in Settings turns it off for good.
 
 - **The same rules.** What Swoop may do from a phone is what **Access** allows on the Mac. Where it would ask on the Mac, it asks on the phone, and you answer by voice or button. With **Act without asking or counting down** on, it doesn’t ask there either.
 - **Where it works.** On the same Wi-Fi by itself. Anywhere else, both sides need Tailscale, signed in to the same account. The Mac has to be awake.

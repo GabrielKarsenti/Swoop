@@ -102,6 +102,9 @@ extension AppDelegate {
       Setting(
         id: "phone", group: .mac, title: "Let my iPhone and iPad reach this Mac", note: "Calls, requests and the screen. Only devices you paired get in.",
         can: { phone?.devices.isEmpty == false }, isOn: { phone?.devices.isEmpty == false && phone?.allowed == true }, flip: { phone?.allowed.toggle() }),
+      Setting(
+        id: "touch", group: .mac, title: "Press this Mac’s screen from my iPhone and iPad", note: "Your own taps, on macOS pop-ups too. Swoop and Claude can’t use it.",
+        can: { phone?.devices.isEmpty == false && phone?.allowed == true }, isOn: { phone?.presses == true }, flip: { phone?.presses.toggle() }),
     ]
   }
   var reachLevel: Reach {

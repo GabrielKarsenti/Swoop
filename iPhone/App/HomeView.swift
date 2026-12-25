@@ -13,9 +13,16 @@ struct HomeView: View {
   @State private var draft = ""
   @State private var zoom = ScreenZoom()
   @AppStorage("fillsScreen") private var fillsScreen = false
+  /// Taps press the Mac. Off again each time the screen is, so nobody presses something by accident.
+  @State private var touches = false
   private var isStage: Bool { isExpanded || height == .compact }
   /// Upright, a filled iPhone would show only a slice of the Mac.
   private var canFill: Bool { isStage && (height == .compact || width == .regular) }
+  /// Where the buttons are over the screen.
+  private var margin: UIEdgeInsets {
+    guard isStage else { return .zero }
+    return height == .compact ? UIEdgeInsets(top: 0, left: 64, bottom: 0, right: 64) : UIEdgeInsets(top: 84, left: 0, bottom: 84, right: 0)
+  }
   private var isSide: Bool { !isStage && isWide && width == .regular }
   var body: some View {
     // One layout that changes, so the picture goes on while the device turns.
@@ -26,14 +33,24 @@ struct HomeView: View {
       }
       ScreenPane(
         screen: mac.screen, zoom: zoom, canShow: mac.isConnected, canZoom: isStage || isSide,
-        fills: fillsScreen && canFill, show: mac.showScreen,
+        fills: fillsScreen && canFill, touches: touches && (isStage || isSide), margin: margin, show: mac.showScreen,
         tap: { withAnimation(.smooth) { if isStage { showsControls.toggle() } else { isExpanded = true } } }
       )
       .modifier(Shaped(ratio: isStage ? nil : mac.screen.size.width / mac.screen.size.height))
       // Small corners, so the Mac's own menus aren't cut.
       .clipShape(.rect(cornerRadius: isStage ? 0 : 10, style: .continuous))
       .overlay(alignment: .topTrailing) {
-        if !isStage, mac.screen.phase == .live { HideButton(hide: mac.hideScreen) }
+        if !isStage, !isSide, mac.screen.phase == .live { HideButton(hide: mac.hideScreen) }
+      }
+      .safeAreaInset(edge: .bottom, spacing: 16) {
+        if isSide, mac.screen.phase == .live {
+          HStack(spacing: 12) {
+            TouchToggle(touches: $touches)
+            ZoomButtons(zoom: zoom, isUpright: false)
+            RoundToggle(title: "Full Screen", symbol: "arrow.up.left.and.arrow.down.right", isOn: false) { withAnimation(.smooth) { isExpanded = true } }
+            RoundToggle(title: "Hide Mac Screen", symbol: "xmark", isOn: false, action: mac.hideScreen)
+          }
+        }
       }
       .padding(.horizontal, isStage ? 0 : 16)
       .frame(maxWidth: .infinity, maxHeight: isStage || isSide ? .infinity : nil)
@@ -54,7 +71,7 @@ struct HomeView: View {
     .overlay {
       if isStage {
         Stage(
-          mac: mac, zoom: zoom, isExpanded: $isExpanded, showsControls: $showsControls, fills: $fillsScreen, draft: $draft,
+          mac: mac, zoom: zoom, isExpanded: $isExpanded, showsControls: $showsControls, fills: $fillsScreen, touches: $touches, draft: $draft,
           isSideways: height == .compact, canFill: canFill)
       }
     }
@@ -66,6 +83,7 @@ struct HomeView: View {
     .onChange(of: height == .compact && mac.isConnected, initial: true) { _, looks in
       if looks, mac.screen.phase == .off { mac.showScreen() }
     }
+    .onChange(of: mac.screen.phase == .off) { _, isOff in if isOff { touches = false } }
     .onChange(of: mac.isCalling || mac.screen.phase == .live, initial: true) { _, inUse in
       UIApplication.shared.isIdleTimerDisabled = inUse
     }

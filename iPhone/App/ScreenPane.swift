@@ -23,12 +23,20 @@ struct ScreenPane: View {
   let canShow: Bool
   let canZoom: Bool
   let fills: Bool
+  /// A tap presses the Mac there, instead of showing the buttons.
+  let touches: Bool
+  /// Room for the buttons, so what is at the edge of the Mac can be moved out from under them.
+  let margin: UIEdgeInsets
   let show: () -> Void
   let tap: () -> Void
+  private var press: ((Press) -> Void)? {
+    guard touches else { return nil }
+    return { screen.press($0) }
+  }
   var body: some View {
     ZStack {
       Color(white: canZoom && screen.phase == .live ? 0 : 0.09)
-      ZoomableScreen(canvas: screen.canvas, zoom: zoom, size: screen.size, canZoom: canZoom, fills: fills, tap: tap)
+      ZoomableScreen(canvas: screen.canvas, zoom: zoom, size: screen.size, canZoom: canZoom, fills: fills, margin: margin, press: press, tap: tap)
         .opacity(screen.phase == .live ? 1 : 0)
       if screen.phase != .live {
         ScreenCover(phase: screen.phase, canShow: canShow, show: show)
@@ -77,27 +85,18 @@ private struct ZoomableScreen: UIViewRepresentable {
   let size: CGSize
   let canZoom: Bool
   let fills: Bool
+  let margin: UIEdgeInsets
+  let press: ((Press) -> Void)?
   let tap: () -> Void
-  func makeCoordinator() -> Coordinator { Coordinator() }
   func makeUIView(context: Context) -> Zoomer {
     let zoomer = Zoomer(canvas)
     zoom.zoomer = zoomer
     zoomer.onCloser = { [weak zoom] in zoom?.isCloser = $0 }
-    let once = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.once))
-    let twice = UITapGestureRecognizer(target: zoomer, action: #selector(Zoomer.magnify))
-    twice.numberOfTapsRequired = 2
-    once.require(toFail: twice)
-    zoomer.addGestureRecognizer(once)
-    zoomer.addGestureRecognizer(twice)
     return zoomer
   }
   func updateUIView(_ zoomer: Zoomer, context: Context) {
-    context.coordinator.tap = tap
+    (zoomer.onTap, zoomer.onPress, zoomer.margin) = (tap, press, margin)
     zoomer.show(size, canZoom: canZoom, fills: fills)
-  }
-  final class Coordinator: NSObject {
-    var tap: () -> Void = {}
-    @objc func once() { tap() }
   }
 }
 /// The picture keeps one size and is only scaled. A video layer that changes size while the device
@@ -109,6 +108,19 @@ private final class Zoomer: UIScrollView, UIScrollViewDelegate {
   private var canZoom = false
   private var fills = false
   var onCloser: (Bool) -> Void = { _ in }
+  var onTap: () -> Void = {}
+  /// Set while taps press the Mac.
+  var onPress: ((Press) -> Void)? {
+    didSet {
+      // Two taps are two presses then, and the first one shouldn’t wait for a second.
+      twice.isEnabled = onPress == nil
+      hold.isEnabled = onPress != nil
+    }
+  }
+  var margin = UIEdgeInsets.zero { didSet { if margin != oldValue { center() } } }
+  private let twice = UITapGestureRecognizer()
+  private let hold = UILongPressGestureRecognizer()
+  private let feel = UIImpactFeedbackGenerator(style: .light)
   private var isCloser = false
   /// The scale at which the whole screen just fits.
   private var whole = 1.0
@@ -127,6 +139,13 @@ private final class Zoomer: UIScrollView, UIScrollViewDelegate {
     contentInsetAdjustmentBehavior = .never
     backgroundColor = .black
     addSubview(canvas)
+    let once = UITapGestureRecognizer(target: self, action: #selector(tapped))
+    twice.numberOfTapsRequired = 2
+    twice.addTarget(self, action: #selector(magnify))
+    once.require(toFail: twice)
+    hold.isEnabled = false
+    hold.addTarget(self, action: #selector(held))
+    [once, twice, hold].forEach(addGestureRecognizer)
   }
   required init?(coder: NSCoder) { nil }
 
@@ -170,7 +189,10 @@ private final class Zoomer: UIScrollView, UIScrollViewDelegate {
   }
   /// The scroll view's own zoom animation loses every touch until it ends, on other buttons too.
   private func glide(_ change: @escaping () -> Void) {
-    UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: change)
+    UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+      change()
+      self.settle()
+    }
   }
   /// Told a moment later, because this can happen while SwiftUI is laying out.
   private func tell() {
@@ -179,14 +201,63 @@ private final class Zoomer: UIScrollView, UIScrollViewDelegate {
     isCloser = now
     DispatchQueue.main.async { [weak self] in self?.onCloser(now) }
   }
+  /// In the middle while all of it fits, and with room for the buttons at the edges once it doesn’t.
   private func center() {
-    contentInset = UIEdgeInsets(
-      top: max(0, (bounds.height - contentSize.height) / 2), left: max(0, (bounds.width - contentSize.width) / 2), bottom: 0, right: 0)
+    let safe = window?.safeAreaInsets ?? .zero
+    func sides(_ room: CGFloat, _ size: CGFloat, _ first: CGFloat, _ last: CGFloat) -> (CGFloat, CGFloat) {
+      size <= room + 1 ? ((room - size) / 2, (room - size) / 2) : (first, last)
+    }
+    let (top, bottom) = sides(
+      bounds.height, contentSize.height, margin.top > 0 ? margin.top + safe.top : 0, margin.bottom > 0 ? margin.bottom + safe.bottom : 0)
+    let (left, right) = sides(
+      bounds.width, contentSize.width, margin.left > 0 ? margin.left + safe.left : 0, margin.right > 0 ? margin.right + safe.right : 0)
+    contentInset = UIEdgeInsets(top: top, left: left, bottom: bottom, right: right)
   }
-  @objc func magnify(_ gesture: UITapGestureRecognizer) {
+  /// Back inside the edges, which a finger does by itself and a button doesn’t.
+  private func settle() {
+    func inside(_ at: CGFloat, _ room: CGFloat, _ size: CGFloat, _ first: CGFloat, _ last: CGFloat) -> CGFloat {
+      max(-first, min(at, size - room + last))
+    }
+    contentOffset = CGPoint(
+      x: inside(contentOffset.x, bounds.width, contentSize.width, contentInset.left, contentInset.right),
+      y: inside(contentOffset.y, bounds.height, contentSize.height, contentInset.top, contentInset.bottom))
+  }
+  @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+    guard onPress != nil, canZoom else { return onTap() }
+    // Buttons are smaller than a finger here, so come closer first and press then.
+    if contentSize.width < 1100, zoomScale < maximumZoomScale { bring(gesture.location(in: canvas)) } else { press(gesture, isSecondary: false) }
+  }
+  @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+    if gesture.state == .began { press(gesture, isSecondary: true) }
+  }
+  private func press(_ gesture: UIGestureRecognizer, isSecondary: Bool) {
+    let point = gesture.location(in: canvas)
+    guard let onPress, canvas.bounds.contains(point) else { return }
+    onPress(Press(x: point.x / canvas.bounds.width, y: point.y / canvas.bounds.height, isSecondary: isSecondary))
+    feel.impactOccurred()
+    mark(gesture.location(in: self))
+  }
+  /// Shows where it pressed, because the picture takes a moment to change.
+  private func mark(_ point: CGPoint) {
+    let ring = UIView(frame: CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44))
+    ring.isUserInteractionEnabled = false
+    ring.layer.cornerRadius = 22
+    ring.layer.borderWidth = 2
+    ring.layer.borderColor = UIColor.white.cgColor
+    ring.backgroundColor = UIColor.tintColor.withAlphaComponent(0.35)
+    addSubview(ring)
+    ring.transform = CGAffineTransform(scaleX: 0.4, y: 0.4)
+    UIView.animate(withDuration: 0.45, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+      ring.transform = .identity
+      ring.alpha = 0
+    } completion: { _ in ring.removeFromSuperview() }
+  }
+  @objc private func magnify(_ gesture: UITapGestureRecognizer) {
     guard canZoom else { return }
     guard zoomScale < rest * 1.05 else { return glide { self.setZoomScale(self.rest, animated: false) } }
-    let point = gesture.location(in: canvas)
+    bring(gesture.location(in: canvas))
+  }
+  private func bring(_ point: CGPoint) {
     let scale = whole * 2.6
     let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
     let area = CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height)

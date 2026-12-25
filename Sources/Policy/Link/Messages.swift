@@ -26,8 +26,36 @@ public enum PhoneMessage: Codable, Equatable, Sendable {
   case watch(pixels: Int, display: UInt32?)
   /// The phone can’t show the last picture, so the next one has to stand on its own.
   case redraw
+  /// The person put their own finger on the picture. Only this makes a press, never a request.
+  case press(Press)
   /// The person forgot this Mac on the phone, so the Mac forgets the phone.
   case unpair
+}
+
+/// A place on the picture of the Mac’s screen, from 0 to 1 across and down.
+public struct Press: Codable, Equatable, Sendable {
+  public var x: Double
+  public var y: Double
+  /// The right mouse button, for a finger that stays down.
+  public var isSecondary: Bool
+  public init(x: Double, y: Double, isSecondary: Bool = false) { (self.x, self.y, self.isSecondary) = (x, y, isSecondary) }
+  /// Where that is on the display the picture shows. Nothing outside of it can be pressed.
+  public func point(on display: CGRect) -> CGPoint? {
+    guard x.isFinite, y.isFinite, (0...1).contains(x), (0...1).contains(y), display.width > 1, display.height > 1 else { return nil }
+    return CGPoint(x: display.minX + min(x * display.width, display.width - 1), y: display.minY + min(y * display.height, display.height - 1))
+  }
+}
+/// Tells one press from a double press, like the Mac does for its own mouse.
+public struct PressCount: Sendable {
+  private var last: (point: CGPoint, time: Double, count: Int)?
+  public init() {}
+  public mutating func add(_ point: CGPoint, at time: Double, within interval: Double) -> Int {
+    var count = 1
+    // A finger doesn’t land on the same spot twice.
+    if let last, time - last.time <= interval, hypot(point.x - last.point.x, point.y - last.point.y) < 12, last.count < 3 { count = last.count + 1 }
+    last = (point, time, count)
+    return count
+  }
 }
 
 /// The iPhone or iPad that is asking.
@@ -48,6 +76,8 @@ public enum MacMessage: Codable, Equatable, Sendable {
   case ended(String)
   /// Something didn’t work, in words for the person.
   case trouble(String)
+  /// A press that wasn’t made, and why. The picture goes on.
+  case unpressed(String)
 }
 
 public struct Welcome: Codable, Equatable, Sendable {

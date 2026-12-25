@@ -206,3 +206,24 @@ private final class Once: @unchecked Sendable {
     }
   }
 }
+
+@Test func aPressStaysOnTheDisplayThatIsShown() throws {
+  let second = CGRect(x: -1920, y: 200, width: 1920, height: 1080)
+  #expect(Press(x: 0.5, y: 0.5).point(on: second) == CGPoint(x: -960, y: 740))
+  #expect(Press(x: 0, y: 0).point(on: second) == CGPoint(x: -1920, y: 200))
+  // The last pixel, not the first one of the display next to it.
+  #expect(Press(x: 1, y: 1).point(on: second) == CGPoint(x: -1, y: 1279))
+  for bad in [Press(x: -0.01, y: 0.5), Press(x: 0.5, y: 1.2), Press(x: .nan, y: 0), Press(x: .infinity, y: 0)] { #expect(bad.point(on: second) == nil) }
+  #expect(Press(x: 0.5, y: 0.5).point(on: .zero) == nil)
+  let sent = PhoneMessage.press(Press(x: 0.25, y: 0.75, isSecondary: true))
+  #expect(try Packet(sent).fromPhone == sent)
+}
+
+@Test func twoQuickPressesAreADoublePress() {
+  var presses = PressCount()
+  let spot = CGPoint(x: 100, y: 100)
+  #expect(presses.add(spot, at: 1, within: 0.5) == 1 && presses.add(CGPoint(x: 104, y: 97), at: 1.3, within: 0.5) == 2)
+  #expect(presses.add(spot, at: 3, within: 0.5) == 1)
+  // Zooming in and then pressing another button isn't one.
+  #expect(presses.add(CGPoint(x: 160, y: 100), at: 3.2, within: 0.5) == 1)
+}

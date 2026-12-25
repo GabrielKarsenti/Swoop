@@ -74,6 +74,7 @@ final class Mac {
     pairing = Keychain.load()
     name = pairing?.mac ?? ""
     if pairing != nil { phase = .looking }
+    screen.onNotice = { [weak self] in self?.notice = $0 }
     phone.onAudio = { [weak self] on in self?.sound(on) }
     phone.onMute = { [weak self] on in
       self?.isMuted = on
@@ -223,6 +224,8 @@ final class Mac {
     case .ended(let why):
       if !why.isEmpty { notice = why }
       phone.dropped(.remoteEnded)
+    // Presses go with the picture.
+    case .unpressed: break
     case .trouble(let text): notice = text
     case .welcome, nil: break
     }

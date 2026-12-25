@@ -7,14 +7,15 @@ struct Stage: View {
   @Binding var isExpanded: Bool
   @Binding var showsControls: Bool
   @Binding var fills: Bool
+  @Binding var touches: Bool
   @Binding var draft: String
   /// An iPhone on its side. The Mac leaves room left and right, so the controls go there.
   let isSideways: Bool
   let canFill: Bool
   @State private var isTyping = false
   private var isLive: Bool { mac.screen.phase == .live }
-  /// Beside the picture they are in nobody's way.
-  private var stays: Bool { isSideways && !zoom.isCloser }
+  /// Beside the picture they are in nobody's way, and a tap that presses the Mac can't bring them back.
+  private var stays: Bool { touches || isSideways && !zoom.isCloser }
   var body: some View {
     ZStack {
       if !isTyping, showsControls || !isLive {
@@ -25,6 +26,7 @@ struct Stage: View {
                 if isLive {
                   if canFill { FillToggle(fills: $fills) }
                   Spacer()
+                  TouchToggle(touches: $touches)
                   ZoomButtons(zoom: zoom, isUpright: true)
                 }
               }
@@ -41,6 +43,7 @@ struct Stage: View {
                 RoundToggle(title: "Close", symbol: "xmark", isOn: false) { isExpanded = false }
                 Spacer()
                 if isLive {
+                  TouchToggle(touches: $touches)
                   if canFill { FillToggle(fills: $fills) }
                   ZoomButtons(zoom: zoom, isUpright: false)
                 }
@@ -126,7 +129,15 @@ private struct FillToggle: View {
     ) { fills.toggle() }
   }
 }
-private struct ZoomButtons: View {
+/// While it is on, a tap on the picture presses the Mac there.
+struct TouchToggle: View {
+  @Binding var touches: Bool
+  var body: some View {
+    RoundToggle(title: "Press the Mac", symbol: touches ? "hand.tap.fill" : "hand.tap", isOn: touches) { touches.toggle() }
+      .accessibilityHint("Taps on the picture press your Mac. Hold for a right click.")
+  }
+}
+struct ZoomButtons: View {
   let zoom: ScreenZoom
   let isUpright: Bool
   var body: some View {

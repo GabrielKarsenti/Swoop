@@ -60,6 +60,14 @@ final class PhoneLink {
       onChange()
     }
   }
+  /// The paired devices may press what they see on the screen.
+  var presses: Bool {
+    get { !session.preferences.bool(forKey: "touchOff") }
+    set {
+      session.preferences.set(!newValue, forKey: "touchOff")
+      onChange()
+    }
+  }
   private var talks: [Guest] { guests.values.filter { $0.channel == .talk && $0.renewed == nil } }
   var watching: Bool { guests.values.contains { $0.cast != nil } }
   func isConnected(_ id: PairedDevice.ID) -> Bool { talks.contains { $0.pairing.name == id } }
@@ -205,6 +213,7 @@ final class PhoneLink {
       switch message {
       case .watch(let pixels, let display): show(guest, pixels, display)
       case .redraw: guest.cast?.redraw()
+      case .press(let press): self.press(press, guest)
       default: break
       }
       return
@@ -222,7 +231,7 @@ final class PhoneLink {
     case .stop: stop()
     case .answer(let id, let yes): answer(id, yes, guest)
     case .unpair: forget(guest.pairing.name)
-    case .hello, .watch, .redraw: break
+    case .hello, .watch, .redraw, .press: break
     }
   }
   private func greet(_ guest: Guest, _ version: Int, _ device: Device, _ channel: PhoneMessage.Channel) {
@@ -309,7 +318,7 @@ final class PhoneLink {
     }
   }
   /// The display may be asleep, and macOS only wakes it for a person.
-  private func wake() {
+  func wake() {
     var id = IOPMAssertionID(0)
     IOPMAssertionDeclareUserActivity("An iPhone or iPad is using Swoop" as CFString, kIOPMUserActiveRemote, &id)
   }
@@ -540,6 +549,9 @@ final class Guest {
   var aloud = true
   var channel: PhoneMessage.Channel?
   var cast: ScreenCast?
+  var presses = PressCount()
+  /// Presses go one after the other.
+  var pressing: Task<Void, Never>?
   var onPacket: (Packet) -> Void = { _ in }
   var onEnd: () -> Void = {}
   private var reader = PacketReader()

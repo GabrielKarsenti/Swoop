@@ -27,6 +27,8 @@ final class ScreenCast: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
   @MainActor var onEnd: (String) -> Void = { _ in }
   @MainActor private var apps: NSObjectProtocol?
   @MainActor private var generation = 0
+  /// The display the phone sees.
+  @MainActor private(set) var display: CGDirectDisplayID?
 
   init(_ connection: NWConnection) { self.connection = connection }
 
@@ -68,6 +70,7 @@ final class ScreenCast: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
     }
     try await stream.startCapture()
     guard turn == generation else { return }
+    self.display = display.displayID
     // A password app that opens later stays out too.
     if let apps { NSWorkspace.shared.notificationCenter.removeObserver(apps) }
     apps = NSWorkspace.shared.notificationCenter.addObserver(
@@ -91,6 +94,7 @@ final class ScreenCast: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked S
   @MainActor
   func stop() {
     generation += 1
+    display = nil
     if let apps { NSWorkspace.shared.notificationCenter.removeObserver(apps) }
     apps = nil
     Task { await end() }

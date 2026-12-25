@@ -14,6 +14,9 @@ final class ScreenFeed {
   @ObservationIgnored let canvas = ScreenCanvas()
   @ObservationIgnored private var job: Task<Void, Never>?
   @ObservationIgnored private(set) var pictures = 0
+  @ObservationIgnored private var wire: Wire?
+  /// Says why a press wasn’t made.
+  @ObservationIgnored var onNotice: (String) -> Void = { _ in }
 
   func start(_ pairing: Pairing, as device: Device, display: UInt32?) {
     job?.cancel()
@@ -45,9 +48,18 @@ final class ScreenFeed {
     phase = .off
     canvas.clear()
   }
+  /// Only on a picture that is live, so nobody presses what isn’t there any more.
+  func press(_ press: Press) {
+    guard phase == .live else { return }
+    wire?.send(.press(press))
+  }
   private func watch(_ pairing: Pairing, _ device: Device, _ display: UInt32?, onLive: () -> Void) async throws {
     let (wire, _) = try await Wire.connect(pairing, .screen, as: device)
-    defer { wire.close() }
+    self.wire = wire
+    defer {
+      wire.close()
+      if self.wire === wire { self.wire = nil }
+    }
     let painter = Painter(canvas.renderer) { wire.send(.redraw) }
     // Sharp enough to zoom in, and lighter where data costs money.
     wire.send(.watch(pixels: wire.isExpensive ? 1600 : 3024, display: display))
@@ -76,6 +88,8 @@ final class ScreenFeed {
           }
         } else if case .trouble(let text) = packet.fromMac {
           throw Trouble(text)
+        } else if case .unpressed(let why) = packet.fromMac {
+          onNotice(why)
         }
       }
     } onCancel: {
