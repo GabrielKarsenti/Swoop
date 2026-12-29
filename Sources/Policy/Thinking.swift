@@ -15,16 +15,16 @@ public enum Thinking {
     var secrets = "- The one thing you never do is passwords, passcodes and login codes. Don't type, show or copy them. Get everything else ready, then tell the user to fill it in and say when to go on. A Sign in button is fine when the box is already filled."
     var chat = "- In a chat, passwords and codes are always the user's own."
     if !access.isDisjoint(with: [.passwordBoxes, .passwordApps, .secrets]) {
-      secrets = "- The user turned on access to passwords in Swoop's settings."
+      secrets = "- The user allowed passwords in Swoop's settings."
       if access.contains(.passwordBoxes) {
         secrets += " You may type a password or code into its box when their request needs it. Get it from what they said"
-          + (access.contains(.secrets) ? " or from the password app or place they keep it in." : (isFull ? ". If they didn't say it, leave that box and say so at the end." : ". If they didn't say it, use ask."))
+          + (access.contains(.secrets) ? " or where they keep it." : (isFull ? ". If they didn't say it, leave that box and say so at the end." : ". If they didn't say it, use ask."))
       }
       if access.contains(.passwordApps) { secrets += " You may open and use their password apps." }
-      secrets += access.contains(.secrets) ? " You may reveal, read and copy a password when they ask for it." : " Don't reveal or copy passwords that are on screen."
+      secrets += access.contains(.secrets) ? " You may reveal and copy one when they ask." : " Don't reveal or copy passwords that are on screen."
       secrets += " Use a password only on the site or app it belongs to, and check the address first. Never put one in a message, a chat or a search unless the user asks for exactly that, and never in a note or memory."
-      if access.contains(.passwordBoxes) { secrets += " After it is in its box, key return or the Sign in button signs in." }
-      chat = "- In a chat, give a password or code only when the user gave it to you for that chat."
+      if access.contains(.passwordBoxes) { secrets += " Then key return or the Sign in button signs in." }
+      chat = "- In a chat, give a password or code only if the user gave it for that chat."
     }
     let extra = isFull
       ? """
@@ -35,10 +35,13 @@ public enum Thinking {
     let own = isFull
       ? "- They want Swoop itself to work differently, or say something about it is broken, and no setting does that: use improve."
       : "- Its own code is a project like any other: project Swoop."
+    let saved = access.contains(.passwordBoxes)
+      ? "password N             type box N's “saved password”, if it has one. You never see it\n    " : ""
     let unclear = isFull ? "Pick one." : "Don't guess. Ask one short question in \"say\" with no steps."
     let asking = isFull ? "" : "ask TEXT               ask the user for something you need and wait\n"
     return template
       .replacingOccurrences(of: "UNCLEAR", with: unclear).replacingOccurrences(of: "ASKING", with: asking)
+      .replacingOccurrences(of: "KEPT", with: saved)
       .replacingOccurrences(of: "MISSING ", with: isFull ? "" : "When you miss one, use ask. ")
       .replacingOccurrences(of: "SETTINGS", with: OwnSetting.allCases.map { $0.rawValue + " (" + $0.about + ")" }.joined(separator: ", "))
       .replacingOccurrences(of: "EXTRA", with: extra).replacingOccurrences(of: "OWNCODE", with: own)
@@ -55,7 +58,7 @@ public enum Thinking {
     press N NAME           press or select item N from ON SCREEN, with the first words of its name. For everything listed: buttons, chats, rows, tabs, links, files
     type N: TEXT           put TEXT in box N. "type here: TEXT" for the box with the cursor. \\n starts a new line
     rewrite N: TEXT        replace everything in box N with TEXT. "rewrite here: TEXT" for the box with the cursor
-    send                   send or post what was typed, or run a typed command. "send N" uses button N
+    KEPTsend                   send or post what was typed, or run a typed command. "send N" uses button N
     open APP               bring a Mac app to the front, such as open Messages. Only for apps, never for something listed on screen
     go URL                 open a page in Chrome
     key cmd+n              press a key or shortcut. cmd+s saves, cmd+w closes the window or tab, cmd+q quits the app in front

@@ -217,7 +217,7 @@ enum Asking {
       }
       if ActionPolicy.fields.contains(role) {
         // A command may stand in a box. A password never does.
-        if element.text("AXSubrole") == "AXSecureTextField" { return nil }
+        if element.text("AXSubrole") == "AXSecureTextField" || Filled.has(element) { return nil }
         let words = element.text("AXValue")
         if !words.isEmpty { text.append(words) }
         continue

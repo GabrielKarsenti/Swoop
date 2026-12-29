@@ -88,6 +88,20 @@ func login() -> String {
     <title>Sign in</title><main><h1>Library account</h1><form onsubmit="event.preventDefault();document.title=document.getElementById('p').value?'Signed in':'Password missing'"><p><input aria-label="Email" value="reader@example.com"></p><p><input id=p type=password aria-label="Password"></p><button>Sign in</button> <a href='#f'>Forgot password?</a></form></main>
     """
 }
+/// Sign-in pages that say what they got. “/show” shows the password, “/away” moves on while it is typed and “/frame” has
+/// the box on somebody else's page.
+func bank(_ url: URL) -> String {
+  let away = "if(value.length>=20)document.getElementById('note').focus()"
+  let form = """
+    <form onsubmit="event.preventDefault();const v=p.value;document.title=v=='tulip-42'?'Signed in':v?'Wrong password '+v.length:'Password missing'"><p><input id=p type=password aria-label="Password" oninput="\(url.path.hasPrefix("/away") ? away : "")"></p>
+    <p><button type=button onclick="p.type=p.type=='text'?'password':'text';document.title='Shown'">Show password</button> <button>Sign in</button></p></form>
+    """
+  let inside = "data:text/html,<input id=p type=password aria-label=Password>"
+  return style + """
+    <title>Bank</title><main><h1>Your bank</h1>\(url.path.hasPrefix("/frame") ? "<iframe width=400 height=120 src=\"" + inside + "\"></iframe>" : form)
+    <p><input id=note aria-label="Note" oninput="document.title='LEAK '+value.length"></p></main>
+    """
+}
 func terms() -> String {
   style + """
     <title>Tools</title><main><h1>Tools</h1><button onclick="document.title='Calendar tool'">Calendar tool</button><button onclick="document.title='Map tool'">Map tool</button></main>
@@ -177,6 +191,7 @@ func page(_ url: URL) -> String {
   if place.hasPrefix("shop.example.com") { return shop() }
   if place.hasPrefix("notes.example.com") { return notes() }
   if place.hasPrefix("login.example.com") { return login() }
+  if place.hasPrefix("bank.example.com") { return bank(url) }
   if place.hasPrefix("tools.example.com") { return terms() }
   if place.hasPrefix("export.example.com") {
     // Counts up for a while. “/bar” only moves a drawing, without any words.

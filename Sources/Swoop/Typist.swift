@@ -16,6 +16,7 @@ final class Typist {
   private var current = ""
   private var held = ""
   private var confirmed = false
+  private var stays: (() throws -> Void)?
   var waiting: Bool { !held.isEmpty }
   /// The text right before the cursor.
   var before: String? { field.before(60) }
@@ -171,15 +172,18 @@ final class Typist {
   }
 
   /// Put a password in place of what is in a protected box, exactly as it is. False when the box shows
-  /// another number of characters. Nothing is remembered.
-  func fill(_ text: String) async throws -> Bool {
+  /// another number of characters. Nothing is remembered. `stays` throws once it doesn't belong there any more.
+  func fill(_ text: String, while stays: (() throws -> Void)? = nil) async throws -> Bool {
     guard ActionPolicy.clean(text) else { throw Problem("I only type plain words.") }
+    self.stays = stays
+    defer { self.stays = nil }
     guard try ready(), field.protectedField else { throw Problem("The password box isn’t in front any more.") }
     if field.length != 0 {
       post(key: CGKeyCode(kVK_ANSI_A), flags: .maskCommand)
       try await Task.sleep(for: .milliseconds(90))
       guard try ready(), field.protectedField else { throw Problem("The password box isn’t in front any more.") }
     }
+    try stays?()
     try await insert(text)
     for _ in 0..<15 {
       guard let length = field.length else { return true }
@@ -279,6 +283,7 @@ final class Typist {
   /// On a busy Mac an app can take two quick bursts in the wrong order, so each one has to show up
   /// before the next goes out. An app that doesn't say how much text it holds gets a short pause.
   private func burst(_ units: [UniChar]) async throws {
+    try stays?()
     let size = silent < 2 ? field.length : nil
     post(characters: units)
     guard let size else { return try await Task.sleep(for: .milliseconds(12)) }

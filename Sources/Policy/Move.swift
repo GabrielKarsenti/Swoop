@@ -11,6 +11,8 @@ public enum Move: Equatable, Sendable {
   /// A place in the picture, from 0 to 1000, and what is there.
   case point(Double, Double, String)
   case type(String, into: Int?)
+  /// Type a password the user saved in Swoop's settings. Only its name goes back and forth, never the password.
+  case password(Int?, String)
   /// Replace everything in a box, such as a draft the user wants changed.
   case rewrite(String, into: Int?)
   /// Save how the user likes things done.
@@ -137,6 +139,12 @@ public enum Move: Equatable, Sendable {
       guard !text.isEmpty, place == "here" || place.isEmpty || Int(place) != nil else { return nil }
       if verb == "rewrite" { return .rewrite(text, into: Int(place)) }
       return verb == "chat" ? .chat(text, into: Int(place)) : .type(text, into: Int(place))
+    case "password", "password:":
+      // “password 4” or “password 4 GitHub”. Anything longer may be a password itself.
+      let words = rest.split(separator: " ").map(String.init)
+      let n = words.first.flatMap { Int($0) }
+      let name = words.dropFirst(n != nil || words.first == "here" ? 1 : 0).joined(separator: " ")
+      return name.count > SavedPassword.longestName ? nil : .password(n, name)
     case "listen": return .listen(Int(rest))
     case "key": return Key(rest).map { .key($0) }
     case "menu":

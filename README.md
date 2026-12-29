@@ -134,6 +134,7 @@ Start in **Auto**. These are command examples. App support depends on the curren
 | “What have you learned?”, “Forget that” | Show what is saved, or remove the last thing saved. |
 | “Press Pause in Spotify in the background” | Press one button in an app that stays behind the others. The pointer, the keyboard and the front window don’t move. Swoop says what it saw change. |
 | “Type … in the password box and press sign in” | Fill in a password box, once **Type in password boxes** is on under **Access**. It shows only dots and never uses an ordinary text box. “Sign me in, my password is …” fills it in and signs in. |
+| “Type my password”, “Type my GitHub password and press Sign in” | Type a password you saved under **Settings**, only on its own site or in its own app. See [Saved passwords](#saved-passwords). |
 | “Ask how does a heat pump work?” | Send a question to the model on this Mac. Use Ask to keep every request conversational. |
 
 **Modes** are available from the right-click menu. Auto handles commands and questions. Ask answers locally. Guide only highlights. Assist tries to match unmatched requests to labeled controls. Steps can ask Qwen to select a next action from the available list. A sequence supports up to 12 actions. The planner rechecks the window after each step and stops on repeated suggestions. Model-selected steps follow the same auto-approval setting as other supported actions. A press or scroll reports delivery, which does not establish the intended result. A press in the background also looks at the window again and says whether anything changed. Stop prevents future steps and cannot undo work already performed.
@@ -493,13 +494,27 @@ When one can’t be reached in the middle of a request, the next one goes on fro
 - **Limits on Claude.** The tool runs with all its abilities off, so it can only send words back. Text on a page is treated as information, not instructions. Swoop applies its own rules to every step: only sites you name, well-known ones, links on the page or ones in your memory; never a password or code; and nothing that is hard to take back, such as sending, deleting, buying or installing, unless your own words asked for it, before or after. **Access** can lift those last two. Messages in a live chat you asked for are the exception. See **What counts as your yes**.
 - **Turning it off** keeps every request on this Mac, apart from pages you open and searches.
 
+## Saved passwords
+
+Open Swoop, go to **Settings** and click **Add…** under **Saved passwords**. Give the password a name, pick the website or app it belongs to and enter it in the hidden field. **Replace…** and **Delete…** are next to each one.
+
+Then open the sign-in page and say “Type my password”. With more than one for the same site, say its name. **Type in password boxes** has to be on under **Access**. If it isn’t, **Turn On…** is in the same place.
+
+- **Where it is kept.** In this Mac’s login keychain and nowhere else. Swoop can’t show it to you again. macOS asks you before another app may read it.
+- **Which sites.** Only the exact address you entered, over https. “www.” doesn’t matter, but `gist.github.com` isn’t `github.com`. The browser says what the address is, never the page. Swoop also checks that it is a real browser, and that the box isn’t on someone else’s page inside or around the site.
+- **Which apps.** Only the app you picked, going by its signature. A sign-in page of a website inside an app doesn’t count.
+- **After an update.** If a browser or app was updated while it was open, macOS can’t vouch for the copy that is still running. Swoop then asks you to quit it and open it again.
+- **Which boxes.** Only boxes that macOS itself hides, never its own password windows. Swoop checks all of this again while it types, and stops when something changed.
+- **Who sees it.** Nobody. Claude, ChatGPT and the model on this Mac only learn that a password is saved for a box. It isn’t in the history, the logs, the memory or a chat. After you press “Show password”, Swoop takes no pictures of that window and doesn’t read that box.
+- **What it can’t stop.** The site or app itself gets the password, as when you type it. So does anything on the Mac that you let watch the keyboard or the screen.
+
 ## Controls and privacy
 
 - **Access** sets how much Swoop may do. **Careful** asks before each step. **Standard** asks before steps that are hard to undo, unless you asked for them. **Full access** turns everything on. Or mix your own from six switches, each of which says what it exposes before it turns on:
 
   | Switch | What it allows |
   | --- | --- |
-  | Type in password boxes | Fill in passwords and codes you give it, in real password boxes only |
+  | Type in password boxes | Fill in passwords and codes you give it and the ones you saved, in real password boxes only |
   | Work in password apps | Open and use password managers and Keychain Access. For harder requests, what they show goes to Claude |
   | Read passwords on screen | Reveal, read and copy them. For harder requests they go to Claude |
   | Act without asking or counting down | Send, delete, buy and pay at once |

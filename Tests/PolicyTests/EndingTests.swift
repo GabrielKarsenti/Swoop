@@ -5,6 +5,8 @@ import Testing
 
 private final class Child: @unchecked Sendable {
   let process = Process()
+  /// How long the last step took. Waiting for this test's turn among hundreds of others doesn't count.
+  private(set) var took = 0.0
   init(_ script: String) {
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     process.arguments = ["-c", script]
@@ -13,7 +15,9 @@ private final class Child: @unchecked Sendable {
   func on(_ step: @escaping @Sendable (Process) -> Void) async {
     await withCheckedContinuation { next in
       Thread {
+        let start = ProcessInfo.processInfo.systemUptime
         step(self.process)
+        self.took = ProcessInfo.processInfo.systemUptime - start
         next.resume()
       }.start()
     }
@@ -25,10 +29,9 @@ private final class Child: @unchecked Sendable {
     let child = Child("exec sleep 30")
     await child.on { try? $0.run() }
     #expect(child.process.isRunning)
-    let start = Date()
     await child.on { $0.end() }
     #expect(!child.process.isRunning)
-    #expect(Date().timeIntervalSince(start) < 3)
+    #expect(child.took < 3)
   }
 }
 

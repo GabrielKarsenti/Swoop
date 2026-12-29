@@ -142,6 +142,13 @@ public struct Dictation: Equatable, Sendable {
       return literal.contains(verb) ? .done(opened, nil) : .none
     }
     guard n < words.count else { return open() }
+    if literal.contains(verb) {
+      switch SavedPassword.start(Array(words[n...]), ended: ended) {
+      case .yes: return .none
+      case .maybe: return .partial
+      case .no: break
+      }
+    }
 
     // “write into the prompt (box) …”
     if places.contains(words[n]) {

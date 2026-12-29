@@ -139,6 +139,11 @@ enum HubCheck {
     if !empty { try fill(app) }
     defer { try? FileManager.default.removeItem(at: ChatBook.sample) }
     let model = HubModel(app)
+    model.use(
+      empty ? [] : [
+        SavedPassword(name: "GitHub", place: .site("github.com")),
+        SavedPassword(name: "Library", place: .app(bundle: "local.library", name: "Library Reader", signature: "")),
+      ], mayType: !empty)
     let hub = HubWindow(model)
     hub.window.setFrameAutosaveName("")
     hub.window.setContentSize(NSSize(width: 900, height: 640))
@@ -164,6 +169,13 @@ enum HubCheck {
         }
         let name = "window-" + page.rawValue + (look == .aqua ? "" : "-dark") + (empty ? "-empty" : "") + ".png"
         try await shoot(hub.window, folder.appendingPathComponent(name))
+        if page == .settings, !empty {
+          model.entry = PasswordEntry()
+          try await Task.sleep(for: .milliseconds(700))
+          if let sheet = hub.window.attachedSheet { try await shoot(sheet, folder.appendingPathComponent("password-" + name)) }
+          model.entry = nil
+          try await Task.sleep(for: .milliseconds(500))
+        }
       }
     }
     // A picture of the end of the page, when it is longer than the window.

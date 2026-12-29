@@ -6,7 +6,7 @@ import ScreenCaptureKit
 enum Shot {
   /// A window of this app, also when it is behind others. No other window is in the picture.
   static func window(_ pid: pid_t, at frame: CGRect) async -> Data? {
-    guard CGPreflightScreenCaptureAccess(),
+    guard CGPreflightScreenCaptureAccess(), !Filled.isShown(in: pid),
       let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     else { return nil }
     let own = content.windows.filter { $0.owningApplication?.processID == pid && $0.frame.width > 40 }
@@ -20,7 +20,7 @@ enum Shot {
   /// Every display, without password apps or Swoop itself, and the windows in front-to-back order.
   /// `frames` is where each display lies, so a spot in its picture can be found again.
   static func desktop() async -> (pictures: [(name: String, jpeg: Data)], windows: [String], frames: [CGRect]) {
-    guard CGPreflightScreenCaptureAccess(),
+    guard CGPreflightScreenCaptureAccess(), !Filled.isShown(),
       let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     else { return ([], [], []) }
     let hidden = content.applications.filter {

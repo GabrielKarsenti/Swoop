@@ -34,6 +34,7 @@ struct ScreenImage {
     guard CGPreflightScreenCaptureAccess() else {
       throw Problem("Enable Screen Recording in Permissions to share a single window.")
     }
+    guard !Filled.isShown(in: target.pid) else { throw Problem("Your password can be read in this window right now, so I didn’t take a picture. Hide it first.") }
     try Task.checkCancellation()
     let focused = AXIsProcessTrusted() ? try target.window() : nil
     if let pinned {

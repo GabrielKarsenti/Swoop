@@ -511,6 +511,7 @@ private struct SettingsPage: View {
           Text("Drag it anywhere, and it stays there. It starts at the bottom of the screen.")
         }
       }
+      PasswordSection(model: model)
       PhoneSection(phone: model.phone, pair: model.pairPhone, forget: model.forgetPhone)
       ForEach(model.groups, id: \.group) { entry in
         Section(entry.group.rawValue) {

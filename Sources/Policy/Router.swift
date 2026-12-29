@@ -16,6 +16,8 @@ public enum Intent: Equatable, Sendable {
   case plan(String)
   /// Find the text box, then type these exact words. Empty while the user is still talking.
   case write(String, field: String?)
+  /// Type a password the person saved, called this. Empty for the one that belongs to the page or app in front.
+  case password(String)
   /// Come up with the text on this Mac, then put it in the box.
   case draft(String, field: String?)
   case bookmark(String)
@@ -225,6 +227,7 @@ public enum Router {
     if let layout = try layout(text) { return layout }
     if !consumesTail(text), let quiet = Backstage.parse(text) { return [.backstage(quiet)] }
     if let bookmark = bookmark(text) { return [bookmark] }
+    if let steps = try password(text, spoken: spoken) { return steps }
     if let fill = Access.fill(text) {
       return [.write(fill.words, field: Access.box)] + (fill.rest.isEmpty ? [] : try route(fill.rest, spoken: spoken))
     }
@@ -264,6 +267,23 @@ public enum Router {
     return intents + [last]
   }
 
+  /// “Open github.com, type my GitHub password and press Sign in”. These are never words to type.
+  private static func password(_ text: String, spoken: Bool) throws -> [Intent]? {
+    func steps(_ wish: SavedPassword.Wish) throws -> [Intent] {
+      [.password(wish.name)] + (wish.rest.isEmpty ? [] : try route(wish.rest, spoken: spoken))
+    }
+    if let wish = SavedPassword.wish(text) { return try steps(wish) }
+    // What comes before it may be words to type itself, and those keep the rest.
+    guard text.lowercased().contains("password"), !consumesTail(text), Access.fill(text) == nil,
+      Dictation.match(text.split(separator: " ").map(String.init), ended: true) == .none
+    else { return nil }
+    for joint in chain.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+      guard let cut = Range(joint.range, in: text), let wish = SavedPassword.wish(String(text[cut.upperBound...])) else { continue }
+      let before = try route(String(text[..<cut.lowerBound]), spoken: spoken)
+      return leads(before) ? before + (try steps(wish)) : nil
+    }
+    return nil
+  }
   /// “write a prompt that says …” names its box. Plain “type …” keeps using the current one.
   private static func dictated(_ text: String, spoken: Bool) throws -> [Intent]? {
     let words = text.split(separator: " ").map(String.init)

@@ -16,6 +16,8 @@ struct Proposal {
   /// The text box to type in, and the words when they are already known.
   var box: Found? = nil
   var words = ""
+  /// A saved password to type there. This is its name and place, and the password stays in the Keychain until then.
+  var saved: SavedPassword? = nil
   /// The words take the place of everything in the box.
   var replaces = false
   /// What the user called this control, so its place can be remembered.

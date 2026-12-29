@@ -365,6 +365,8 @@ extension Session {
     case .toDo(let item): return "todo " + (item.title.isEmpty ? item.file ?? "" : item.title)
     case .type(_, let n): return "type " + (n.map(String.init) ?? "here")
     case .rewrite(_, let n): return "rewrite " + (n.map(String.init) ?? "here")
+    // What comes after it should be a name, but only the model knows what it wrote there.
+    case .password(let n, _): return "password " + (n.map(String.init) ?? "here")
     case .learn: return "learn"
     case .key(let key): return "key " + key.title
     case .open(let name): return "open " + name
@@ -876,6 +878,7 @@ extension Session {
       try own(onSetting?(setting, on), pursuit)
       return nil
     case .run(let command):
+      guard !SavedPassword.isReached(by: command) else { throw Problem("Saved passwords stay in the Keychain. Use password N to have one typed in its box.") }
       try await runs(command, pursuit, id: id)
       return nil
     case .improve(let wish):
@@ -1000,6 +1003,11 @@ extension Session {
         return try typing(words, in: found, view, current)
       }
       return try await box(nil, words: words, current: current, id: id)
+    case .password(let n, let name):
+      let current = try front()
+      guard let n else { return try await saved(name, in: current, id: id) }
+      let (found, view) = try item(n)
+      return try saved(name, in: found, view)
     case .listen(let n):
       let current = try front()
       openPrompt = Consent.sendsPrompt(pursuit.said)
@@ -1400,7 +1408,7 @@ extension Session {
       let place = kind == "box" ? " \(Int(entry.rect.minX)) \(Int(entry.rect.minY))" : ""
       guard seen.insert(line.drop { $0 != " " }.description + place).inserted else { continue }
       if kind == "box" {
-        if Access.allows(.passwordBoxes), entry.element.protectedField { line += " · password box" }
+        if Access.allows(.passwordBoxes), entry.element.protectedField { line += " · password box" + SavedPassword.note(saved(for: entry.element, in: current)) }
         if let focus, CFEqual(focus, entry.element) {
           line += " · cursor is here"
           if let length = entry.element.length, length > 1, let cursor = entry.element.value("AXSelectedTextRange", .cfRange, CFRange()), cursor.length == 0 {

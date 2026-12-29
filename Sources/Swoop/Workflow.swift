@@ -686,7 +686,9 @@ extension Session {
       default: break
       }
     }
-    if case .dictate = request.action, let box = request.box, let state = request.state {
+    if let saved = request.saved, let box = request.box, let state = request.state {
+      outcome = try await fill(saved, in: box, state)
+    } else if case .dictate = request.action, let box = request.box, let state = request.state {
       let typist = Typist(
         state.target, field: state.target.app.element("AXFocusedUIElement") ?? box.element,
         label: box.info.label)
@@ -967,6 +969,7 @@ extension Session {
         throw Problem("Use a single line of up to 1,200 characters.")
       }
       return try await box(field, words: words, current: current, id: id)
+    case .password(let name): return try await saved(name, in: current, id: id)
     case .guide(let text):
       if share || live {
         try await guide(text, current: current, id: id)

@@ -86,6 +86,8 @@
       var limit: Double?
       /// What is turned on under Access, as a number. Off when missing.
       var access: Int?
+      /// Made-up passwords that are saved for this step, by name with their site. Each one is “tulip-42”.
+      var saved: [String: String]?
       /// Put this in the box first, and select it.
       var box: String?
       var select: Bool?
@@ -225,6 +227,8 @@
     }
     /// Puts the clipboard back after a dictation step, also when the lab is cut short.
     @MainActor static var putBack: (() -> Void)?
+    /// The made-up passwords a step saved.
+    static func forgetPasswords() { PasswordStore.own.list().forEach { try? PasswordStore.own.delete($0.id) } }
     static func samples(_ step: Step) throws -> [Float] {
       let file = try AVAudioFile(forReading: URL(fileURLWithPath: step.wav!))
       let rate = file.processingFormat.sampleRate
@@ -388,6 +392,7 @@
           session.stop()
           hide()
           Lab.putBack?()
+          Lab.forgetPasswords()
           entries.append(Lab.Entry(request: "lab", result: "The person came back, so I stopped.", failed: true))
           session.unloadModels()
           save(done)
@@ -441,6 +446,9 @@
           var entry = Lab.Entry()
           entry.request = step.typed ?? step.said ?? step.wav ?? ""
           session.reach = Access(rawValue: step.access ?? 0)
+          Lab.forgetPasswords()
+          for (name, site) in step.saved ?? [:] { try PasswordStore.own.save(SavedPassword(name: name, place: .site(site)), name == "Long" ? "tulip-42tulip-42tulip-42" : "tulip-42") }
+          defer { Lab.forgetPasswords() }
           if let front = step.front {
             if Lab.doubles[front] != nil {
               _ = try await Lab.open(front, step.page.flatMap(URL.init(string:)))

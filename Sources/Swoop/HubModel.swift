@@ -111,6 +111,13 @@ final class HubModel {
   private(set) var knowsVoice = false
   private(set) var problem = ""
   private(set) var phone = HubPhone()
+  /// The names and places of the saved passwords. The window never gets a password back.
+  private(set) var passwords = [SavedPassword]()
+  /// “Type in password boxes” is on, under Access.
+  private(set) var mayTypePasswords = false
+  private(set) var passwordProblem = ""
+  @ObservationIgnored private var hasSamples = false
+  var entry: PasswordEntry?
   /// On screen while a phone may pair. Closing it ends that.
   var code: HubCode? { didSet { if oldValue != nil, code == nil { app?.phone?.cancelCode() } } }
   var reach = Reach.standard {
@@ -161,6 +168,11 @@ final class HubModel {
       groups.forEach { $0.switches.forEach { $0.refresh() } }
     }
     if mayAnswerMac != Access.allows(.prompts) { mayAnswerMac = Access.allows(.prompts) }
+    if page == .settings, !hasSamples {
+      let saved = PasswordStore.own.list()
+      if passwords != saved { passwords = saved }
+      if mayTypePasswords != Access.allows(.passwordBoxes) { mayTypePasswords = Access.allows(.passwordBoxes) }
+    }
     if reach != app.reachLevel { reach = app.reachLevel }
     if opener != app.opener { opener = app.opener }
     movedBox = app.spot != .start
@@ -267,6 +279,32 @@ final class HubModel {
     if let note = mind.text(of: "Words.md"), let next = Vault.unlearn(word, in: note) { mind.write("Words.md", next) }
     refresh()
   }
+  /// Gives what went wrong, or nil once it is in the Keychain.
+  func save(_ saved: SavedPassword, _ password: String) -> String? {
+    if hasSamples { return nil }
+    if let same = passwords.first(where: { $0.id != saved.id && $0.place == saved.place && Rules.normal($0.name) == Rules.normal(saved.name) }) {
+      return "You already saved “" + same.name + "” for " + same.place.title + ". Replace that one, or use another name."
+    }
+    do { try PasswordStore.own.save(saved, password) } catch { return error.localizedDescription }
+    passwordProblem = ""
+    refresh()
+    return nil
+  }
+  func delete(_ saved: SavedPassword) {
+    do {
+      try PasswordStore.own.delete(saved.id)
+      passwordProblem = ""
+    } catch { passwordProblem = error.localizedDescription }
+    refresh()
+  }
+  /// The same question as in the menu, with what it exposes.
+  func allowPasswords() {
+    guard let app else { return }
+    app.setAccess(app.session.reach.union(.passwordBoxes))
+    refresh()
+  }
+  /// For pictures of the window, which never show the real ones.
+  func use(_ passwords: [SavedPassword], mayType: Bool) { (self.passwords, mayTypePasswords, hasSamples) = (passwords, mayType, true) }
   func pairPhone() {
     guard let link = app?.phone?.makeCode().link, let picture = Self.square(link.absoluteString) else { return }
     code = HubCode(link: link, picture: picture)

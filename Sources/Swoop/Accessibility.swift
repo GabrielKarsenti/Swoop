@@ -164,6 +164,7 @@ extension AXUIElement {
   /// A password box Swoop has to leave alone.
   var offHands: Bool { !Access.allows(.passwordBoxes) && protectedField }
   var protectedField: Bool {
+    if Filled.has(self) { return true }
     let role = text("AXRole")
     let detail = text("AXSubrole").lowercased()
     if role == "AXSecureTextField" || detail.contains("secure") || detail.contains("password")

@@ -13,6 +13,8 @@ public enum SpokenPassword {
   /// sentence is over.
   public static func mayOpen(_ text: String) -> Bool {
     let text = Rules.normal(text)
+    // “Type my saved password” is about one in Swoop's settings, so there is nothing to say out loud.
+    guard text.range(of: #"\b(?:type|enter|fill|put|use)\b.*\b(?:saved|stored)\b.*\bpassword\b"#, options: .regularExpression) == nil else { return false }
     return ["(?:my|the) password(?: (?:for|on|to|at) (?:\\S+ ){1,3}?)? ?(?:is|s)\\b", "(?:type|enter|fill|put|input|say|spell)(?: in| out)? " + which + "\\b"].contains {
       text.range(of: "^" + polite + $0, options: .regularExpression) != nil
     }
