@@ -2,7 +2,7 @@
 # Use Noctal in a test copy of Swoop: its moon, the menu, its windows and Swoop's own page, the way a person would.
 # Then quit it with something on, end it the way an update does, and see whether the next one goes on with it.
 # Its windows show for a few minutes. It never changes how this Mac sleeps, and the settings are its own, in lab/noctal.
-#   Tools/lab/moon [bar|panel|menu|settings|phone|chats|usage|page|swoop|quit] [--skip-build] [--debug]
+#   Tools/lab/moon [bar|panel|menu|settings|phone|chats|usage|page|swoop|options|quit] [--skip-build] [--debug]
 set -euo pipefail
 cd "${0:A:h:h:h}"
 lab="$HOME/Library/Application Support/Swoop/lab"

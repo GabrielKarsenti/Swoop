@@ -40,7 +40,7 @@
       try? FileManager.default.createDirectory(at: seen, withIntermediateDirectories: true)
       let parts: [(String, () async -> Void)] = [
         ("bar", bar), ("panel", panel), ("menu", menu), ("settings", settings), ("phone", phone), ("chats", chats), ("usage", usage), ("page", page),
-        ("swoop", swoop),
+        ("swoop", swoop), ("options", startOptions),
       ]
       guard await wait(20, { self.noctal.state.setup != nil }), Mirror.moon() != nil else { return note("FAILED: Noctal didn’t start") }
       // The menu bar takes a moment to show a new icon. Nobody clicks before that.
@@ -566,6 +566,35 @@
       check("By voice: on", said?.hasPrefix("Your Mac stays awake") == true && noctal.rule?.thenSleep == true, said ?? "")
       let off = try? await app.grant(.allow)
       check("By voice: off", off == "Your Mac can sleep again." && noctal.rule == nil, off ?? "")
+    }
+
+    /// Started once more with Noctal's old options from Terminal, which the one that is open has to follow.
+    private func startOptions() async {
+      func start(_ options: String...) async -> Bool {
+        let second = Process()
+        second.executableURL = Bundle.main.executableURL
+        second.arguments = ["--lab"] + options
+        guard (try? second.run()) != nil else { return false }
+        defer { if second.isRunning { second.terminate() } }
+        return await wait(10) { !second.isRunning } && second.terminationStatus == 0
+      }
+      check("A second copy closes itself", await start(), "it stayed open")
+      check("--keep-awake-indefinitely", await start("--keep-awake-indefinitely"), "the second one didn’t quit")
+      check("It is on", await wait { self.noctal.rule == AwakeRule() && self.sleepless == true })
+      check("--keep-awake-until-agents-finish", await start("--keep-awake-until-agents-finish"))
+      check("It has that rule", await wait { self.noctal.rule == AwakeRule(whenDone: true) })
+      check("--codex-left=3 --or-agents-idle", await start("--codex-left=3", "--or-agents-idle"))
+      check("It has both", await wait { self.noctal.rule == AwakeRule(whenDone: true, low: [.init(.codex, isWeek: true, left: 3)]) })
+      let was = noctal.rule
+      check("--codex-left=300", await start("--codex-left=300"))
+      await nap(1)
+      check("That changes nothing", noctal.rule == was)
+      check("--chats", await start("--chats"))
+      check("The chats are there", await wait(8) { self.window(Self.chats) != nil })
+      check("--pair-iphone", await start("--pair-iphone"))
+      check("The iPhone window is there", await wait(8) { self.window(Self.phone) != nil })
+      try? await noctal.allow()
+      check("It is off", await wait { self.noctal.rule == nil && self.sleepless == false })
     }
 
     // MARK: Quitting

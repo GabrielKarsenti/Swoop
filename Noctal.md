@@ -75,6 +75,19 @@ Swoop shows these in its own box now, not as macOS notifications: five minutes l
 
 ⌘, opens Noctal’s settings and ⌘Q quits Swoop, both in the menu under a right-click on the moon. ⌘W, ⌘C, ⌘V and the like work in its windows, which they didn’t before. Noctal never had a shortcut that works in other apps.
 
+## From Terminal
+
+Noctal’s old options work with Swoop: `~/Applications/Swoop.app/Contents/MacOS/Swoop --keep-awake-indefinitely`. If Swoop is open already, that one does it. If not, Swoop opens.
+
+| Option | What it does |
+| --- | --- |
+| `--keep-awake-indefinitely` | Keeps the Mac awake until you turn it off |
+| `--keep-awake-until-agents-finish` | Until Claude and Codex are done |
+| `--codex-left=20` | Until 20% of Codex’s week is left |
+| `--codex-left=20 --or-agents-idle` | Until then, or until Claude and Codex are done |
+| `--chats` | Opens **Chats** |
+| `--pair-iphone` | Opens the window that pairs the old Noctal phone app |
+
 ## Behind the scenes
 
 - A helper looks once a minute whether Swoop is gone and lets the Mac sleep again: `~/Library/LaunchAgents/local.swoop.assistant.backstop.plist`.
@@ -84,5 +97,4 @@ Swoop shows these in its own box now, not as macOS notifications: five minutes l
 
 ## Not there any more
 
-- **Starting it with options from Terminal**, such as `--keep-awake-indefinitely`. Say it to Swoop instead, or use `AskSwoop`.
 - **`install.sh`, `uninstall.sh`.** `Tools/package` and `Tools/awake` do their work. `simulate-lid.sh` is `Tools/lab/lid`.

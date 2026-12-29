@@ -20,6 +20,8 @@ final class Noctal: ObservableObject {
   private(set) var host: NoctalHost?
   private let plans: Plans
   private var line: Task<Void, Never>?
+  /// Until this is through, it refuses whatever it is asked.
+  private(set) var opening: Task<Void, Never>?
   private var pending = 0
   private var trouble = ""
 
@@ -43,7 +45,7 @@ final class Noctal: ObservableObject {
     #endif
     self.host = host
     host.onChange = { [weak self] in self?.take() }
-    Task {
+    opening = Task {
       await host.start()
       // Once, so the first one who asks has all the settings to look at.
       await host.look()

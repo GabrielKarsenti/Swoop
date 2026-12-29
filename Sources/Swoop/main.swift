@@ -715,6 +715,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       }
     }
     noctal.start(session.preferences)
+    follow(StartOptions.among(CommandLine.arguments))
+    DistributedNotificationCenter.default().addObserver(forName: Self.optionNews, object: nil, queue: .main) { [weak self] news in
+      let options = (news.object as? String)?.split(separator: " ").map(String.init) ?? []
+      MainActor.assumeIsolated { self?.follow(options) }
+    }
+  }
+  /// A test copy and the real one don't hear each other.
+  #if LAB
+    nonisolated static let optionNews = Notification.Name(StartOptions.news + ".lab")
+  #else
+    nonisolated static let optionNews = Notification.Name(StartOptions.news)
+  #endif
+  /// The process of this same app that was open before this one.
+  static var first: pid_t? {
+    guard let own = Bundle.main.bundleIdentifier else { return nil }
+    let place = Bundle.main.bundleURL.resolvingSymlinksInPath()
+    let started = NSRunningApplication.current.launchDate ?? .now
+    return NSRunningApplication.runningApplications(withBundleIdentifier: own).first {
+      $0 != .current && !$0.isTerminated && $0.bundleURL?.resolvingSymlinksInPath() == place && ($0.launchDate ?? .distantPast) < started
+    }?.processIdentifier
+  }
+  /// Does what Swoop was started with. It waits for Noctal, which first goes on with what was on before.
+  private func follow(_ options: [String]) {
+    guard !Self.isTrial, noctal.host != nil else { return }
+    let wishes = StartOptions.wishes(options)
+    guard !wishes.isEmpty else { return }
+    Task {
+      await noctal.opening?.value
+      for wish in wishes {
+        do { _ = try await grant(wish) } catch { session.waiting.onNews?(error.localizedDescription, nil) }
+      }
+    }
   }
   /// Copy, Paste and Close only work in a window while there is a main menu.
   private func openMainMenu() { if NSApp.mainMenu == nil { NSApp.mainMenu = HubWindow.menu(self, #selector(openSettings)) } }
@@ -1011,6 +1043,19 @@ MainActor.assumeIsolated {
     Task { @MainActor in exit(await PortraitRun.start(Array(CommandLine.arguments[(flag + 1)...]))) }
     app.run()
     return
+  }
+  let options = StartOptions.among(CommandLine.arguments)
+  // Two would undo each other's work, so the one that is open goes on. The menu bar can open a second one by
+  // itself, when an icon changes just as its app quits. One that is quitting gets a moment to be gone.
+  if !AppDelegate.isTrial, let first = AppDelegate.first {
+    if !options.isEmpty {
+      DistributedNotificationCenter.default().postNotificationName(
+        AppDelegate.optionNews, object: options.joined(separator: " "), userInfo: nil, deliverImmediately: true)
+      print("Passed on to the Swoop that is already open.")
+      return
+    }
+    for _ in 0..<30 where kill(first, 0) == 0 { usleep(100_000) }
+    if kill(first, 0) == 0 { return print("Swoop is already open.") }
   }
   let delegate = AppDelegate()
   app.delegate = delegate

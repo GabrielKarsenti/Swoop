@@ -14,8 +14,8 @@ struct KeysToggle: View {
 struct KeyBar: View {
   let mac: Mac
   @Binding var isKeying: Bool
-  /// The next letter is a shortcut.
-  @State private var isCommand = false
+  /// The next key is pressed with these.
+  @State private var held = Set<HeldKey>()
   /// Counts up, so the box forgets what it wrote once the Mac's cursor is somewhere else.
   @State private var moves = 0
   @AppStorage("correctsTyping") private var corrects = true
@@ -24,7 +24,7 @@ struct KeyBar: View {
       Group {
         Button { press("escape") } label: { Text(verbatim: "esc") }.accessibilityLabel("Escape")
         Button { press("tab") } label: { Text(verbatim: "tab") }.accessibilityLabel("Tab")
-        Toggle("Command", systemImage: "command", isOn: $isCommand).toggleStyle(.button)
+        HeldMenu(held: $held)
         Button("Left", systemImage: "arrow.left") { press("left") }
         Button("Up", systemImage: "arrow.up") { press("up") }
         Button("Down", systemImage: "arrow.down") { press("down") }
@@ -41,34 +41,67 @@ struct KeyBar: View {
     .frame(maxWidth: 520)
     .glassEffect(.regular, in: .capsule)
     .background {
-      KeyBox(corrects: corrects, isCommand: isCommand, moves: moves + mac.screen.moves) { mac.screen.type($0) } key: {
-        mac.screen.key($0)
-        isCommand = false
-      } end: { isKeying = false }
+      KeyBox(corrects: corrects, isShortcut: !held.isEmpty, moves: moves + mac.screen.moves) { mac.screen.type($0) } key: { send($0) } end: { isKeying = false }
       // Out of sight, because iOS also marks the word it is about to correct.
       .frame(width: 1, height: 1).offset(x: -3000).allowsHitTesting(false).accessibilityHidden(true)
     }
     // A correction that was still waiting must not land in the middle of a shortcut.
-    .onChange(of: isCommand) { if isCommand { moves += 1 } }
+    .onChange(of: held) { if !held.isEmpty { moves += 1 } }
   }
   private func press(_ name: String) {
     moves += 1
-    mac.screen.key(isCommand ? "cmd+" + name : name)
-    isCommand = false
+    send(name)
+  }
+  private func send(_ name: String) {
+    mac.screen.key((HeldKey.allCases.filter(held.contains).map(\.rawValue) + [name]).joined(separator: "+"))
+    held = []
+  }
+}
+
+/// ⌘ with a tap. Holding it shows its neighbours, which there is no room for.
+private struct HeldMenu: View {
+  @Binding var held: Set<HeldKey>
+  var body: some View {
+    Menu {
+      ForEach(HeldKey.allCases, id: \.self) { key in
+        Toggle(Self.name(key), systemImage: key.rawValue, isOn: Binding(get: { held.contains(key) }, set: { _ in held.formSymmetricDifference([key]) }))
+      }
+    } label: {
+      Label { Text("Command") } icon: {
+        if held.isEmpty { Image(systemName: "command") } else { HStack(spacing: 1) { ForEach(shown, id: \.self) { Image(systemName: $0.rawValue) } } }
+      }
+      .font(held.count > 1 ? .caption2 : .body)
+      .padding(6)
+      .background(held.isEmpty ? AnyShapeStyle(.clear) : AnyShapeStyle(.tint.opacity(0.2)), in: .rect(cornerRadius: 8))
+    } primaryAction: {
+      held = held.isEmpty ? [.command] : []
+    }
+    .menuActionDismissBehavior(.disabled)
+    .accessibilityHint("Hold it for Option, Control and Shift.")
+    .accessibilityValue(shown.isEmpty ? Text("Off") : Text(shown.map { String(localized: Self.name($0)) }.formatted()))
+  }
+  private var shown: [HeldKey] { HeldKey.allCases.filter(held.contains) }
+  private static func name(_ key: HeldKey) -> LocalizedStringResource {
+    switch key {
+    case .command: "Command"
+    case .option: "Option"
+    case .control: "Control"
+    case .shift: "Shift"
+    }
   }
 }
 
 /// A box nobody sees, so the keyboard has words to correct. Only what changes in it goes to the Mac.
 private struct KeyBox: UIViewRepresentable {
   let corrects: Bool
-  let isCommand: Bool
+  let isShortcut: Bool
   let moves: Int
   let type: (Typed) -> Void
   let key: (String) -> Void
   let end: () -> Void
   func makeUIView(context: Context) -> KeyField { KeyField() }
   func updateUIView(_ box: KeyField, context: Context) {
-    (box.type, box.key, box.end, box.isCommand) = (type, key, end, isCommand)
+    (box.type, box.key, box.end, box.isShortcut) = (type, key, end, isShortcut)
     if box.moves != moves {
       box.moves = moves
       box.forget()
@@ -80,7 +113,7 @@ private final class KeyField: UITextView, UITextViewDelegate {
   var type: (Typed) -> Void = { _ in }
   var key: (String) -> Void = { _ in }
   var end: () -> Void = {}
-  var isCommand = false
+  var isShortcut = false
   var moves = 0
   /// What the Mac has of it.
   private var sent = ""
@@ -115,8 +148,8 @@ private final class KeyField: UITextView, UITextViewDelegate {
     if text.isEmpty { key("delete") } else { super.deleteBackward() }
   }
   func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText new: String) -> Bool {
-    if isCommand, new.count == 1 {
-      key("cmd+" + (new == " " ? "space" : new == "\n" ? "return" : new.lowercased()))
+    if isShortcut, new.count == 1 {
+      key((new == " " ? "space" : new == "\n" ? "return" : new.lowercased()))
       forget()
       return false
     }
