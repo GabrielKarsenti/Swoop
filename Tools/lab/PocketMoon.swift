@@ -12,6 +12,7 @@ final class PocketMoon {
   private var wire: Wire!
   private var (care, usage) = (MacCare(), UsageReport?.none)
   private var (lists, pages, troubles) = ([String: [ChatLine]](), [String: ChatPage](), [String]())
+  private var glimpses = [Glance]()
   private var (state, options) = (NoctalState(), NoctalOptions())
 
   static func main() async {
@@ -48,12 +49,36 @@ final class PocketMoon {
     if welcome.renewed != nil { wire.send(.kept) }
     return (wire, welcome)
   }
+  /// The way a widget or a button in a notification does it: it comes, says one thing, hears how things are and is gone.
+  private func glance(_ known: Pairing, _ message: PhoneMessage = .glance(false), patience: Double = 12) async -> Glance? {
+    var pairing = known
+    pairing.hosts = ["127.0.0.1"]
+    guard let (wire, _) = try? await Wire.connect(pairing, .glance, as: Device(id: "pocket-moon", name: "Test phone"), wakes: false) else { return nil }
+    defer { wire.close() }
+    wire.send(message)
+    let late = Task {
+      try await Task.sleep(for: .seconds(patience))
+      wire.close()
+    }
+    defer { late.cancel() }
+    do {
+      for try await packet in wire.packets {
+        switch packet.fromMac {
+        case .glance(let new): return new
+        case .trouble(let text): troubles.append(text)
+        default: break
+        }
+      }
+    } catch {}
+    return nil
+  }
   private func hear(_ packet: Packet) {
     switch packet.fromMac {
     case .care(let new):
       care = new
       if let noctal = new.noctal { (state, options) = (noctal, noctal.setup?.settings ?? options) }
     case .usage(let new): usage = new
+    case .glance(let new): glimpses.append(new)
     case .chats(let search, let found): lists[search] = found
     case .chat(let page): pages[page.id + (page.summary == nil ? "" : " summed up")] = page
     case .trouble(let text): troubles.append(text)
@@ -80,6 +105,41 @@ final class PocketMoon {
     edit(&after)
     tell(.rule(from: before, to: after))
     check(name, await wait { self.state.rule == after }, "\(state.rule)")
+  }
+
+  /// The iPhone's widgets, Live Activities and notifications.
+  private func widgets(_ known: Pairing, _ wire: Wire) async {
+    print("— outside the app")
+    let start = Date()
+    let first = await glance(known)
+    check("A widget hears about the Mac", first?.mac.isEmpty == false && first?.battery != nil && first?.windows.isEmpty == false, "\(first?.windows.count ?? -1) limits")
+    print("       After \(Int(Date().timeIntervalSince(start) * 1000)) ms, with \(first?.jobs.count ?? 0) chats")
+    check("It doesn’t end the app’s own connection", await wait(2) { !self.state.isOn })
+    tell(.on)
+    let isStill = await wait { self.state.isOn }
+    check("Which still works", isStill)
+    let off = await glance(known, .noctal(.off))
+    check("The button turns Noctal off", off?.isAwake == false && !state.isOn)
+    let until = Date(timeIntervalSinceReferenceDate: (Date().timeIntervalSinceReferenceDate + 5400).rounded())
+    let longer = await glance(known, .awake(AwakeRule(until: until)))
+    check("An hour more", longer?.ends == until, "\(String(describing: longer?.ends))")
+    wire.send(.glance(true))
+    check("The app is told at once", await wait { self.glimpses.last?.ends == until })
+    let count = glimpses.count
+    _ = await glance(known, .noctal(.off))
+    check("And again when it changes", await wait { self.glimpses.count > count && self.glimpses.last?.isAwake == false })
+    // A question that isn't there any more, and things a widget has no business with.
+    _ = await glance(known, .answer(UUID(), true))
+    check("An old question is let go, and it says so", troubles.count == 1, "\(troubles)")
+    troubles = []
+    check("It can’t do more than that", await glance(known, .lock, patience: 2) == nil && !heard("lock"))
+    async let many = withTaskGroup(of: Bool.self) { group in
+      for _ in 0..<4 { group.addTask { await self.glance(known) != nil } }
+      return await group.reduce(0) { $0 + ($1 ? 1 : 0) }
+    }
+    let got = await many
+    check("Four widgets at once", got == 4, "\(got)")
+    wire.send(.glance(false))
   }
 
   private func run() async throws {
@@ -243,6 +303,7 @@ final class PocketMoon {
     second.send(.noctal(.off))
     await wait { !self.state.isOn }
     second.send(.unpair)
+    if let known = welcome.renewed { await widgets(known, wire) }
     check("Nothing went wrong on the Mac", troubles.isEmpty && state.problem.isEmpty, (troubles + [state.problem]).joined(separator: " / "))
 
     print("— a Mac that woke up for a moment")
@@ -253,6 +314,16 @@ final class PocketMoon {
     try? FileManager.default.createDirectory(at: half.deletingLastPathComponent(), withIntermediateDirectories: true)
     try? Data("yes".utf8).write(to: half)
     defer { try? FileManager.default.removeItem(at: half) }
+    let quiet = heard.count
+    let asleep = await glance(known)
+    check("A widget hears that it sleeps", asleep?.isAsleep == true)
+    try? await Task.sleep(for: .seconds(2))
+    check("And doesn’t keep it awake", !heard.dropFirst(quiet).contains { $0.contains("disablesleep true") })
+    let woken = await glance(known, .noctal(.on))
+    check("A button that turns Noctal on does", woken?.isAwake == true && heard.dropFirst(quiet).contains { $0.contains("disablesleep true") })
+    let rests = await glance(known, .noctal(.off))
+    check("And off again", rests?.isAwake == false)
+    await wait(40) { self.heard.last.map { $0.contains("disablesleep false") } ?? false }
     let soFar = heard.count
     let (third, again) = try await connect("pocket-moon", known)
     check("It comes back without a code", again.renewed == nil)

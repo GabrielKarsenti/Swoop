@@ -88,7 +88,7 @@ extension AppDelegate {
       }
     }
     if let phone, phone.calling || phone.watching {
-      menu.command(phone.callsHere ? "Hang up" : phone.calling ? "End the call from your iPhone or iPad" : "Stop sharing the screen") { [weak self] in
+      menu.command(phone.callsHere ? "Hang up" : phone.calling ? "Stop listening to your iPhone or iPad" : "Stop sharing the screen") { [weak self] in
         self?.phone?.dismiss()
       }
       menu.addItem(.separator())

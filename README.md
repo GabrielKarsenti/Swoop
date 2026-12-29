@@ -204,7 +204,7 @@ Hold Control and Option, in any app. The mic comes on at once. Say one thing or 
 - **Where it types.** At the cursor, and never in password tools or password fields. It sends nothing unless you ask for it. Then it counts down three seconds, and Escape stops it.
 - **Background noise.** Swoop listens for a voice close to the microphone and hears the rest of the room as silence. It learns how loud you usually are at each microphone, and only that number is kept.
 - **Pauses.** After each sentence, Swoop only listens on once it hears a voice again. A quiet pause or a humming room can’t turn into words you never said.
-- **Only your voice.** Turn on **Only listen to my voice** under **Settings → Voice**, or ask for it. “Listen to everyone” turns it off. Swoop learns how you sound from about 12 seconds of talking, for each microphone, and leaves out sentences by anyone else. Calls from your phone aren’t compared. What it keeps is a list of numbers in one file on this Mac, and **Forget…** deletes it. This is for comfort, not a lock: a recording of you, or someone who sounds a lot like you, can get through.
+- **Only your voice.** Turn on **Only listen to my voice** under **Settings → Voice**, or ask for it. “Listen to everyone” turns it off. Swoop learns how you sound from about 12 seconds of talking, for each microphone, and leaves out sentences by anyone else. What you say on your phone isn’t compared. What it keeps is a list of numbers in one file on this Mac, and **Forget…** deletes it. This is for comfort, not a lock: a recording of you, or someone who sounds a lot like you, can get through.
 - **Microphone.** With Bluetooth headphones, Swoop listens through the Mac’s own mic, which is clearer and keeps your music from dropping in quality.
 
 ## Swoop’s window
@@ -260,26 +260,33 @@ What it does:
 
 ## Calling Swoop on this Mac
 
-Tap Control and Option together twice, in any app, or choose **Call Swoop** in the menu. The box shows **On a call**, and the app in front keeps the keyboard. Then just talk. It works like a call from the iPhone: Swoop sends when you’re done, answers out loud and stops when you talk over it. Echo cancellation keeps it from hearing itself.
+Tap Control and Option together twice, in any app, or choose **Call Swoop** in the menu. The box shows **On a call**, and the app in front keeps the keyboard. Then just talk. It works like a phone call: Swoop sends when you’re done, answers out loud and stops when you talk over it. Echo cancellation keeps it from hearing itself.
 
 - **To hang up,** tap both twice again, say “goodbye” or “hang up”, press Control twice, or click the microphone button. Typing in the box and locking the Mac hang up too, and so do ten minutes in which nobody says anything.
 - **Escape** stays with the app in front during a call. Twice in a row still stops Swoop.
 - **What is running goes on** after you hang up, and the box shows how it went.
-- **One call at a time.** A call here ends one from the iPhone or iPad, and the other way around.
+- **One at a time.** A call here stops the iPhone or iPad from listening, and the other way around.
 - **Only listen to my voice** counts here too. Swoop learns how you sound on a call separately, so it is less strict at first.
 - One quick tap of both does nothing, and holding them still talks until you let go.
 
 ## iPhone and iPad
 
-Swoop for iPhone and iPad lets you call your Mac: talk to Swoop, have it do things there, and watch the Mac’s screen. It is one app with its own layout on each. It needs iOS or iPadOS 26.
+Swoop for iPhone and iPad lets you talk to Swoop on your Mac, have it do things there, and watch the Mac’s screen. It is one app with its own layout on each. It needs iOS or iPadOS 26.
 
 **Pair.** On the Mac, open Swoop, go to **Settings** and click **Pair** under **iPhone and iPad**. Point the Camera app at the code and tap **Open in Swoop**. A code works once, for ten minutes. Each device gets its own key, kept in its keychain and in the Mac’s.
 
-**Call.** Tap the green button, say “Call Swoop” to Siri, or put **Call Mac** on the Action button. On an iPhone it is a real call, with the Dynamic Island and the lock screen. Just talk. Swoop waits while you think and sends when you’re done: about two seconds after a finished sentence, longer when you stop in the middle or say “um”. **Send Now** sends at once. To tap to talk and tap to send instead, turn off **Send when I finish talking** in the app’s settings. The app shows your request without the “um”s. Say “stop” to interrupt. “Bye-bye”, “hang up”, “end the call”, “talk to you later” and the like hang up, also at the end of a request: “open Safari and then hang up”. What Swoop was doing goes on after that. You can also type. If you call from the other device, the call moves there.
+**Talk.** Tap the voice button at the bottom right and talk. Take as long as you like: a pause sends nothing, and while Swoop listens it says and shows nothing about what you said. Tap **Send Now** and your Mac gets all of it. The voice button is back, and the answer shows on the page and is read out loud. The red button that takes the voice button’s place stops listening without sending anything.
+
+- **Other ways in.** Say “Talk to Swoop” to Siri, or put **Talk to Swoop** on the Action button, or its control on the Lock Screen or in Control Center.
+- **Leaving the app** while it listens is fine, for up to ten minutes. After that it stops and sends nothing.
+- **A weak connection** loses nothing. The phone keeps what you said until the Mac has it. If the Mac can’t be reached for 30 seconds after **Send Now**, the app says so.
+- **Quiet answers.** Turn off **Speak answers out loud** in the app’s settings.
+
+You can also type. Talking on one device ends it on the other.
 
 **Watch.** Tap **Show Mac Screen**. Turn the iPhone sideways for a full screen. What Swoop says shows at the bottom, up to three lines. Tap it to read all of it, scroll when it is longer than the screen, and tap again or press × to make it small. Zoom with the buttons, a pinch or a double tap. The picture needs Screen Recording to be on for Swoop on the Mac. To go back to the front page, press × or swipe down from the space above the picture. Swipes on the picture itself stay with the picture.
 
-**Leaving the app.** When you go to another app, the Mac’s screen closes, as if you had pressed the X. You come back to the page with **Show Mac Screen**. Everything else goes on: a call stays connected, and the Mac finishes what you asked for. The answer is there when you come back.
+**Leaving the app.** When you go to another app, the Mac’s screen closes, as if you had pressed the X. You come back to the page with **Show Mac Screen**. Everything else goes on: Swoop keeps listening if it was, and the Mac finishes what you asked for. The answer is there when you come back.
 
 **Touch.** Tap the hand button and the picture works like a touch screen for your Mac:
 
@@ -306,7 +313,7 @@ This is your own finger, so it works on macOS’s pop-ups too, such as **Allow**
 
 **Passwords.** With a password box open on the Mac, tap the key or say “type my password”. A card names the app or website the box belongs to. Say the password, for example “capital T, u, l, i, p, four, two, exclamation point”, or say whole words, or type it. “Scratch that”, “start over” and “cancel” work too. Check it with the eye, then say “type it” or tap **Type It**. Swoop fills in the box and leaves pressing Return to you.
 
-- **Kept out of everything.** While the card is open, your words go nowhere else: not to Claude, the history, the notes or the words shown on the call, and Swoop never says them back. The password travels encrypted between your devices, stays in memory and is dropped after it is typed, or after three minutes.
+- **Kept out of everything.** While the card is open, your words go nowhere else: not to Claude, the history or the notes, and Swoop never says them back. The password travels encrypted between your devices, stays in memory and is dropped after it is typed, or after three minutes.
 - **Only into the right box.** Swoop fills in real password boxes only. If the app, the window, the website or the box changed since the card opened, it types nothing and says so. On a page without encryption the card warns you.
 - **Off until you allow it.** It needs **Type in password boxes** under **Access** on the Mac. People near you can still hear you, so type it when you aren’t alone.
 
@@ -318,6 +325,14 @@ This is your own finger, so it works on macOS’s pop-ups too, such as **Allow**
 - **Look around without a Mac** on the pairing page shows all of it with made-up data.
 
 Usage and the state of each chat need Swoop 4.4 on the Mac. With an older one, the page shows what that version can tell.
+
+**Outside the app.** Notifications, Live Activities, widgets and controls are under **Settings → Outside the App** on the phone, each with its own switch. They need Swoop 4.6 on the Mac.
+
+- **Notifications** say when Swoop needs an answer, a request is done, a chat with Claude or Codex is done or needs you, a limit is nearly used up, when Noctal ends in five minutes, and when the Mac’s battery is down to 20%. You can answer Swoop’s question or give Noctal one more hour right there. Saying yes needs the phone to be unlocked.
+- **Live Activities** show a request in progress, and Noctal while it keeps the Mac awake, on the Lock Screen and in the Dynamic Island. The Lock Screen says only that Swoop works or needs you, until you turn on **Show details on the Lock Screen**.
+- **Widgets** for the Home Screen and the Lock Screen: **Mac** with a button that keeps it awake, **Chats**, **Limits**, and **Ask or Talk**. Hold a finger on the Home Screen, tap **Edit**, then **Add Widget**, and look for Swoop.
+- **Controls** for Control Center, the Lock Screen and the Action button: **Noctal**, **Talk to Swoop** and **Ask Swoop**.
+- **How fast it is.** News comes at once while the app is open or was just used. After that iOS decides when Swoop may look at the Mac, so it can be late, sometimes by hours. Apple’s push service would fix that, but it needs a paid developer account. The end of Noctal and of a limit is known ahead and comes on time. If you change it on the Mac meanwhile, that one notification can be wrong.
 
 **Unlock.** When the Mac is locked, tap **Unlock** or say “unlock my Mac”, and type its password on the phone. Swoop types it on the lock screen.
 
@@ -334,10 +349,10 @@ Usage and the state of each chat need Swoop 4.4 on the Mac. With an older one, t
 - **The same rules.** What Swoop may do from a phone is what **Access** allows on the Mac. Where it would ask on the Mac, it asks on the phone, and you answer by voice or button. With **Act without asking or counting down** on, it doesn’t ask there either.
 - **Where it works.** On the same Wi-Fi by itself. Anywhere else, both sides need Tailscale, signed in to the same account. For a sleeping or locked Mac, see **Wake** and **Unlock**.
 - **Private.** The sound and picture go straight between your devices, encrypted with the key from pairing, and nothing is recorded. Your words are turned into text on the Mac. No server is involved.
-- **The Mac shows it.** The menu bar icon changes while a device is on a call or watching, and the menu can end either.
+- **The Mac shows it.** The menu bar icon changes while a device is talking or watching, and the menu can end either.
 - **Lost a device?** Click **Forget** beside it in the Mac’s Settings. It can’t connect after that.
 
-To put it on your own devices, sign in to Xcode with your Apple account under Settings → Accounts, copy the two settings named in `iPhone/Swoop.xcconfig` into `iPhone/Local.xcconfig`, list your devices in `.local/phones` and run `Tools/phone`. With a free Apple account the app opens for seven days, then `Tools/phone` renews it, and a device can hold three such apps at a time.
+To put it on your own devices, sign in to Xcode with your Apple account under Settings → Accounts, copy the settings named in `iPhone/Swoop.xcconfig` into `iPhone/Local.xcconfig`, list your devices in `.local/phones` and run `Tools/phone`. With a free Apple account the app opens for seven days, then `Tools/phone` renews it, and a device can hold three such apps at a time.
 
 ## Share from your iPhone
 

@@ -15,6 +15,9 @@ final class PhoneLink {
   /// One for each secret, by the name it is announced with.
   private var doors = [String: NWListener]()
   private(set) var guests = [UUID: Guest]()
+  /// How much was used when it was read last, and the one who reads it now.
+  var lastUsed: UsageReport?
+  var reading: Task<Void, Never>?
   private(set) var devices = [PairedDevice]()
   /// A code on screen that no device has used yet.
   private(set) var offer: (pairing: Pairing, until: Date)?
@@ -217,6 +220,8 @@ final class PhoneLink {
     }
     guest.start()
   }
+  /// It said what it had to say.
+  func leave(_ guest: Guest) { gone(guest) }
   private func gone(_ guest: Guest) {
     guard guests.removeValue(forKey: guest.id) != nil else { return }
     guest.close()
@@ -265,6 +270,7 @@ final class PhoneLink {
       }
       return
     }
+    if guest.channel == .glance { return glanced(message, guest) }
     switch message {
     case .kept: keep(guest)
     // Nothing else until the secret from the code is replaced.
@@ -296,6 +302,11 @@ final class PhoneLink {
     // The device tries every way here at once and keeps the first that answers. At home several arrive together,
     // so only the first gets an answer. Otherwise each would close the one before, and the device is left with none.
     let clock = ProcessInfo.processInfo.systemUptime
+    if channel == .glance {
+      guard takesGlance(guest) else { return gone(guest) }
+      (guest.greeted, guest.device, guest.channel) = (clock, device, channel)
+      return guest.send(.welcome(welcome(to: guest)))
+    }
     guard !guests.values.contains(where: {
       $0.id != guest.id && $0.pairing.name == guest.pairing.name && $0.channel == channel && clock - $0.greeted < 1
     }) else { return gone(guest) }
@@ -314,14 +325,15 @@ final class PhoneLink {
       devices[known].device = guest.device
       store.save(devices)
     }
-    guest.send(
-      .welcome(
-        Welcome(
-          mac: Self.name, hosts: Addresses.current(), port: doors[guest.pairing.name]?.port?.rawValue ?? guest.pairing.port,
-          displays: Self.displays, renewed: guest.renewed, wakes: Addresses.hardware())))
+    guest.send(.welcome(welcome(to: guest)))
     guard channel == .talk, known != nil else { return }
     follow(guest)
     refresh()
+  }
+  private func welcome(to guest: Guest) -> Welcome {
+    Welcome(
+      mac: Self.name, hosts: Addresses.current(), port: doors[guest.pairing.name]?.port?.rawValue ?? guest.pairing.port,
+      displays: Self.displays, renewed: guest.renewed, wakes: Addresses.hardware())
   }
   /// The device has the new secret, so the one in the code is worth nothing from here on.
   private func keep(_ guest: Guest) {
@@ -355,7 +367,7 @@ final class PhoneLink {
 
   // MARK: Requests
 
-  private func say(_ text: String, _ guest: Guest) {
+  func say(_ text: String, _ guest: Guest) {
     let text = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
     guard !text.isEmpty, let app else { return }
     if Rules.isStop(text), !session.stopIsNo(text) {
@@ -375,11 +387,11 @@ final class PhoneLink {
     app.host()
     session.enter(text)
   }
-  private func stop() {
+  func stop() {
     hush()
     if session.recording { session.cancelAction("Stopped. Still listening.") } else { session.stop() }
   }
-  private func answer(_ id: UUID, _ yes: Bool, _ guest: Guest?) {
+  func answer(_ id: UUID, _ yes: Bool, _ guest: Guest?) {
     guard let waiting = session.proposal, waiting.id == id else { return guest?.send(.trouble("That question isn’t open any more.")) ?? () }
     hush()
     if yes {
@@ -481,6 +493,7 @@ final class PhoneLink {
       self.update()
     }
   }
+  var shownState: MacState { now }
   private var now: MacState {
     var now = MacState()
     if session.lasting, !session.unread.isEmpty {
@@ -531,7 +544,7 @@ final class PhoneLink {
     if let caller {
       // Picked up on the other device.
       hush()
-      caller.send(.ended("The call moved to your \(guest.device.name)."))
+      caller.send(.ended("Your \(guest.device.name) is talking to the Mac now."))
     }
     if callsHere { hangUp() }
     callerID = guest.id
@@ -548,7 +561,7 @@ final class PhoneLink {
   /// The person at this Mac talks hands-free. Swoop tells when they are done and answers out loud.
   func callHere() {
     guard !callsHere, !AppDelegate.locked else { return }
-    if callerID != nil { endCall("The call moved to your Mac.") }
+    if callerID != nil { endCall("Your Mac is listening to you itself now.") }
     if session.recording { _ = session.quiet() }
     (said, playing, opened) = ("", 0, -10)
     (talking, unsaid, session.takesTurns, session.guessesEnd) = (false, "", true, true)
@@ -758,7 +771,7 @@ final class PhoneLink {
   /// The person at the Mac ends whatever the phone is doing.
   func dismiss() {
     hangUp()
-    endCall("The call was ended on your Mac.")
+    endCall("It was stopped on your Mac.")
     for guest in guests.values where guest.cast != nil {
       guest.send(.trouble("Your Mac stopped sharing its screen."))
       guest.close(after: true)
@@ -829,6 +842,8 @@ final class Guest {
   var caring: AnyCancellable?
   /// The same for how much was used. `check` asks for new numbers, unless there are some from the last so many seconds.
   var using: (check: (TimeInterval) -> Void, end: AnyCancellable)?
+  /// Hears how things are, for its widgets and notifications.
+  var glancing: AnyCancellable?
   /// Three fingers went down, and the Mac shows the windows of one app.
   var showsWindows = false
   /// Presses go one after the other.
@@ -880,7 +895,7 @@ final class Guest {
   func close(after: Bool = false) {
     guard !closed else { return }
     closed = true
-    (caring, using) = (nil, nil)
+    (caring, using, glancing) = (nil, nil, nil)
     finger.drop()
     finger.still()
     cast?.stop()

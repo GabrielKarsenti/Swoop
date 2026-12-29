@@ -7,6 +7,6 @@ cd "${0:A:h:h:h}"
 lab="$HOME/Library/Application Support/Swoop/lab"
 work="$(mktemp -d)"
 trap 'Tools/lab/phone stop; rm -rf "$work"' EXIT
-swiftc -swift-version 5 -parse-as-library -o "$work/pocket-moon" Sources/Policy/Link/*.swift iPhone/App/MacWire.swift Tools/lab/PocketMoon.swift
+swiftc -swift-version 5 -parse-as-library -o "$work/pocket-moon" Sources/Policy/Link/*.swift iPhone/Both/MacWire.swift Tools/lab/PocketMoon.swift
 Tools/lab/phone --alone $@
 "$work/pocket-moon" "$lab"

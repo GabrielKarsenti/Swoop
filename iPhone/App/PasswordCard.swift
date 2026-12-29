@@ -36,10 +36,8 @@ struct PasswordCard: View {
         if !entry.box.isSafe {
           Text("This page isn’t encrypted, so others could read what you send it.").font(.footnote).foregroundStyle(.orange)
         }
-        if mac.isCalling {
-          Text(mac.isMuted ? "Type it here, or tap to talk and say it." : "Say it, with “capital” before a big letter. Then say “type it”.")
-            .font(.footnote).foregroundStyle(.secondary).lineLimit(isFlat ? 1 : 3).fixedSize(horizontal: false, vertical: true)
-        }
+        Text(mac.isListening ? "Say it, with “capital” before a big letter. Then press Send Now." : "Type it here, or press the voice button and say it.")
+          .font(.footnote).foregroundStyle(.secondary).lineLimit(isFlat ? 1 : 3).fixedSize(horizontal: false, vertical: true)
       }
       if isFlat {
         HStack(spacing: 10) {
@@ -55,7 +53,7 @@ struct PasswordCard: View {
     .padding(isFlat ? 14 : 18)
     .glassEffect(.regular, in: .rect(cornerRadius: 26, style: .continuous))
     .disabled(entry.isSending)
-    .onAppear { if !mac.isCalling { isFocused = true } }
+    .onAppear { if mac.voice == .off { isFocused = true } }
     // The picture iOS keeps of the app must not show it.
     .onChange(of: scenePhase) { if scenePhase != .active { isShown = false } }
   }

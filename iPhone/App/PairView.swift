@@ -10,7 +10,7 @@ struct PairView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
         Swoosh().frame(height: 220).padding(.horizontal, -24)
-        Text("Your Mac,\none call away").font(.largeTitle.bold()).padding(.top, 12)
+        Text("Your Mac,\nin your pocket").font(.largeTitle.bold()).padding(.top, 12)
         Text("Tell Swoop what to do and watch it happen.").font(.title3).padding(.top, 8)
         VStack(alignment: .leading, spacing: 20) {
           PairStep(symbol: "macbook", text: "On your Mac, open Swoop and go to Settings.")

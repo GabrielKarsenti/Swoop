@@ -14,7 +14,7 @@ struct Turn: Identifiable, Equatable {
   var hasFailed = false
 }
 
-/// The paired Mac: the connection, the call and what Swoop is doing there.
+/// The paired Mac: the connection, talking to it and what Swoop is doing there.
 @MainActor
 @Observable
 final class Mac {
@@ -22,15 +22,14 @@ final class Mac {
   /// How the Mac knows this iPhone or iPad.
   private static let device = Device(id: UIDevice.current.identifierForVendor?.uuidString ?? "", name: UIDevice.current.name)
   enum Phase: Equatable { case unpaired, looking, connected, asleep, trouble(String) }
-  enum Call: Equatable { case none, connecting, live(since: Date) }
+  /// Off, the microphone about to open, open, or closed again until the Mac has answered.
+  enum Voice: Equatable { case off, opening, listening, answering }
 
   private(set) var phase = Phase.unpaired
   private(set) var name = ""
   // What Swoop is doing, piece by piece, so a view only follows what it shows.
-  private(set) var heard = ""
   private(set) var question: Question?
   private(set) var isBusy = false
-  private(set) var isListening = false
   private(set) var isLocked = false
   /// Next to what it was asked, such as keeping an eye on something.
   private(set) var doing = Doing.idle
@@ -40,8 +39,9 @@ final class Mac {
   @ObservationIgnored private var state = MacState()
   @ObservationIgnored private var isFirst = true
   private(set) var turns = [Turn]()
-  private(set) var call = Call.none
-  private(set) var isMuted = false
+  private(set) var voice = Voice.off
+  /// Something else has the microphone, such as a phone call.
+  private(set) var isPaused = false
   private(set) var displays = [Welcome.Display]()
   /// Said once, at the top, and gone when it is tapped.
   var notice: String?
@@ -52,8 +52,6 @@ final class Mac {
   private(set) var takesKeys = false
   private(set) var takesFingers = false
   private(set) var takesCare = false
-  /// The Mac can tell when they are done talking.
-  private(set) var canGuess = false
   private(set) var isAwake = false
   /// About the Mac itself, while that page is open.
   private(set) var care: MacCare?
@@ -64,6 +62,10 @@ final class Mac {
   private(set) var usage: UsageReport?
   /// From the last time that page was open, for when the Mac can’t be reached.
   private(set) var last = LastSeen.load()
+  /// Swoop on the Mac can be asked by widgets and tells what is new.
+  private(set) var tellsGlance = false
+  /// Where a widget or a notification leads to. The page that is it takes it away.
+  var goes: Place?
   /// Made-up data, to look around before a Mac is paired.
   private(set) var isExample = false
   let screen = ScreenFeed()
@@ -75,24 +77,9 @@ final class Mac {
     }
   }
   /// The names of chats, which others could read over their shoulder.
-  var showsTitles = UserDefaults.standard.object(forKey: "showsTitles") as? Bool ?? true {
-    didSet { UserDefaults.standard.set(showsTitles, forKey: "showsTitles") }
+  var showsTitles = Shelf.showsTitles {
+    didSet { Shelf.showsTitles = showsTitles }
   }
-  /// The bar on a call with what is being said.
-  var showsWords = UserDefaults.standard.object(forKey: "showsWords") as? Bool ?? true {
-    didSet { UserDefaults.standard.set(showsWords, forKey: "showsWords") }
-  }
-  /// The Mac sends when they are done talking. Otherwise they press to talk and to send.
-  var sendsItself = UserDefaults.standard.object(forKey: "sendsItself") as? Bool ?? true {
-    didSet {
-      UserDefaults.standard.set(sendsItself, forKey: "sendsItself")
-      guard sendsItself != oldValue, isCalling, canGuess else { return }
-      wire?.send(.guess(sendsItself))
-      phone.mute(!sendsItself)
-    }
-  }
-  /// This call works that way.
-  var isHandsFree: Bool { sendsItself && canGuess }
   var display: UInt32? {
     didSet { if display != oldValue, screen.phase != .off { showScreen() } }
   }
@@ -102,36 +89,50 @@ final class Mac {
   @ObservationIgnored private var isCode = false
   @ObservationIgnored private var wire: Wire?
   @ObservationIgnored private var link: Task<Void, Never>?
-  @ObservationIgnored private let phone = Phone()
-  @ObservationIgnored private var audio: CallAudio?
+  @ObservationIgnored private let audio = VoiceAudio()
+  /// What they said this turn, for a Mac that isn't there yet or was lost in between.
+  @ObservationIgnored private var spoken = [Data]()
+  /// The Mac doesn't have all of this turn yet.
+  @ObservationIgnored private var isUnsent = false
+  /// Something came of what they said.
+  @ObservationIgnored private var isHeard = false
+  @ObservationIgnored private var finishing: Task<Void, Never>?
+  @ObservationIgnored private var settling: Task<Void, Never>?
   @ObservationIgnored private var patience: Task<Void, Never>?
   @ObservationIgnored private var isActive = false
+  /// An answer that came while the app was open and wasn't read out yet.
+  @ObservationIgnored private var unread: (news: News, at: Date)?
   @ObservationIgnored private var isCaring = false
   /// Keeps the app running for a moment after they left it.
   @ObservationIgnored private var lingering = UIBackgroundTaskIdentifier.invalid
   /// The Mac was just told to sleep.
   @ObservationIgnored private var sleeping: Task<Void, Never>?
   @ObservationIgnored private var skipsSaved = false
+  /// How the Mac is, for what the person sees outside the app.
+  @ObservationIgnored private var glimpse: Glance?
+  @ObservationIgnored private var toldLast: Glance?
+  @ObservationIgnored private var telling: Task<Void, Never>?
+  @ObservationIgnored private var busySince = Date.now
+  @ObservationIgnored private let keeper = Keeper()
 
   private init() {
+    Keychain.share()
     pairing = Keychain.load()
     name = pairing?.mac ?? ""
     if pairing != nil { phase = .looking }
     screen.onNotice = { [weak self] in self?.notice = $0 }
-    phone.onAudio = { [weak self] on in self?.sound(on) }
-    phone.onMute = { [weak self] on in
-      self?.turn(!on)
-    }
-    phone.onEnd = { [weak self] in self?.hungUp() }
+    audio.onSound = { [weak self] data in Task { @MainActor in self?.take(data) } }
+    audio.onPause = { [weak self] on in Task { @MainActor in self?.isPaused = on } }
+    audio.onPlayed = { [weak self] in Task { @MainActor in self?.played() } }
+    keeper.onEnd = { [weak self] in self?.rest() }
   }
 
   var isConnected: Bool { phase == .connected }
-  var isCalling: Bool { call != .none }
-  /// They pressed to talk. iOS calls the rest of the call muted, so its own mute button and AirPods do the same.
-  var isTalking: Bool { isCalling && !isMuted }
-  var isLive: Bool { if case .live = call { true } else { false } }
-  @ObservationIgnored private var finishing: Task<Void, Never>?
-  var loudness: Double { isMuted ? 0 : audio?.loudness ?? 0 }
+  /// They pressed to talk, and Swoop only listens until they press again.
+  var isListening: Bool { voice == .opening || voice == .listening }
+  /// Pieces of an answer that are still to be said.
+  private var saying = 0
+  var isSpeaking: Bool { saying > 0 }
 
   // MARK: Pairing
 
@@ -146,7 +147,8 @@ final class Mac {
     // It may be another Mac.
     last = nil
     LastSeen.forget()
-    hangUp()
+    forgetOutside()
+    closeVoice()
     screen.stop()
     (pairing, name, isCode) = (new, new.mac, true)
     connect()
@@ -163,7 +165,7 @@ final class Mac {
     if pairing != nil { connect() }
   }
   func forget() {
-    hangUp()
+    closeVoice()
     screen.stop()
     // Before anything closes the connection, so the Mac forgets this device too.
     wire?.send(.unpair)
@@ -177,6 +179,7 @@ final class Mac {
     (pairing, name, turns, phase, displays) = (nil, "", [], .unpaired, [])
     (care, chats, chat, usage, last, takesCare, tellsUsage) = (nil, nil, nil, nil, nil, false, false)
     LastSeen.forget()
+    forgetOutside()
     show(MacState())
   }
 
@@ -188,16 +191,40 @@ final class Mac {
     isActive = on
     if on {
       stopLingering()
+      keeper.finish()
+      if isListening { audio.resume() }
+      settle()
+      Activities.shared.comeBack()
+      Task { await Herald.clear() }
       // A Mac that was put to sleep from here stays asleep until the person wants it back.
       if link == nil, phase != .asleep { connect() }
     } else {
+      // They left as the answer came, before Swoop could say it.
+      if let unread, unread.at.timeIntervalSinceNow > -5 { Task { await Herald.tell(unread.news) } }
+      unread = nil
       // Sharing ends here. Only the button starts it again.
       screen.stop()
       last?.save()
       // A password on its way still arrives. Otherwise its card closes, as it does with the connection.
       if password?.isSending != true { leavePassword() }
-      if !isCalling { linger() }
+      if isListening { forget(after: 600) } else { linger() }
+      Refresh.plan()
+      Remote.refresh()
     }
+  }
+  /// The app is about to go. What Swoop works on stays in sight.
+  func isLeaving() {
+    guard isActive, !isListening, isConnected, var glimpse else { return }
+    glimpse.state = state
+    guard glimpse.works else { return }
+    Activities.shared.leave(glimpse, since: busySince)
+    keeper.start(name)
+  }
+  /// Nothing keeps the app running any more.
+  private func rest() {
+    // Behind a question from iOS, or while Siri opens it, the app isn't active either.
+    guard UIApplication.shared.applicationState == .background else { return }
+    if !isActive, !isListening, !isSpeaking, !keeper.isRunning, lingering == .invalid { disconnect() }
   }
   /// What was just asked still reaches the Mac and its news still comes in, for as long as iOS lets the app run,
   /// about half a minute. The Mac goes on with it either way.
@@ -206,11 +233,11 @@ final class Mac {
     lingering = UIApplication.shared.beginBackgroundTask(withName: "Mac") { [weak self] in
       MainActor.assumeIsolated {
         guard let self else { return }
-        if !self.isActive, !self.isCalling { self.disconnect() }
         self.stopLingering()
+        self.rest()
       }
     }
-    if lingering == .invalid { disconnect() }
+    rest()
   }
   private func stopLingering() {
     guard lingering != .invalid else { return }
@@ -218,6 +245,10 @@ final class Mac {
     lingering = .invalid
   }
   private func disconnect() {
+    closeVoice()
+    Activities.shared.lose()
+    keeper.finish(false)
+    (glimpse, toldLast) = (nil, nil)
     link?.cancel()
     link = nil
     wire?.close()
@@ -245,7 +276,6 @@ final class Mac {
           guard !Task.isCancelled, let self else { return }
           self.wire = nil
           self.password = nil
-          self.isListening = false
           if self.sleeping != nil {
             // It went to sleep sooner than expected. Looking for it would wake it up again.
             self.sleeping?.cancel()
@@ -257,7 +287,7 @@ final class Mac {
           }
           if self.isCode, (error as? Wire.Failure)?.isRefusal == true { return self.dropCode() }
           tries += 1
-          if self.isCalling, self.patience == nil { self.wait(30) }
+          if self.voice == .answering, self.patience == nil { self.wait() }
           // One lost connection isn't worth a message yet.
           let isSure = tries > 1 || .now - start > .seconds(5) || (error as? Wire.Failure)?.isRefusal ?? true
           self.phase = isSure ? .trouble(error.localizedDescription) : .looking
@@ -284,13 +314,19 @@ final class Mac {
     (name, displays) = (welcome.mac, welcome.displays)
     (takesPasswords, takesKeys, takesFingers) = (welcome.takesPasswords == true, welcome.takesKeys == true, welcome.takesFingers == true)
     (takesCare, tellsUsage) = (welcome.takesCare == true, welcome.tellsUsage == true)
-    canGuess = welcome.guessesEnd == true
+    tellsGlance = welcome.glances == true
+    (Shelf.glances, Shelf.device) = (tellsGlance, Self.device)
     phase = .connected
+    if tellsGlance {
+      (glimpse, toldLast) = (nil, nil)
+      wire.send(.glance(true))
+      if isActive { Task { await Herald.ask() } }
+    }
     if isCaring { follow(true) }
     if notice != Self.badCode { notice = nil }
-    if case .live = call { stopWaiting() }
+    stopWaiting()
     wire.send(.aloud(speaksAnswers))
-    if case .none = call {} else { sendCall() }
+    if voice != .off { sendTurn() }
     try await withTaskCancellationHandler {
       for try await packet in wire.packets { receive(packet) }
     } onCancel: {
@@ -300,15 +336,20 @@ final class Mac {
   }
   private func receive(_ packet: Packet) {
     if let sound = Sound.speech(packet) {
-      if isCalling { audio?.play(sound.pcm, rate: sound.rate) }
+      // Never while they talk. Away from the app, a notification has the answer.
+      guard voice == .answering, isActive || isSpeaking else { return }
+      unread = nil
+      saying += 1
+      settling?.cancel()
+      audio.play(sound.pcm, rate: sound.rate)
       return
     }
     switch packet.fromMac {
     case .state(let new): show(new)
-    case .hush: audio?.hush()
+    case .hush: audio.hush()
     case .ended(let why):
       if !why.isEmpty { notice = why }
-      phone.dropped(.remoteEnded)
+      closeVoice()
     // Presses go with the picture.
     case .unpressed, .holding: break
     case .trouble(let text):
@@ -324,12 +365,19 @@ final class Mac {
     case .usage(let new):
       usage = new
       remember()
+    case .glance(let new):
+      // A button outside the app can have a newer one already.
+      if let glimpse, glimpse.at > new.at { break }
+      glimpse = new
+      tellNews()
     case .passwordBox(let box):
+      isHeard = true
       notice = nil
       let entry = PasswordEntry(box)
       password = entry
       if box.unlocks == true { Task { await fillSaved(entry) } }
     case .passwordSaid(let id, let edits):
+      isHeard = true
       guard let entry = password, entry.box.id == id, !entry.isSending else { break }
       for edit in edits where entry.draft.apply(edit) { typePassword() }
     case .passwordOver(let id, let why):
@@ -349,17 +397,17 @@ final class Mac {
   private func show(_ new: MacState) {
     let old = state
     state = new
-    (heard, question, isBusy, isListening, isLocked) = (new.heard, new.question, new.busy, new.listening && isCalling, new.locked)
+    if new.busy, !old.busy { busySince = .now }
+    if voice == .answering, !isUnsent, (new.busy, new.request, new.question) != (old.busy, old.request, old.question) { isHeard = true }
+    defer {
+      tellNews()
+      settle()
+    }
+    (question, isBusy, isLocked) = (new.question, new.busy, new.locked)
     isAwake = new.awake == true
     if let found = new.ideas, found != ideas { ideas = found }
     // A Mac with an older Swoop only says whether it works.
     (doing, line) = (new.doing.flatMap(Doing.init) ?? (new.question != nil ? .asking : new.busy ? .working : .idle), new.line ?? "")
-    if case .connecting = call, new.listening {
-      stopWaiting()
-      call = .live(since: .now)
-      phone.connected()
-      if isMuted { phone.mute(true) }
-    }
     // The first news after connecting is about something from before, unless it is still going on.
     let isOld = isFirst && !new.busy && new.question == nil
     isFirst = false
@@ -375,6 +423,43 @@ final class Mac {
     guard var turn = turns.last, turn.isBusy || new.busy || old.question != nil || !new.answer.isEmpty || new.failed else { return }
     (turn.answer, turn.status, turn.isBusy, turn.hasFailed) = (new.answer, new.status, new.busy, new.failed)
     if turn != turns.last { turns[turns.count - 1] = turn }
+  }
+
+  /// For the widgets, the Live Activities and the notifications.
+  private func tellNews() {
+    guard var new = glimpse else { return }
+    (new.at, new.state) = (.now, state)
+    (new.state.heard, new.state.ideas) = ("", nil)
+    Activities.shared.take(new, isLive: true)
+    // Every word of an answer is a new state, and none of them is news.
+    guard !new.bare.isSame(as: toldLast) else { return }
+    let isSeen = toldLast.map { $0.rule == new.rule && $0.isCharging == new.isCharging && $0.jobs.map(\.state) == new.bare.jobs.map(\.state) } ?? false
+    if isActive, voice == .answering, let news = News.between(toldLast, new, names: false).first(where: { $0.kind == .request }) { unread = (news, .now) }
+    toldLast = new.bare
+    Shelf.save(new)
+    if !isSeen { Remote.refresh() }
+    let (before, sees, hears) = (telling, isActive, isSpeaking)
+    telling = Task {
+      await before?.value
+      // Swoop is saying it.
+      await Herald.take(new) { sees && ($0.kind == .question || $0.kind == .request) || hears && $0.kind == .request }
+      await Activities.shared.settle()
+      if !new.works, !isActive { keeper.finish() }
+      rest()
+    }
+  }
+  /// A widget, a control or a notification changed something, and this is how it is since.
+  func saw(_ new: Glance) {
+    guard tellsGlance, glimpse.map({ $0.at < new.at }) ?? true else { return }
+    (glimpse, toldLast) = (new, new.bare)
+  }
+  private func forgetOutside() {
+    (glimpse, toldLast, tellsGlance) = (nil, nil, false)
+    keeper.finish(false)
+    Shelf.forget()
+    Herald.forget()
+    Activities.shared.endAll()
+    Remote.refresh()
   }
 
   /// Shows what this can do before a Mac is paired.
@@ -397,7 +482,10 @@ final class Mac {
     }
     wire.send(.say(text))
   }
-  func stop() { wire?.send(.stop) }
+  func stop() {
+    wire?.send(.stop)
+    audio.hush()
+  }
   func answer(_ question: Question, _ yes: Bool) { wire?.send(.answer(question.id, yes)) }
 
   /// Asks the Mac which password box is in front. The card opens when there is one.
@@ -489,7 +577,7 @@ final class Mac {
   func sleep() {
     guard let wire else { return }
     notice = nil
-    hangUp()
+    closeVoice()
     wire.send(.sleep)
     sleeping?.cancel()
     sleeping = Task {
@@ -511,7 +599,7 @@ final class Mac {
     wire?.send(.chat(id, summarized: summarized))
   }
 
-  /// The person pressed Show Mac Screen. Nothing else may start it: not a call, not opening the app,
+  /// The person pressed Show Mac Screen. Nothing else may start it: not the voice button, not opening the app,
   /// not turning the phone and not coming back to it.
   func showScreen() {
     guard let pairing, isConnected else { return }
@@ -519,113 +607,138 @@ final class Mac {
   }
   func hideScreen() { screen.stop() }
 
-  // MARK: The call
+  // MARK: Talking
 
-  func startCall() {
-    guard !isCalling, pairing != nil else { return }
+  /// The voice button. From here on Swoop only listens: a pause sends nothing, and it says nothing in between.
+  func startTalking() {
+    guard !isListening, pairing != nil else { return }
     Task {
       guard await AVAudioApplication.requestRecordPermission() else {
-        notice = String(localized: "Turn on the microphone for Swoop in Settings to call your Mac.")
+        notice = String(localized: "Turn on the microphone for Swoop in Settings to talk to your Mac.")
         return
       }
-      guard !isCalling else { return }
-      call = .connecting
+      guard !isListening else { return }
       notice = nil
-      isMuted = !sendsItself
+      settling?.cancel()
+      stopWaiting()
+      audio.hush()
+      if let finishing {
+        // Pressed again before the last word was sent: it goes on.
+        finishing.cancel()
+        self.finishing = nil
+        voice = .listening
+        return
+      }
+      voice = .opening
+      // What the Mac never got goes out together with this.
+      if !isUnsent { spoken = [] }
+      (isUnsent, isHeard) = (true, false)
       if link == nil { connect() }
-      wait(15)
+      sendTurn()
       do {
-        try await phone.start(name)
-        sendCall()
+        try await audio.listen()
+        if voice == .opening { voice = .listening }
       } catch {
+        guard isListening else { return }
         notice = error.localizedDescription
-        phone.dropped(.failed)
+        closeVoice()
       }
     }
   }
-  /// A call without the Mac ends by itself.
-  private func wait(_ seconds: Double) {
+  /// Send Now. Only this lets Swoop act on what they said.
+  func sendNow() {
+    guard isListening else { return }
+    voice = .answering
+    // The end of the last word is still in the microphone.
+    finishing = Task {
+      try? await Task.sleep(for: .milliseconds(300))
+      guard !Task.isCancelled else { return }
+      finishing = nil
+      audio.close()
+      if isConnected, wire != nil { endTurn() } else { wait() }
+    }
+  }
+  /// Nothing of it is sent.
+  func stopTalking() { if isListening { closeVoice() } }
+
+  private func take(_ sound: Data) {
+    guard isListening || finishing != nil else { return }
+    spoken.append(sound)
+    // A Mac that comes back after a long time gets the last twenty minutes.
+    if spoken.count > 12_000 { spoken.removeFirst(spoken.count - 12_000) }
+    wire?.send(Packet(.microphone, sound))
+  }
+  /// Opens the line, with all that was said before it was there.
+  private func sendTurn() {
+    guard let wire else { return }
+    wire.send(.call(true))
+    wire.send(.talk(isUnsent))
+    guard isUnsent else { return }
+    for piece in spoken { wire.send(Packet(.microphone, piece)) }
+    if voice == .answering, finishing == nil { endTurn() }
+  }
+  private func endTurn() {
+    wire?.send(.talk(false))
+    (isUnsent, spoken) = (false, [])
+    settle()
+  }
+  /// The line stays open until the Mac has done and said all of it, and a little longer for what comes late.
+  private func settle() {
+    settling?.cancel()
+    settling = nil
+    guard voice == .answering, !isUnsent, finishing == nil, !isBusy, question == nil, !isSpeaking, state.heard.isEmpty else { return }
+    settling = Task {
+      try? await Task.sleep(for: .seconds(8))
+      guard !Task.isCancelled else { return }
+      if !isHeard, notice == nil { notice = String(localized: "Your Mac didn’t hear anything to do.") }
+      closeVoice()
+    }
+  }
+  /// They talk on in another app or with the screen locked, but nobody leaves a microphone open for long.
+  private func forget(after seconds: Double) {
+    settling?.cancel()
+    settling = Task {
+      try? await Task.sleep(for: .seconds(seconds))
+      guard !Task.isCancelled, isListening, !isActive else { return }
+      notice = String(localized: "Swoop stopped listening after ten minutes in the background. Nothing was sent.")
+      closeVoice()
+    }
+  }
+  private func played() {
+    saying = max(0, saying - 1)
+    guard !isSpeaking else { return }
+    settle()
+    Task {
+      try? await Task.sleep(for: .seconds(1.5))
+      guard voice == .answering, !isSpeaking, finishing == nil else { return }
+      audio.close()
+      rest()
+    }
+  }
+  /// They pressed Send Now and the Mac isn't there.
+  private func wait() {
     stopWaiting()
     patience = Task {
-      try? await Task.sleep(for: .seconds(seconds))
+      try? await Task.sleep(for: .seconds(30))
       guard !Task.isCancelled else { return }
-      if notice == nil { notice = Wire.Failure.unreachable.localizedDescription }
-      phone.dropped(call == .connecting ? .unanswered : .failed)
+      if notice == nil, !isUnsent { notice = Wire.Failure.unreachable.localizedDescription }
+      closeVoice()
     }
   }
   private func stopWaiting() {
     patience?.cancel()
     patience = nil
   }
-  func hangUp() { if isCalling { phone.end() } }
-  /// Press to talk, press again to send it.
-  func toggleTalk() { if isLive { phone.mute(!isMuted) } }
-  /// They don't want to wait until the Mac is sure.
-  func sendNow() { if isLive { wire?.send(.talk(false)) } }
-  private func sendCall() {
-    wire?.send(.call(true))
-    if isHandsFree { return wire?.send(.guess(true)) ?? () }
-    // An older Mac can't tell when they are done, so there they press to talk.
-    if sendsItself, !isMuted { return phone.mute(true) }
-    wire?.send(.talk(false))
-    if isTalking { wire?.send(.talk(true)) }
-  }
-  private func turn(_ on: Bool) {
-    guard isCalling, on == isMuted else { return }
-    isMuted = !on
-    if isHandsFree {
-      // Only the microphone goes off. What was said until then is sent once the Mac hears that it is quiet.
-      audio?.isMuted = !on
-      return
-    }
-    if on {
-      // Pressed again before the last turn was sent: it goes on.
-      if let finishing {
-        finishing.cancel()
-        self.finishing = nil
-        return
-      }
-      audio?.hush()
-      wire?.send(.talk(true))
-      audio?.isMuted = false
-    } else {
-      // The end of the last word is still in the microphone.
-      finishing = Task {
-        try? await Task.sleep(for: .milliseconds(300))
-        guard !Task.isCancelled else { return }
-        finishing = nil
-        audio?.isMuted = true
-        wire?.send(.talk(false))
-      }
-    }
-  }
-  private func sound(_ on: Bool) {
-    audio?.stop()
-    audio = nil
-    guard on, isCalling else { return }
-    let audio = CallAudio { [weak self] data in
-      Task { @MainActor in self?.wire?.send(Packet(.microphone, data)) }
-    }
-    audio.isMuted = isMuted
-    do {
-      try audio.start()
-      self.audio = audio
-    } catch {
-      notice = error.localizedDescription
-      phone.dropped(.failed)
-    }
-  }
-  private func hungUp() {
+  private func closeVoice() {
+    guard voice != .off else { return }
+    if voice == .answering, isUnsent, notice == nil { notice = String(localized: "Your Mac can’t be reached, so it didn’t get what you said.") }
     stopWaiting()
-    audio?.stop()
-    audio = nil
-    finishing?.cancel()
-    finishing = nil
-    guard isCalling else { return }
-    call = .none
-    isMuted = false
+    for task in [finishing, settling] { task?.cancel() }
+    (finishing, settling) = (nil, nil)
+    (voice, isPaused, isUnsent, spoken, saying) = (.off, false, false, [], 0)
+    audio.close()
     wire?.send(.call(false))
-    if !isActive { disconnect() }
+    rest()
   }
 }
 
@@ -639,7 +752,7 @@ final class Mac {
       wire?.close()
       (pairing, link, wire, sleeping) = (nil, nil, nil, nil)
       if look == "pair" { return (name, turns, phase) = ("", [], .unpaired) }
-      (name, phase, takesCare, canGuess) = ("Studio Mac", .connected, true, true)
+      (name, phase, takesCare) = ("Studio Mac", .connected, true)
       let day = Turn(request: "What’s on my calendar today?", answer: "Two things. **Lunch with Sam** at 12:30, and **Physics review** at 4:00 in the library.", status: "Done")
       let open = Turn(request: "Open my newest download", answer: "", status: "Opened Reading list.pdf")
       switch look {
@@ -653,20 +766,14 @@ final class Mac {
       case "busy":
         turns = [day, Turn(request: "Find a table for two on Friday", status: "Opening Safari…", isBusy: true)]
         (isBusy, doing, line) = (true, .working, "Finding a table for two")
-      case "call":
-        turns = [day]
-        (call, isListening) = (.live(since: .now), true)
-      case "talk":
-        turns = [day]
-        (call, isListening, heard) = (.live(since: .now), true, "Move the physics review to five and tell Sam")
+      case "talk": (turns, voice) = ([day], .listening)
       case "question":
         turns = [Turn(request: "Tell Sam I’m running late", status: "Waiting for you", isBusy: true)]
         question = Question(id: UUID(), title: "Send this message?", details: "Running ten minutes late, sorry!", place: "Messages, to Sam", yes: "Send")
         (isBusy, doing, line) = (true, .asking, "Waiting for your answer")
       case "screen": (turns, takesPasswords, takesKeys, takesFingers) = ([day], true, true, true); screen.pretend()
-      case "screencall":
-        (turns, takesPasswords, takesKeys, takesFingers) = ([day], true, true, true)
-        (call, isListening, heard) = (.live(since: .now), true, "Move the physics review to five and tell Sam")
+      case "screentalk":
+        (turns, voice, takesPasswords, takesKeys, takesFingers) = ([day], .listening, true, true, true)
         screen.pretend()
       case "asleep": phase = .asleep
       case "looking": phase = .looking
@@ -685,6 +792,35 @@ final class Mac {
         remember()
         (phase, care, usage) = (.trouble("Your Mac can’t be reached."), nil, nil)
       default: showExample(true)
+      }
+      pretendOutside(look)
+    }
+    /// The same for what shows outside the app: `live` starts both Live Activities, `work` only the one for a request, and `news` sends one of each notification.
+    private func pretendOutside(_ look: String) {
+      var new = Glance()
+      (new.mac, new.battery, new.rule) = (name, 82, AwakeRule(until: .now.addingTimeInterval(5400)))
+      (new.windows, new.jobs) = (Example.usage.windows, Example.usage.jobs)
+      (Shelf.glances, Shelf.device) = (false, Self.device)
+      Shelf.save(new)
+      if ["live", "work"].contains(look) {
+        if look == "work" { new.rule = nil }
+        (new.state.busy, new.state.line) = (true, "Finding a table for two")
+        Task {
+          // Coming on screen ends what they can see in the app.
+          try? await Task.sleep(for: .seconds(1))
+          Activities.shared.take(new, isLive: true)
+          Activities.shared.leave(new, since: .now)
+        }
+      }
+      Remote.refresh()
+      guard look == "news" else { return }
+      Task {
+        await Herald.ask()
+        Shelf.save(new, as: .told)
+        (new.rule, new.battery) = (nil, 18)
+        new.state.question = Question(id: UUID(), title: "Send this message?", details: "Running ten minutes late, sorry!", place: "Messages, to Sam", yes: "Send")
+        for n in new.jobs.indices where new.jobs[n].state == .working { new.jobs[n].state = .waiting }
+        await Herald.take(new)
       }
     }
   }

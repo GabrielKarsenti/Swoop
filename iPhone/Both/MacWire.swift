@@ -111,8 +111,9 @@ final class Wire: Sendable {
 
   /// Looks on the local network and at the addresses the Mac had last, and takes the first that
   /// proves it is the paired Mac.
-  static func connect(_ pairing: Pairing, _ channel: PhoneMessage.Channel, as device: Device) async throws -> (Wire, Welcome) {
-    wake(pairing)
+  /// Without `wakes`, a Mac that sleeps isn't woken up for it.
+  static func connect(_ pairing: Pairing, _ channel: PhoneMessage.Channel, as device: Device, wakes: Bool = true) async throws -> (Wire, Welcome) {
+    if wakes { wake(pairing) }
     return try await withThrowingTaskGroup(of: (Wire, Welcome).self) { group in
       group.addTask {
         guard let endpoint = await browse(pairing.name) else { throw Failure.unreachable }

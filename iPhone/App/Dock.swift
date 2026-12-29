@@ -1,4 +1,3 @@
-import AVKit
 import SwiftUI
 
 /// Everything to press, within reach of a thumb.
@@ -7,34 +6,18 @@ struct Dock: View {
   @Binding var draft: String
   /// Beside the Mac on an iPhone on its side, where height is short.
   let isFlat: Bool
-  @State private var isTyping = false
   var body: some View {
     VStack(spacing: isFlat ? 10 : 14) {
       if let question = mac.question, !question.yes.isEmpty {
         QuestionCard(question: question) { mac.answer(question, $0) }
       }
       if let entry = mac.password { PasswordCard(mac: mac, entry: entry, isFlat: isFlat).id(entry.id) }
-      if mac.isCalling {
-        if isFlat {
-          if mac.showsWords, mac.password == nil, !mac.heard.isEmpty {
-            Text(mac.heard).font(.callout.weight(.medium)).lineLimit(2).truncationMode(.head).multilineTextAlignment(.center)
-          }
-        } else if mac.showsWords, mac.password == nil {
-          VoiceLine(heard: mac.heard, isListening: mac.isListening, isMuted: mac.isMuted, loudness: { mac.loudness })
-        }
-        if isTyping { AskBar(mac: mac, draft: $draft) }
-        if !isFlat || !isTyping { TalkButton(mac: mac, height: isFlat ? 52 : 68) }
-        CallControls(mac: mac, isTyping: $isTyping)
-      } else {
-        AskBar(mac: mac, draft: $draft)
-      }
+      if mac.isListening { ListeningBar(mac: mac) } else { AskBar(mac: mac, draft: $draft) }
     }
     .padding(.horizontal, 16).padding(.top, isFlat ? 6 : 12).padding(.bottom, isFlat ? 4 : 12)
-    .animation(.smooth(duration: 0.3), value: mac.isCalling)
+    .animation(.smooth(duration: 0.25), value: mac.isListening)
     .animation(.smooth(duration: 0.3), value: mac.question)
-    .animation(.smooth(duration: 0.3), value: isTyping)
     .animation(.smooth(duration: 0.3), value: mac.password?.id)
-    .onChange(of: mac.isCalling) { isTyping = false }
   }
 }
 
@@ -63,17 +46,23 @@ struct AskBar: View {
           }
         }
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 27, style: .continuous))
-        if mac.isBusy, isEmpty {
+        if mac.isBusy || mac.isSpeaking, isEmpty {
           RoundButton(title: "Stop", symbol: "stop.fill", color: .red, action: mac.stop)
-        } else if !isEmpty || mac.isCalling || onDone != nil {
+        } else if !isEmpty || onDone != nil {
           RoundButton(title: "Send", symbol: "arrow.up", color: .swoopFill, action: send).disabled(isEmpty)
         }
-        if !mac.isCalling, isEmpty, onDone == nil {
-          RoundButton(title: "Call Mac", symbol: "phone.fill", color: .talkFill, action: mac.startCall)
-        }
+        if isEmpty, onDone == nil { VoiceButton(mac: mac) }
       }
     }
     .onAppear { if onDone != nil { isFocused = true } }
+    // From a widget, Control Center or Siri. The field has to be there before it can take the keyboard.
+    .task(id: mac.goes) {
+      guard mac.goes == .ask else { return }
+      try? await Task.sleep(for: .milliseconds(400))
+      guard !Task.isCancelled else { return }
+      isFocused = true
+      mac.goes = nil
+    }
   }
   private var hint: LocalizedStringKey { mac.question.map { $0.yes.isEmpty } == true ? "Answer your Mac" : "Ask your Mac" }
   private func send() {
@@ -100,77 +89,39 @@ struct RoundButton: View {
   }
 }
 
-/// What the Mac hears while it hears it.
-private struct VoiceLine: View {
-  let heard: String
-  let isListening: Bool
-  let isMuted: Bool
-  let loudness: () -> Double
-  var body: some View {
-    VStack(spacing: 6) {
-      Glide(loudness: loudness, isLive: isListening && !isMuted).frame(height: 64).accessibilityHidden(true)
-      Text(heard.isEmpty ? hint : LocalizedStringKey(stringLiteral: heard))
-        .font(heard.isEmpty ? .callout : .title3.weight(.medium))
-        .foregroundStyle(heard.isEmpty ? Color.onSky : .primary)
-        .lineLimit(3).truncationMode(.head)
-        .multilineTextAlignment(.center)
-    }
-    .frame(maxWidth: .infinity)
-  }
-  private var hint: LocalizedStringKey { !isListening ? "Connecting…" : isMuted ? "Tap the button, then talk" : "Go ahead. Take your time." }
-}
-
-/// Without hands, it only shortens the wait. Otherwise press to talk, press again to send, and a pause sends nothing.
-struct TalkButton: View {
+/// Press it and talk.
+struct VoiceButton: View {
   let mac: Mac
-  var height = 68.0
-  private var title: LocalizedStringKey {
-    guard mac.isHandsFree, mac.isTalking else { return mac.isTalking ? "Tap to Send" : "Tap to Talk" }
-    return mac.heard.isEmpty ? "Listening" : "Send Now"
-  }
-  private var symbol: String {
-    guard mac.isTalking else { return "mic.fill" }
-    return mac.isHandsFree && mac.heard.isEmpty ? "waveform" : "arrow.up"
-  }
-  /// It may go out just as the finger comes down, so then a tap does nothing.
-  private func press() {
-    guard mac.isHandsFree, mac.isTalking else { return mac.toggleTalk() }
-    if !mac.heard.isEmpty { mac.sendNow() }
-  }
-  var body: some View {
-    Button(action: press) {
-      Label(title, systemImage: symbol)
-        .font(.title3.bold()).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: height)
-        .contentTransition(.symbolEffect(.replace))
-        .glassEffect(.regular.tint(mac.isTalking ? .talkFill : .swoopFill).interactive(), in: .capsule)
-    }
-    .buttonStyle(.plain)
-    .disabled(!mac.isLive).opacity(mac.isLive ? 1 : 0.5)
-    .sensoryFeedback(.impact, trigger: mac.isTalking)
-  }
+  var body: some View { RoundButton(title: "Talk", symbol: "mic.fill", color: .talkFill, action: mac.startTalking) }
 }
-
-struct CallControls: View {
+/// While they talk nothing here moves or answers. Send Now sends it, and Stop, where the voice button was, throws it away.
+private struct ListeningBar: View {
   let mac: Mac
-  @Binding var isTyping: Bool
   var body: some View {
-    // Five fit next to each other on the narrowest iPhone, and there they mustn't melt together.
-    GlassEffectContainer(spacing: mac.isHandsFree ? 4 : 18) {
-      HStack(spacing: mac.isHandsFree ? 10 : 14) {
-        WordsToggle(mac: mac)
-        if mac.isHandsFree {
-          RoundToggle(title: mac.isMuted ? "Unmute" : "Mute", symbol: mac.isMuted ? "mic.slash.fill" : "mic.fill", isOn: mac.isMuted, action: mac.toggleTalk)
-        }
-        RouteButton().frame(width: 60, height: 60).glassEffect(.regular.interactive(), in: .circle)
-          .accessibilityLabel("Speaker")
-        if mac.isBusy {
-          RoundToggle(title: "Stop", symbol: "stop.fill", isOn: false, action: mac.stop)
-        } else {
-          RoundToggle(title: "Type", symbol: "keyboard", isOn: isTyping) { isTyping.toggle() }
-        }
-        HangUpButton(action: mac.hangUp)
+    GlassEffectContainer(spacing: 10) {
+      HStack(spacing: 10) {
+        SendNowButton(mac: mac)
+        StopTalkingButton(mac: mac)
       }
     }
+  }
+}
+struct SendNowButton: View {
+  let mac: Mac
+  var body: some View {
+    Button(action: mac.sendNow) {
+      Label("Send Now", systemImage: "arrow.up")
+        .font(.title3.bold()).foregroundStyle(.white).lineLimit(1).frame(maxWidth: .infinity).frame(height: 54)
+        .glassEffect(.regular.tint(.talkFill).interactive(), in: .capsule)
+    }
+    .buttonStyle(.plain)
+  }
+}
+struct StopTalkingButton: View {
+  let mac: Mac
+  var body: some View {
+    RoundButton(title: "Stop", symbol: "stop.fill", color: .red, action: mac.stopTalking)
+      .accessibilityHint("Stops listening and sends nothing")
   }
 }
 struct RoundToggle: View {
@@ -189,29 +140,6 @@ struct RoundToggle: View {
     .accessibilityAddTraits(isOn ? .isSelected : [])
   }
 }
-struct HangUpButton: View {
-  let action: () -> Void
-  var body: some View {
-    Button(action: action) {
-      Image(systemName: "phone.down.fill").font(.title2).foregroundStyle(.white).frame(width: 60, height: 60)
-        .glassEffect(.regular.tint(.red).interactive(), in: .circle)
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel("End")
-  }
-}
-/// The system's own list of speakers and headphones.
-struct RouteButton: UIViewRepresentable {
-  func makeUIView(context: Context) -> AVRoutePickerView {
-    let view = AVRoutePickerView()
-    view.tintColor = .label
-    view.activeTintColor = .label
-    view.prioritizesVideoDevices = false
-    return view
-  }
-  func updateUIView(_ view: AVRoutePickerView, context: Context) {}
-}
-
 /// Swoop waits for a yes before something that is hard to take back.
 struct QuestionCard: View {
   let question: Question

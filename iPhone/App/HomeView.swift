@@ -125,25 +125,32 @@ struct HomeView: View {
     .onChange(of: mac.screen.phase == .off) { _, isOff in if isOff { (touches, isExpanded) = (false, false) } }
     .onChange(of: touches && mac.screen.phase == .live && (isStage || isSide)) { _, canKey in if !canKey { isKeying = false } }
     .onChange(of: touches && !isKeying) { _, canHold in if !canHold { mac.screen.keys = [] } }
-    .onChange(of: mac.isCalling || mac.screen.phase == .live, initial: true) { _, inUse in
+    .onChange(of: mac.voice != .off || mac.screen.phase == .live, initial: true) { _, inUse in
       UIApplication.shared.isIdleTimerDisabled = inUse
+    }
+    .onChange(of: mac.goes, initial: true) { _, place in
+      guard let place else { return }
+      showsSettings = false
+      showsMac = [.mac, .limits, .chats].contains(place)
+      if place == .home { mac.goes = nil }
     }
     .sheet(isPresented: $showsSettings) { SettingsView(mac: mac) }
     .sheet(isPresented: $showsMac) { CareView(mac: mac) }
     .modifier(Feedback(mac: mac))
   }
-  /// One sign, one color of the sky, for the Mac and the call together.
+  /// One sign, one color of the sky, for the Mac and the microphone together.
   private var mood: Mood {
+    if mac.isListening { return .listening }
     if mac.question != nil { return .asking }
     switch mac.phase {
     case .asleep: return .asleep
     case .looking, .trouble, .unpaired: return .searching
-    case .connected: return mac.isListening && mac.isTalking && !mac.isBusy ? .listening : Mood(mac.doing)
+    case .connected: return Mood(mac.doing)
     }
   }
   private var header: some View {
     MacHeader(
-      name: mac.name, mood: mood, phase: mac.phase, call: mac.call, doing: mac.doing, line: isFlat ? "" : mac.line, isAwake: mac.isAwake, wake: mac.connect,
+      name: mac.name, mood: mood, phase: mac.phase, voice: mac.voice, isPaused: mac.isPaused, doing: mac.doing, line: isFlat ? "" : mac.line, isAwake: mac.isAwake, wake: mac.connect,
       care: mac.takesCare && mac.isConnected || mac.last != nil ? { showsMac = true } : nil, settings: { showsSettings = true })
   }
 }
@@ -171,11 +178,10 @@ private struct Feedback: ViewModifier {
   let mac: Mac
   func body(content: Content) -> some View {
     content
-      .sensoryFeedback(.success, trigger: mac.isListening) { !$0 && $1 }
-      // It went out by itself.
-      .sensoryFeedback(.impact, trigger: mac.heard.isEmpty) { mac.isHandsFree && mac.isLive && !$0 && $1 }
-      .sensoryFeedback(.warning, trigger: mac.question?.id) { $1 != nil }
-      .sensoryFeedback(.impact(weight: .light), trigger: mac.isBusy) { $0 && !$1 }
+      // The buttons themselves. While they talk, nothing else is felt.
+      .sensoryFeedback(.impact, trigger: mac.isListening)
+      .sensoryFeedback(.warning, trigger: mac.question?.id) { $1 != nil && !mac.isListening }
+      .sensoryFeedback(.impact(weight: .light), trigger: mac.isBusy) { $0 && !$1 && !mac.isListening }
   }
 }
 
@@ -183,7 +189,8 @@ private struct MacHeader: View {
   let name: String
   let mood: Mood
   let phase: Mac.Phase
-  let call: Mac.Call
+  let voice: Mac.Voice
+  let isPaused: Bool
   let doing: Doing
   let line: String
   let isAwake: Bool
@@ -216,7 +223,7 @@ private struct MacHeader: View {
     .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
   }
   private func words(hasBadge: Bool) -> some View {
-    MoodHeader(mood: mood, name: name, line: phase == .connected ? line : "", hasBadge: hasBadge) { MacStatus(phase: phase, call: call, doing: doing) }
+    MoodHeader(mood: mood, name: name, line: phase == .connected ? line : "", hasBadge: hasBadge) { MacStatus(phase: phase, voice: voice, isPaused: isPaused, doing: doing) }
   }
   private var buttons: some View {
     HStack(spacing: 12) {
@@ -236,17 +243,19 @@ private struct MacHeader: View {
 }
 private struct MacStatus: View {
   let phase: Mac.Phase
-  let call: Mac.Call
+  let voice: Mac.Voice
+  let isPaused: Bool
   let doing: Doing
   /// The badge has the color and the sign, so this is only words.
   var body: some View {
-    switch (phase, call) {
-    case (_, .connecting): Text("Calling…")
-    case (.connected, .live(let since)): Text("On a call, \(Text(since, style: .timer))").monospacedDigit()
-    case (.connected, .none): Text(doing == .idle ? "Ready" : doing.title).contentTransition(.opacity)
-    case (.asleep, _): Text("Asleep")
-    case (.trouble(let text), _): Text(text).foregroundStyle(Color.wrong)
-    case (.looking, _), (.unpaired, _): Text("Looking for your Mac…")
+    switch phase {
+    case .connected where isPaused: Text("Something else uses the microphone")
+    case .connected where voice == .opening: Text("One moment…")
+    case .connected where voice == .listening: Text("Listening")
+    case .connected: Text(doing == .idle ? "Ready" : doing.title).contentTransition(.opacity)
+    case .asleep: Text("Asleep")
+    case .trouble(let text): Text(text).foregroundStyle(Color.wrong)
+    case .looking, .unpaired: Text("Looking for your Mac…")
     }
   }
 }
@@ -269,7 +278,7 @@ private struct Conversation: View {
       VStack(alignment: .leading, spacing: 22) {
         Notices(mac: mac)
         if mac.turns.isEmpty {
-          Examples(title: "Call, or type something like", ideas: mac.ideas) { draft = $0 }
+          Examples(title: "Talk, or type something like", ideas: mac.ideas) { draft = $0 }
         } else {
           ForEach(mac.turns) { TurnView(turn: $0) }
         }

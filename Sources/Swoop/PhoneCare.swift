@@ -113,6 +113,7 @@ extension PhoneLink {
     switch message {
     case .care(let on): care(guest, on)
     case .awake(let rule): attempt { if let rule { try await noctal.keep(rule) } else { try await noctal.allow() } }
+    case .longer: attempt { try await noctal.keep(.longer(noctal.rule)) }
     case .sleep: attempt { try await noctal.sleepNow() }
     case .noctal(let wish): noctal.tell(wish)
     case .lock: if !Machine.lock() { guest.send(.trouble("macOS didn’t lock your Mac.")) }
@@ -120,6 +121,7 @@ extension PhoneLink {
     case .floors(let saver, let floor): change { ($0.lowPowerFloor, $0.endFloor) = (min(90, max(0, saver)), min(50, max(0, floor))) }
     case .usage(let on): usage(guest, on)
     case .checkUsage: guest.using?.check(30)
+    case .glance(let on): followGlance(guest, on)
     case .chats(let search): Task { guest.send(.chats(search, await chats(String(search.prefix(200))))) }
     case .chat(let id, let summarized): Task { await chat(id, summarized: summarized, for: guest) }
     default: return false

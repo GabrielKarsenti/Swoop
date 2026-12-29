@@ -6,13 +6,14 @@ struct CareView: View {
   let mac: Mac
   @Environment(\.dismiss) private var dismiss
   @State private var isAskingToSleep = false
+  @State private var path = [Page]()
   /// It answers, so it can be changed too.
   private var isThere: Bool { mac.isConnected || mac.isExample }
   private var care: MacCare? { isThere ? mac.care : mac.last?.care }
   private var usage: UsageReport? { isThere ? mac.usage : mac.last?.usage }
 
   var body: some View {
-    NavigationStack {
+    NavigationStack(path: $path) {
       TimelineView(.periodic(from: .now, by: 30)) { time in
         SkyForm {
           if let care {
@@ -60,7 +61,22 @@ struct CareView: View {
     }
     .onAppear { if !mac.isExample { mac.follow(true) } }
     .onDisappear { if !mac.isExample { mac.follow(false) } }
-    .onChange(of: isThere) { _, isThere in if !isThere, mac.last == nil { dismiss() } }
+    .onChange(of: isThere) { _, isThere in
+      go()
+      if !isThere, mac.last == nil { dismiss() }
+    }
+    .onChange(of: mac.goes, initial: true) { go() }
+  }
+  /// To the page that a widget or a notification is about. The first one has the limits too, for as long as the Mac isn't there.
+  private func go() {
+    guard let place = mac.goes, isThere || place == .mac else { return }
+    switch place {
+    case .mac: path = []
+    case .limits: path = [.usage(nil)]
+    case .chats: path = [.chats]
+    case .home, .ask: return
+    }
+    mac.goes = nil
   }
 
   private func machine(_ care: MacCare) -> some View {

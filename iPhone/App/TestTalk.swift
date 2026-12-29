@@ -2,22 +2,23 @@
   import AVFoundation
   import UIKit
 
-  /// A call made by a test in the Simulator: recordings stand in for the microphone and nothing
+  /// Talking for a test in the Simulator: recordings stand in for the microphone and nothing
   /// comes out of the speaker. This isn't in the app on a phone.
   ///
   /// `SWOOP_TEST_SOUNDS` is a folder. Each WAV file put there is said once, by name order, and
   /// `log.txt` there tells what arrived and when.
-  enum TestCall {
+  enum TestTalk {
     private static let folder = ProcessInfo.processInfo.environment["SWOOP_TEST_SOUNDS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
     static var isOn: Bool { folder != nil }
+    /// Only the one task that talks uses it.
+    nonisolated(unsafe) private static var said = Set<String>()
     nonisolated(unsafe) private static var job: Task<Void, Never>?
     private static let lock = NSLock()
 
-    static func begin(muted: @escaping @Sendable () -> Bool, level: @escaping @Sendable (Float) -> Void, _ onSound: @escaping @Sendable (Data) -> Void) {
+    static func begin(_ onSound: @escaping @Sendable (Data) -> Void) {
       guard let folder else { return }
-      note("call")
+      note("listens")
       job = Task.detached {
-        var said = Set<String>()
         var left = [Float]()
         var next = ContinuousClock.now
         while !Task.isCancelled {
@@ -33,10 +34,8 @@
             note("says \(file.lastPathComponent)")
           }
           // Quiet between sentences isn't perfectly silent on a real phone either.
-          var piece = left.isEmpty ? (0..<1600).map { _ in Float.random(in: -0.0006...0.0006) } : Array(left.prefix(1600))
+          let piece = left.isEmpty ? (0..<1600).map { _ in Float.random(in: -0.0006...0.0006) } : Array(left.prefix(1600))
           left.removeFirst(min(1600, left.count))
-          if muted() { piece = piece.map { _ in 0 } }
-          level((piece.reduce(0) { $0 + $1 * $1 } / Float(max(1, piece.count))).squareRoot())
           onSound(Sound.data(piece))
           next += .milliseconds(100)
           try? await Task.sleep(until: next)
@@ -48,6 +47,24 @@
       guard ProcessInfo.processInfo.environment["SWOOP_TEST_SIDEWAYS"] != nil else { return }
       for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { note("turn: \($0)") }
+      }
+    }
+    /// Presses a button for each file called `talk`, `send` or `stop` that is put in the folder, and tells what changed.
+    @MainActor static func press(_ mac: Mac) async {
+      guard let folder else { return }
+      var last = ""
+      // The Simulator can't tap “Open in Swoop?”.
+      if let code = try? String(contentsOf: folder.appendingPathComponent("pair"), encoding: .utf8) { mac.pair(code) }
+      while !Task.isCancelled {
+        for (name, action) in [("talk", mac.startTalking), ("send", mac.sendNow), ("stop", mac.stopTalking)] {
+          guard (try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))) != nil else { continue }
+          note("press \(name)")
+          action()
+        }
+        let now = "\(mac.voice), \(mac.phase), busy \(mac.isBusy), speaking \(mac.isSpeaking), turns \(mac.turns.count), notice \(mac.notice ?? "none")"
+        if now != last { note("is \(now)") }
+        last = now
+        try? await Task.sleep(for: .milliseconds(50))
       }
     }
     static func end() {

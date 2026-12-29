@@ -10,7 +10,11 @@ public enum Link {
 /// From the phone.
 public enum PhoneMessage: Codable, Equatable, Sendable {
   /// A connection is for one thing, so pictures never hold up what is being said.
-  public enum Channel: String, Codable, Sendable { case talk, screen }
+  public enum Channel: String, Codable, Sendable {
+    case talk, screen
+    /// One question and its answer, for a widget or a notification. Several may be open, and none keeps the Mac awake.
+    case glance
+  }
   case hello(version: Int, device: Device, channel: Channel)
   /// The secret that replaces the one in the code is in the phone’s keychain.
   case kept
@@ -68,6 +72,10 @@ public enum PhoneMessage: Codable, Equatable, Sendable {
   case usage(Bool)
   /// Ask Claude and Codex for new numbers now.
   case checkUsage
+  /// Send `glance`, and with true again when it changes, until this is false. Only to a Mac that says `glances`.
+  case glance(Bool)
+  /// Keep the Mac awake an hour more than now, whatever the rule is by then. Only to a Mac that says `glances`.
+  case longer
 }
 
 /// A place on the picture of the Mac’s screen, from 0 to 1 across and down.
@@ -162,6 +170,8 @@ public enum MacMessage: Codable, Equatable, Sendable {
   case chats(String, [ChatLine])
   case chat(ChatPage)
   case usage(UsageReport)
+  /// What it is doing itself is left out while it also sends `state`.
+  case glance(Glance)
 }
 
 public struct Welcome: Codable, Equatable, Sendable {
@@ -189,16 +199,18 @@ public struct Welcome: Codable, Equatable, Sendable {
   public var guessesEnd: Bool?
   /// Has all of Noctal in it, and says what Claude and Codex used.
   public var tellsUsage: Bool?
+  /// Knows `glance`.
+  public var glances: Bool?
   /// What to send to these hardware addresses wakes it.
   public var wakes: [String]?
   public init(
     version: Int = Link.version, mac: String, hosts: [String], port: UInt16, displays: [Display], renewed: Pairing? = nil, takesPasswords: Bool? = true,
     takesKeys: Bool? = true, takesFingers: Bool? = true, takesCare: Bool? = true, guessesEnd: Bool? = true,
-    tellsUsage: Bool? = true, wakes: [String]? = nil
+    tellsUsage: Bool? = true, glances: Bool? = true, wakes: [String]? = nil
   ) {
     (self.version, self.mac, self.hosts, self.port, self.displays) = (version, mac, hosts, port, displays)
     (self.renewed, self.takesPasswords, self.takesKeys, self.takesFingers) = (renewed, takesPasswords, takesKeys, takesFingers)
-    (self.takesCare, self.guessesEnd, self.tellsUsage, self.wakes) = (takesCare, guessesEnd, tellsUsage, wakes)
+    (self.takesCare, self.guessesEnd, self.tellsUsage, self.glances, self.wakes) = (takesCare, guessesEnd, tellsUsage, glances, wakes)
   }
 }
 

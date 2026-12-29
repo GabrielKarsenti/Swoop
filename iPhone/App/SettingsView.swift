@@ -8,8 +8,7 @@ struct SettingsView: View {
     NavigationStack {
       SkyForm {
         Section {
-          Toggle("Send when I finish talking", isOn: $mac.sendsItself)
-          Toggle("Speak answers on calls", isOn: $mac.speaksAnswers)
+          Toggle("Speak answers out loud", isOn: $mac.speaksAnswers)
           if mac.displays.count > 1 {
             Picker("Display", selection: $mac.display) {
               Text("The one in use").tag(UInt32?.none)
@@ -17,7 +16,7 @@ struct SettingsView: View {
             }
           }
         } footer: {
-          Text("On a call, Swoop waits while you think and sends when you’re done. Turn this off to tap to talk and tap to send.").foregroundStyle(Color.onSky)
+          Text("When you talk to Swoop, it says its answer. While it listens, it says and does nothing until you press Send Now.").foregroundStyle(Color.onSky)
         }
         if mac.takesCare {
           Section {
@@ -26,13 +25,14 @@ struct SettingsView: View {
             Text("Turned off, a chat with Claude or Codex shows only who it is with, for when others can see this screen.").foregroundStyle(Color.onSky)
           }
         }
+        Section { NavigationLink("Notifications, Live Activities and Widgets") { NoticesView(mac: mac) } }
         Section {
           if UIDevice.current.userInterfaceIdiom == .phone {
-            Text("Action button: in the Settings app, open Action Button, swipe to Shortcut and choose Call Mac.")
+            Text("Action button: in the Settings app, open Action Button, swipe to Shortcut and choose Talk to Swoop.")
           }
-          Text("Siri: say “Call Swoop”.")
+          Text("Siri: say “Talk to Swoop”.")
         } header: {
-          Text("Call without opening Swoop").foregroundStyle(Color.onSky)
+          Text("Talk without looking for the app").foregroundStyle(Color.onSky)
         }
         Section {
           Text("On the same Wi-Fi this works by itself. Anywhere else, turn on Tailscale on your Mac and on this device, signed in to the same account.")

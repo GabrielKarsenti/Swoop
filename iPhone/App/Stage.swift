@@ -25,7 +25,7 @@ struct Stage: View {
   private var stays: Bool { touches || mac.password != nil || isSideways && !zoom.isCloser }
   var body: some View {
     ZStack {
-      if !isTyping, !isKeying, !isReading, showsControls || !isLive {
+      if !isTyping, !isKeying, !isReading, showsControls || !isLive || mac.isListening {
         Group {
           if isSideways {
             HStack {
@@ -44,7 +44,7 @@ struct Stage: View {
                 // Back to the Mac and the conversation next to each other.
                 if isLive { RoundToggle(title: "Hide Mac Screen", symbol: "xmark", isOn: false, action: mac.hideScreen) }
                 Spacer()
-                StageCall(mac: mac, isTyping: $isTyping)
+                StageVoice(mac: mac, isSideways: isSideways, isTyping: $isTyping)
               }
             }
             .padding(.horizontal, 2).padding(.vertical, 20)
@@ -65,7 +65,7 @@ struct Stage: View {
                 if isLive, touches, mac.takesKeys { KeysToggle(isKeying: $isKeying) }
                 if isLive, touches, mac.takesFingers, width == .regular { HeldKeys(screen: mac.screen) }
                 Spacer(minLength: 0)
-                StageCall(mac: mac, isTyping: $isTyping)
+                StageVoice(mac: mac, isSideways: isSideways, isTyping: $isTyping)
               }
             }
             .padding(20)
@@ -93,8 +93,8 @@ struct Stage: View {
           }
           .frame(maxWidth: 620)
           .onGeometryChange(for: Double.self) { $0.size.height } action: { typing = $0 }
-        } else if !isKeying, mac.showsWords || !mac.isCalling {
-          StageCaption(heard: mac.heard, turn: mac.turns.last, isOpen: $isReading)
+        } else if !isKeying, !mac.isListening {
+          StageCaption(turn: mac.turns.last, isOpen: $isReading)
             .layoutPriority(1)
             // The buttons are below it, and it can be pressed too.
             .padding(.bottom, !isSideways && !isReading && (showsControls || !isLive) ? 72 : 0)
@@ -119,44 +119,26 @@ struct Stage: View {
     let steps: Int
   }
 }
-private struct StageCall: View {
+private struct StageVoice: View {
   let mac: Mac
+  let isSideways: Bool
   @Binding var isTyping: Bool
   var body: some View {
-    if mac.isBusy {
-      RoundToggle(title: "Stop", symbol: "stop.fill", isOn: false, action: mac.stop)
-    } else {
-      RoundToggle(title: "Type", symbol: "keyboard", isOn: false) { isTyping = true }
-    }
-    if mac.isCalling {
-      WordsToggle(mac: mac)
-      if mac.isHandsFree, mac.isTalking, !mac.heard.isEmpty {
-        RoundButton(title: "Send Now", symbol: "arrow.up", color: .green, action: mac.sendNow).disabled(!mac.isLive)
-      } else if mac.isHandsFree {
-        RoundButton(
-          title: mac.isTalking ? "Listening" : "Unmute", symbol: mac.isTalking ? "waveform" : "mic.slash.fill", color: mac.isTalking ? .green : .swoop,
-          action: { if !mac.isTalking { mac.toggleTalk() } }
-        ).disabled(!mac.isLive)
+    if mac.isListening {
+      if isSideways {
+        RoundButton(title: "Send Now", symbol: "arrow.up", color: .talkFill, action: mac.sendNow)
       } else {
-        RoundButton(
-          title: mac.isTalking ? "Tap to Send" : "Tap to Talk", symbol: mac.isTalking ? "arrow.up" : "mic.fill",
-          color: mac.isTalking ? .talkFill : .swoopFill, action: mac.toggleTalk
-        ).disabled(!mac.isLive)
+        SendNowButton(mac: mac).frame(maxWidth: 220)
       }
-      HangUpButton(action: mac.hangUp)
+      StopTalkingButton(mac: mac)
     } else {
-      RoundButton(title: "Call Mac", symbol: "phone.fill", color: .green, action: mac.startCall)
+      if mac.isBusy || mac.isSpeaking {
+        RoundToggle(title: "Stop", symbol: "stop.fill", isOn: false, action: mac.stop)
+      } else {
+        RoundToggle(title: "Type", symbol: "keyboard", isOn: false) { isTyping = true }
+      }
+      VoiceButton(mac: mac)
     }
-  }
-}
-/// Shows or hides the bar with what is being said, so nothing covers the Mac.
-struct WordsToggle: View {
-  let mac: Mac
-  var body: some View {
-    RoundToggle(
-      title: mac.showsWords ? "Hide What I Say" : "Show What I Say", symbol: mac.showsWords ? "captions.bubble.fill" : "captions.bubble",
-      isOn: false
-    ) { withAnimation(.smooth(duration: 0.3)) { mac.showsWords.toggle() } }
   }
 }
 private struct FillToggle: View {
@@ -262,15 +244,13 @@ struct ZoomButtons: View {
     .accessibilityLabel(title)
   }
 }
-/// What is being said, what Swoop is doing, and then its answer for as long as it takes to read. A tap
+/// What Swoop is doing, and then its answer for as long as it takes to read. A tap
 /// opens it with all of its words, and they stay until the next tap.
 private struct StageCaption: View {
-  let heard: String
   let turn: Turn?
   @Binding var isOpen: Bool
   @State private var answer = ""
   private var text: String {
-    if !heard.isEmpty { return heard }
     if let turn, turn.isBusy { return turn.status }
     return answer
   }
@@ -295,7 +275,7 @@ private struct StageCaption: View {
         .frame(maxWidth: 640)
       } else if !text.isEmpty {
         Button { open(true) } label: {
-          Text(text).font(.callout).lineLimit(3).truncationMode(heard.isEmpty ? .tail : .head).multilineTextAlignment(.center)
+          Text(text).font(.callout).lineLimit(3).multilineTextAlignment(.center)
             .padding(.horizontal, 18).padding(.vertical, 10)
             .contentShape(.rect)
             .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22, style: .continuous))

@@ -553,7 +553,7 @@ private struct PhoneSection: View {
       LabeledContent {
         Button(phone.devices.isEmpty ? "Pair…" : "Pair Another…", action: pair)
       } label: {
-        Text("Call your Mac from your iPhone or iPad")
+        Text("Talk to your Mac from your iPhone or iPad")
         Text(phone.problem.isEmpty ? "Talk to Swoop, have it do things here, and watch the screen." : phone.problem)
       }
     }

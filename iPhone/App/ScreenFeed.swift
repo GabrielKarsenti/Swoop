@@ -120,7 +120,7 @@ final class ScreenFeed {
           guard painter.paint(packet.body) else { continue }
           pictures += 1
           #if DEBUG && targetEnvironment(simulator)
-            TestCall.note("picture \(packet.body.count)\(packet.body.first == 1 ? " whole" : "") \(Int(size.width))x\(Int(size.height))")
+            TestTalk.note("picture \(packet.body.count)\(packet.body.first == 1 ? " whole" : "") \(Int(size.width))x\(Int(size.height))")
           #endif
           if phase != .live {
             phase = .live
