@@ -144,6 +144,14 @@ enum HubCheck {
         SavedPassword(name: "GitHub", place: .site("github.com")),
         SavedPassword(name: "Library", place: .app(bundle: "local.library", name: "Library Reader", signature: "")),
       ], mayType: !empty)
+    if !empty {
+      var opened = MacState(), asks = MacState()
+      (opened.request, opened.answer) = ("Which apps are open?", "Visual Studio Code, Chrome and File Explorer.")
+      (asks.request, asks.question) = ("Send Maya the plan", Question(id: UUID(), title: "Send this message to Maya?", details: "Here is the plan for Saturday.", yes: "Send"))
+      model.computers.use([
+        OtherComputer(sample: "Windows PC", .connected, opened), OtherComputer(sample: "Mac mini", .connected, asks), OtherComputer(sample: "Old laptop", .away("Can’t be reached.")),
+      ])
+    }
     let hub = HubWindow(model)
     hub.window.setFrameAutosaveName("")
     hub.window.setContentSize(NSSize(width: 900, height: 640))

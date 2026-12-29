@@ -128,6 +128,11 @@ export class Host {
     const known = this.devices.find((d) => d.pairing.name === guest.name);
     const offered = this.#offer?.name === guest.name && channel === "talk" ? this.#offer : undefined;
     if (!known && !offered) return guest.socket.destroy();
+    // The device tries every address here at once and keeps the first that answers. Several arrive together, so only
+    // the first gets an answer. Otherwise each would close the one before, and the device is left with none.
+    const now = performance.now();
+    if ([...this.#guests].some((g) => g !== guest && g.name === guest.name && g.channel === channel && now - g.greeted < 1000)) return guest.socket.destroy();
+    guest.greeted = now;
     // A device that comes back on another network leaves its old connection behind.
     for (const old of this.#guests) if (old !== guest && old.name === guest.name && old.channel === channel) old.socket.destroy();
     guest.device = { id: device.id.slice(0, 60), name: device.name.replace(/\s+/g, " ").slice(0, 40) };

@@ -3,7 +3,7 @@ import Foundation
 /// Questions and requests Swoop answers from its own memory, without a model.
 /// A page of Swoop's own window.
 public enum Hub: String, CaseIterable, Sendable {
-  case now, home, awake, chats, shared, history, words, shortcuts, settings
+  case now, home, awake, chats, computers, shared, history, words, shortcuts, settings
   public var title: String { self == .awake ? "Keep Awake" : self == .chats ? "Claude & ChatGPT" : rawValue.capitalized }
   /// Only a clear mention of Swoop counts. “Open settings” is about the Mac.
   public static func parse(_ text: String) -> Hub? {
@@ -21,6 +21,7 @@ public enum Hub: String, CaseIterable, Sendable {
     if says("(?:claude|codex|chatgpt|claude (?:and|&) chatgpt)(?: chats| usage| limits)?|chats")
       || text.range(of: ask + "(?:my |the )?(?:claude|codex|chatgpt)(?: s)?(?: plan)? (?:usage|limits?)" + end, options: .regularExpression) != nil
     { return .chats }
+    if says("computers|other computers|computers (?:page|list)|pcs?") { return .computers }
     if says("shared|shared (?:posts|links|things)|saved posts|share list|posts i shared") { return .shared }
     if says("history|dictations|transcripts") || text.range(of: ask + "my (?:dictation|dictations|dictated)(?: history)?" + end, options: .regularExpression) != nil { return .history }
     if says("stats?|statistics|analytics|dashboard|numbers|streak|usage", mine: true) { return .home }

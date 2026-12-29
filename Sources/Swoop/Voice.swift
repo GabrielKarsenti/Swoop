@@ -16,8 +16,10 @@ extension Session {
     get { !preferences.bool(forKey: "neverSpotlight") }
     set { preferences.set(!newValue, forKey: "neverSpotlight") }
   }
-  private var eagerness: Ear.Eager {
+  var eagerness: Ear.Eager {
     guard streaming, [.auto, .assist, .steps].contains(mode) else { return .none }
+    // “Open Safari and open Notes on my Mac mini” only says at the end that none of it is for here.
+    if others?().isEmpty == false { return .none }
     return autoApprove ? .opens : quick ? .simple : .none
   }
 

@@ -13,6 +13,7 @@ extension Hub {
     case .home: return "chart.bar"
     case .awake: return "moon"
     case .chats: return "bubble.left.and.text.bubble.right"
+    case .computers: return "desktopcomputer"
     case .shared: return "square.and.arrow.down"
     case .history: return "clock"
     case .words: return "character.book.closed"
@@ -65,6 +66,7 @@ private struct HubPage: View {
     case .home: HomePage(model: model)
     case .awake: AwakePage(noctal: model.noctal)
     case .chats: ChatsPage(plans: model.plans, book: model.chats)
+    case .computers: ComputersPage(computers: model.computers)
     case .shared: SharedPage(inbox: model.inbox)
     case .history: HistoryPage(model: model)
     case .words: WordsPage(model: model)

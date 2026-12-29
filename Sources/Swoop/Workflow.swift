@@ -65,6 +65,15 @@ extension Session {
           end("Done")
           return
         }
+        // “On my PC, open Notepad.” Its own Swoop decides what that means and what it may do there.
+        if !pictured, let onElsewhere, let elsewhere = Elsewhere(text, computers: others?() ?? []) {
+          result = try await onElsewhere(elsewhere) { self.status = $0 }
+          try check(id)
+          answered = Asks.report(result).count > 90
+          goal = ""
+          end("Done")
+          return
+        }
         if done.isEmpty, let later = Later.parse(text) {
           sequence = [.later(later)]
           try await advance(id)

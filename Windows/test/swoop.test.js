@@ -86,8 +86,11 @@ test("a code pairs one device, once", async () => {
   assert.equal((await d.state(() => true)).request, "");
   assert.equal(store.kept.length, 1);
   await assert.rejects(device(code), "the old code is worth nothing");
+  // It comes back on another network, and the old connection goes. Sooner, it would only be another try of the same.
+  await new Promise((f) => setTimeout(f, 1050));
   const again = await device(welcome.renewed);
   assert.equal((await again.until((m) => m.name === "welcome")).first.renewed, undefined);
+  if (!d.socket.destroyed) await once(d.socket, "close");
   await host.close();
 });
 test("without the secret there is no way in", async () => {
@@ -172,4 +175,17 @@ test("what counts as opening something", () => {
   assert.equal(pick("word", apps).id, "word");
   assert.equal(pick("google", apps).id, "chrome");
   assert.equal(pick("visual studio", apps), undefined);
+});
+test("a device that tries several addresses at once keeps one connection", async () => {
+  const { host, store } = await set();
+  const code = parse(host.offer());
+  const tries = await Promise.all([1, 2, 3, 4].map(() => device(code)));
+  const answers = await Promise.all(tries.map((d) => d.until((m) => m.name === "welcome").then((m) => [d, m.first.renewed], () => undefined)));
+  const [first, ...others] = answers.filter(Boolean);
+  assert.equal(others.length, 0);
+  first[0].send("kept");
+  await first[0].state(() => true);
+  assert.equal(store.kept.length, 1);
+  assert.equal(host.connected().length, 1);
+  await host.close();
 });

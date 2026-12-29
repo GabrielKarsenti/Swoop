@@ -91,6 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var isHandingOver = false
   private var isLeaving = false
   var closing = false
+  /// The other computers this Mac controls. Checks never see the paired ones, and a test copy has its own.
+  private(set) lazy var computers = Computers(Self.isTrial ? nil : ComputerStore(account: Self.own == Worker.root ? "paired" : "lab"))
   /// Posts shared from the iPhone.
   private(set) lazy var inbox = Inbox(
     Self.isTrial ? nil : Self.own.appendingPathComponent("shared.json"), drop: Self.isTrial ? nil : Inbox.cloud.appendingPathComponent("Swoop", isDirectory: true),
@@ -174,6 +176,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     hotkeys.learnsKeys = { [weak self] in self?.session.coach.isOn == true }
     hotkeys.onKey = { [weak self] key in self?.session.coach.heard(key) }
     session.onAwake = { [weak self] wish in try await self?.grant(wish) ?? "" }
+    session.others = { [weak self] in self?.computers.all.map(\.name) ?? [] }
+    session.onElsewhere = { [weak self] elsewhere, onStatus in
+      guard let computer = self?.computers.named(elsewhere.computer) else { throw Problem("That computer isn’t paired any more.") }
+      let said = try await computer.ask(elsewhere.request, onStatus: onStatus)
+      if computer.state.question != nil { self?.openHub(.computers) }
+      return said
+    }
     session.onStanding = { [weak self] wish in self?.grant(wish) }
     session.onHub = { [weak self] page in self?.openHub(page) }
     session.onSetting = { [weak self] setting, on in self?.change(setting, to: on) }
@@ -235,6 +244,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       }
     } else if CommandLine.arguments.contains("--check-mic") {
       Task { @MainActor in exit(await self.checkMicrophone() ? 0 : 1) }
+    } else if let spot = CommandLine.arguments.firstIndex(of: "--check-computers") {
+      let link = CommandLine.arguments.dropFirst(spot + 1).first ?? ""
+      Task { @MainActor in exit(await self.checkComputers(link) ? 0 : 1) }
     } else if CommandLine.arguments.contains("--check-call") {
       Task { @MainActor in exit(await self.checkCall() ? 0 : 1) }
     } else if CommandLine.arguments.contains("--check-spotlight") {

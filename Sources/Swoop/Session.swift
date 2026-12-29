@@ -135,6 +135,9 @@ final class Session: ObservableObject {
   var onHub: ((Hub) -> Void)?
   /// “Keep my Mac awake”, in the person's own words. Another app can't ask for it.
   var onAwake: ((AwakeWish) async throws -> String)?
+  /// The names of the paired other computers, and what sends a request to one of them.
+  var others: (() -> [String])?
+  var onElsewhere: ((Elsewhere, @escaping (String) -> Void) async throws -> String)?
   /// Change one of Swoop's own switches, or how much it does without asking. Says what happened.
   var onSetting: ((OwnSetting, Bool) -> String?)?
   /// Finds something they shared, and opens its note.

@@ -2,12 +2,12 @@ import Foundation
 import Network
 import os
 
-/// One encrypted connection to the Mac.
-final class Wire: Sendable {
-  enum Failure: LocalizedError {
+/// One encrypted connection to a computer with Swoop. The phone apps use it for the Mac, and the Mac for other computers.
+public final class Wire: Sendable {
+  public enum Failure: LocalizedError {
     case unreachable, refused, forgotten, closed
-    var isRefusal: Bool { self == .refused || self == .forgotten }
-    var errorDescription: String? {
+    public var isRefusal: Bool { self == .refused || self == .forgotten }
+    public var errorDescription: String? {
       switch self {
       case .unreachable: String(localized: "Your Mac can’t be reached.")
       case .refused, .forgotten: String(localized: "Your Mac doesn’t know this device any more. Pair it again.")
@@ -17,7 +17,7 @@ final class Wire: Sendable {
   }
   private let connection: NWConnection
   private let queue: DispatchQueue
-  let packets: AsyncThrowingStream<Packet, any Error>
+  public let packets: AsyncThrowingStream<Packet, any Error>
   private let feed: AsyncThrowingStream<Packet, any Error>.Continuation
   private let isLeaving = OSAllocatedUnfairLock(initialState: false)
   private let opening = OSAllocatedUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: nil)
@@ -89,14 +89,14 @@ final class Wire: Sendable {
       if done || error != nil { self.end(Failure.closed) } else { self.read(reader) }
     }
   }
-  func send(_ message: PhoneMessage) {
+  public func send(_ message: PhoneMessage) {
     if let packet = try? Packet(message) { send(packet) }
   }
-  func send(_ packet: Packet) {
+  public func send(_ packet: Packet) {
     connection.send(content: packet.data, completion: .idempotent)
   }
   /// With `after`, what was sent before still arrives, whoever closes this in the meantime.
-  func close(after: Bool = false) {
+  public func close(after: Bool = false) {
     guard after else {
       if !isLeaving.withLock({ $0 }) { connection.cancel() }
       return
@@ -105,14 +105,14 @@ final class Wire: Sendable {
     connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [self] _ in connection.cancel() })
   }
   /// Mobile data or a hotspot, where big pictures cost money.
-  var isExpensive: Bool { connection.currentPath?.isExpensive == true }
+  public var isExpensive: Bool { connection.currentPath?.isExpensive == true }
 
   // MARK: Finding the Mac
 
   /// Looks on the local network and at the addresses the Mac had last, and takes the first that
   /// proves it is the paired Mac.
   /// Without `wakes`, a Mac that sleeps isn't woken up for it.
-  static func connect(_ pairing: Pairing, _ channel: PhoneMessage.Channel, as device: Device, wakes: Bool = true) async throws -> (Wire, Welcome) {
+  public static func connect(_ pairing: Pairing, _ channel: PhoneMessage.Channel, as device: Device, wakes: Bool = true) async throws -> (Wire, Welcome) {
     if wakes { wake(pairing) }
     return try await withThrowingTaskGroup(of: (Wire, Welcome).self) { group in
       group.addTask {
@@ -194,8 +194,8 @@ final class Wire: Sendable {
 }
 
 /// Something to tell the person, in the Mac's or the app's words.
-struct Trouble: LocalizedError {
-  let text: String
-  init(_ text: String) { self.text = text }
-  var errorDescription: String? { text }
+public struct Trouble: LocalizedError {
+  public let text: String
+  public init(_ text: String) { self.text = text }
+  public var errorDescription: String? { text }
 }

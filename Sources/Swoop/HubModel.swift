@@ -87,6 +87,7 @@ final class HubModel {
   let plans: Plans
   let chats: ChatBook
   let inbox: Inbox
+  let computers: Computers
   let now: Now
   let overseer: Overseer
   /// “Answer macOS’s own pop-ups” is on.
@@ -135,7 +136,7 @@ final class HubModel {
     self.app = app
     records = app.session.records
     (noctal, plans, chats, inbox) = (app.noctal, app.plans, app.chats, app.inbox)
-    (now, overseer) = (app.now, app.overseer)
+    (now, overseer, computers) = (app.now, app.overseer, app.computers)
     refresh()
     app.phone?.onChange = { [weak self] in self?.refresh() }
     // Switches wait while Swoop works, and a request shows up when it ends.

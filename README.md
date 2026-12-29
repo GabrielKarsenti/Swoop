@@ -215,6 +215,7 @@ Open it from the menu, by opening Swoop a second time, or by saying “open Swoo
 - **Now** shows everything that is going on, with a way to end each of it. See **Several things at once**.
 - **Shared** lists what you shared from your iPhone and the notes about it. See **Share from your iPhone**.
 - **Keep Awake** has all of Noctal: when it stops, the lid, the battery, the hotspot, and its other windows. See **Keep the Mac awake**.
+- **Computers** lists your Windows PC and other Macs. See **Your other computers**.
 - **Claude & ChatGPT** shows how much of your plans is left and finds your Claude Code and Codex chats.
 - **History** keeps the last 2,000 requests and typed texts, with what Swoop answered or did under each request, step by step. Search it, copy or delete one, or delete everything. The numbers stay. Requests from before version 3.6 have no answer, since it wasn’t saved then.
 - **Words** lists the names Swoop spells your way. Add or remove them here.
@@ -268,6 +269,20 @@ Tap Control and Option together twice, in any app, or choose **Call Swoop** in t
 - **One at a time.** A call here stops the iPhone or iPad from listening, and the other way around.
 - **Only listen to my voice** counts here too. Swoop learns how you sound on a call separately, so it is less strict at first.
 - One quick tap of both does nothing, and holding them still talks until you let go.
+
+## Your other computers
+
+Swoop on this Mac can send requests to a Windows PC or another Mac that has Swoop too. Each one does the work itself and asks before the same things as always.
+
+1. On the other Mac, open **Settings** in Swoop’s window, choose **Pair** and then **Copy Code**. On a PC, Swoop for Windows prints a link when it starts. See `Windows/README.md`.
+2. On this Mac, open **Computers** in Swoop’s window and paste it there. The link works once, for ten minutes, and whoever has it can control that computer.
+3. Say “On my PC, open Notepad” or “Open Safari on my Mac mini”, or write to it on that page.
+
+- **Which one.** Swoop goes by the computer’s name. “PC” and “Mac mini” work as long as only one fits. If it isn’t clear, the request stays on this Mac.
+- **Questions.** When the other computer asks before it sends or deletes something, the **Computers** page opens with the question and its buttons.
+- **At home and away.** They find each other on the same network, or anywhere with Tailscale on both.
+- **While one is paired,** Swoop on this Mac waits for the end of your sentence before it opens anything, because “on my PC” may come last.
+- **Not yet:** seeing the other computer’s screen from here, and picking a computer in the phone app.
 
 ## iPhone and iPad
 
