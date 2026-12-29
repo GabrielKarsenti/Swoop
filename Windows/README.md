@@ -13,8 +13,8 @@ The first piece of Swoop for a Windows PC. It runs on the PC, and Swoop on anoth
 
 ## Not there yet
 
-- The Mac app can’t pair with a PC yet, and the phone app can’t switch between computers. Both come next.
 - Seeing the PC’s screen, clicking, typing and speech on the PC.
+- The phone app can’t switch between computers.
 - A window or tray icon, starting with Windows, and an installer.
 
 ## On the PC
@@ -24,6 +24,7 @@ It needs Node.js 20 or newer, and Claude Code from its Windows installer (not np
 1. Copy this folder to the PC.
 2. Run `node src/main.js` in it. Windows asks whether Node may use the network. Allow private networks only.
 3. It prints a pairing link. Later, `node src/main.js --pair` prints a new one.
+4. On the Mac, with Swoop 4.7.0 or newer, open **Computers** in Swoop’s window and paste the link.
 
 Paired devices are kept in `%LOCALAPPDATA%\Swoop\devices.bin`, encrypted by Windows for that user.
 
