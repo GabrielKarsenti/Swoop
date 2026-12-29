@@ -263,7 +263,7 @@ extension AppDelegate {
   /// Says it now. A running task keeps what it shows.
   func tell(_ text: String) {
     if session.works || panel.isVisible && !session.shown.isEmpty {
-      NSSound(named: "Glass")?.play()
+      session.chime()
       session.say(aside: text)
     } else {
       session.waiting.onNews?(text, nil)

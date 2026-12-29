@@ -785,7 +785,7 @@ extension Session {
     let place = step.place
     result = step.doing + " in " + step.targetName + (place.isEmpty ? "" : " · " + place) + ":\n\n"
       + step.details
-    if step.yes == .pay { NSSound(named: "Glass")?.play() }
+    if step.yes == .pay { chime() }
     guard try await countDown(step.doing, from: step.yes == .pay ? 6 : brief && !sends ? 1 : 3, id) else {
       pursuit?.overtaken(step.title)
       Desktop.acted = false

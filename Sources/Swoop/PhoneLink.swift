@@ -568,7 +568,7 @@ final class PhoneLink {
     // The words of an old answer aren't news.
     state = now
     watch()
-    let sound = CallSound(prefersMac: session.macMic) { [weak self] samples in
+    let sound = CallSound(prefersMac: session.macMic, loudness: session.loudness) { [weak self] samples in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let self, self.callsHere else { return }
@@ -579,6 +579,7 @@ final class PhoneLink {
       DispatchQueue.main.async { MainActor.assumeIsolated { self?.hangUp(text) } }
     }
     self.sound = sound
+    session.onLoudness = { [weak sound] in sound?.setLoudness($0) }
     session.listen(keeping: true, far: true, here: true)
     guard session.recording else { return endCall(nil) }
     session.microphone.add(.begins)

@@ -836,7 +836,7 @@ extension Session {
     case .ask(let question):
       pursuit.question = question
       pursuit.log.append("asked the user: " + question)
-      NSSound(named: "Glass")?.play()
+      chime()
       return nil
     case .leave:
       guard pursuit.chat != nil else { return nil }

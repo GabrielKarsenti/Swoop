@@ -201,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       return (session.works || session.typist != nil) && panel.isVisible && Self.isSeen
     }
     session.waiting.onAside = { [weak self] text in
-      NSSound(named: "Glass")?.play()
+      self?.session.chime()
       self?.session.say(aside: text)
     }
     session.waiting.onLate = { [weak self] text, before in
@@ -619,7 +619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     news = []
     guard !text.isEmpty || then != nil else { return }
     present()
-    if !text.isEmpty { NSSound(named: "Glass")?.play() }
+    if !text.isEmpty { session.chime() }
     if let then {
       session.early = then.trimmingCharacters(in: .whitespacesAndNewlines)
       // The request takes the place of whatever nobody has read yet, so that stays in view next to it.

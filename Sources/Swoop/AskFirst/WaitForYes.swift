@@ -11,7 +11,7 @@ extension Session {
       request.yes.map { "Say “" + $0.words + "” to " + ($0 == .send ? "send this." : "go ahead.") }
         ?? "Review this step within 45 seconds.")
     // They may be reading the other app and not looking at the bar.
-    if visit != nil { NSSound(named: "Glass")?.play() }
+    if visit != nil { chime() }
     expiry?.cancel()
     expiry = Task { [weak self] in
       // Only the time in which they could have said it counts, and not a pause.

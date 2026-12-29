@@ -128,6 +128,11 @@ final class HubModel {
       refresh()
     }
   }
+  var loudness = Loudness.usual {
+    didSet { if let app, loudness != app.session.loudness { app.session.loudness = loudness } }
+  }
+  /// Once the slider is let go, how loud that is.
+  func hearLoudness() { app?.session.chime() }
   var opener = ShortcutFilter.Opener.rightCommand {
     didSet { if let app, opener != app.opener { app.opener = opener } }
   }
@@ -176,6 +181,7 @@ final class HubModel {
     }
     if reach != app.reachLevel { reach = app.reachLevel }
     if opener != app.opener { opener = app.opener }
+    if loudness != app.session.loudness { loudness = app.session.loudness }
     movedBox = app.spot != .start
     let sound = app.session.known
     knowsVoice = sound.voice.learned > 0

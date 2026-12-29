@@ -507,6 +507,16 @@ private struct SettingsPage: View {
           ForEach(ShortcutFilter.Opener.allCases, id: \.self) { Text($0.title).tag($0) }
         }
         LabeledContent {
+          HStack {
+            Slider(value: $model.loudness, in: 0...1, step: 0.05) { Text("Swoop’s volume") } onEditingChanged: { if !$0 { model.hearLoudness() } }
+              .labelsHidden().frame(width: 180)
+            Text(Loudness.words(model.loudness)).monospacedDigit().frame(width: 44, alignment: .trailing)
+          }
+        } label: {
+          Text("Swoop’s volume")
+          Text("How loud its sounds and voice are, compared with your Mac’s volume. Other apps stay as they are.")
+        }
+        LabeledContent {
           Button("Put It Back") { model.resetBox() }.disabled(!model.movedBox)
         } label: {
           Text("Where the box is")

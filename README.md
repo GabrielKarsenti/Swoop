@@ -270,6 +270,10 @@ Tap Control and Option together twice, in any app, or choose **Call Swoop** in t
 - **Only listen to my voice** counts here too. Swoop learns how you sound on a call separately, so it is less strict at first.
 - One quick tap of both does nothing, and holding them still talks until you let go.
 
+## How loud Swoop is
+
+Swoop’s sounds, its voice in a call and **Read aloud** play at 25% of your Mac’s volume. Change it with **Swoop’s volume** under **Settings**. Let go of the slider to hear it, or drag it to **Off**. The Mac’s own volume, other apps and answers on your phone stay as they are.
+
 ## Your other computers
 
 Swoop on this Mac can send requests to a Windows PC or another Mac that has Swoop too. Each one does the work itself and asks before the same things as always.

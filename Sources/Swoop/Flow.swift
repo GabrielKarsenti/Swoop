@@ -188,6 +188,21 @@ extension Session {
       microphone.prefersMac = newValue
     }
   }
+  /// How loud Swoop's own sounds and voice are on this Mac, as a part of the Mac's volume.
+  var loudness: Double {
+    get { Loudness.from(preferences.object(forKey: "loudness")) }
+    set {
+      preferences.set(Loudness.from(newValue), forKey: "loudness")
+      player?.volume = Float(loudness)
+      onLoudness?(loudness)
+    }
+  }
+  /// Every sound Swoop makes goes through here, so none is louder than the others.
+  func chime(_ name: String = "Glass") {
+    guard let sound = NSSound(named: name) else { return }
+    sound.volume = Float(loudness)
+    sound.play()
+  }
   /// A word the person taught, by voice, in the bar or in the window.
   @discardableResult
   func spell(_ spelling: Spelling, typed: Bool = false) throws -> String {

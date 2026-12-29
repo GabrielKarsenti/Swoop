@@ -116,7 +116,7 @@ extension AppDelegate {
     guard session.proposal?.id == request.id else { return }
     if yes {
       // An app that asked for the step can also move the mouse. Its click is no yes.
-      guard session.visit == nil || Self.isByHand(NSApp.currentEvent) else { return NSSound.beep() }
+      guard session.visit == nil || Self.isByHand(NSApp.currentEvent) else { return session.chime("Funk") }
       session.approve()
     } else if session.recording {
       session.cancelAction("Cancelled. Still listening.")

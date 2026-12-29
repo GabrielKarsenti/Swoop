@@ -8,6 +8,7 @@ import Policy
 final class CallSound: @unchecked Sendable {
   private let queue = DispatchQueue(label: "swoop.call", qos: .userInteractive)
   private let prefersMac: Bool
+  private var loudness: Double
   private let onSound: @Sendable ([Float]) -> Void
   private let onTrouble: @Sendable (String) -> Void
   private var engine: AVAudioEngine?
@@ -24,8 +25,8 @@ final class CallSound: @unchecked Sendable {
   private var heard = false
 
   /// `onSound` gets 16 kHz mono, and `onTrouble` why there is none. Both come from other threads.
-  init(prefersMac: Bool, onSound: @escaping @Sendable ([Float]) -> Void, onTrouble: @escaping @Sendable (String) -> Void) {
-    (self.prefersMac, self.onSound, self.onTrouble) = (prefersMac, onSound, onTrouble)
+  init(prefersMac: Bool, loudness: Double, onSound: @escaping @Sendable ([Float]) -> Void, onTrouble: @escaping @Sendable (String) -> Void) {
+    (self.prefersMac, self.loudness, self.onSound, self.onTrouble) = (prefersMac, loudness, onSound, onTrouble)
   }
   func start() {
     #if LAB
@@ -93,6 +94,8 @@ final class CallSound: @unchecked Sendable {
     let player = AVAudioPlayerNode()
     speaker.attach(player)
     speaker.connect(player, to: speaker.mainMixerNode, format: AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
+    // Only what Swoop says. The microphone doesn't go through this mixer.
+    speaker.mainMixerNode.outputVolume = Float(loudness)
     let format = input.outputFormat(forBus: 0)
     guard format.sampleRate > 0, format.channelCount > 0 else { throw Problem("Choose a microphone in System Settings → Sound.") }
     let ears = Ears(from: format)
@@ -151,6 +154,12 @@ final class CallSound: @unchecked Sendable {
       buffer.frameLength = buffer.frameCapacity
       player.scheduleBuffer(buffer)
       if !player.isPlaying { player.play() }
+    }
+  }
+  func setLoudness(_ new: Double) {
+    queue.async { [self] in
+      loudness = new
+      speaker?.mainMixerNode.outputVolume = Float(new)
     }
   }
   func hush() {

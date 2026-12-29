@@ -837,7 +837,7 @@ extension AppDelegate {
     let lock = NSLock()
     nonisolated(unsafe) var pieces = 0, samples = 0, peak: Float = 0, trouble = "", first: Double?
     let start = ProcessInfo.processInfo.systemUptime
-    let sound = CallSound(prefersMac: session.macMic) { part in
+    let sound = CallSound(prefersMac: session.macMic, loudness: session.loudness) { part in
       lock.withLock {
         if first == nil { first = ProcessInfo.processInfo.systemUptime - start }
         (pieces, samples) = (pieces + 1, samples + part.count)

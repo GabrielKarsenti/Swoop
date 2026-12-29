@@ -387,6 +387,8 @@ final class Session: ObservableObject {
   let model = LocalEngine.worker, voice = Worker(.voice)
   let microphone = Microphone()
   var player: AVAudioPlayer?
+  /// Tells a call that is going on.
+  var onLoudness: ((Double) -> Void)?
   var job: Task<Void, Never>?
   var watchdog: Task<Void, Never>?
   var run = UUID()
@@ -705,6 +707,7 @@ final class Session: ObservableObject {
         try check(id)
         guard let data = reply.audio else { throw Problem("No audio returned.") }
         let audio = try AVAudioPlayer(data: data)
+        audio.volume = Float(loudness)
         player = audio
         guard audio.play() else { throw Problem("No playback device.") }
         speaking = true
