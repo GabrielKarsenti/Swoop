@@ -14,8 +14,8 @@ public struct Elsewhere: Equatable, Sendable {
     guard !computers.isEmpty, !whole.isEmpty else { return nil }
     let place = #"(?:on|using|with) (?:my |the )?"#
     for (spoken, computer) in Self.names(computers) {
-      // “sams mac mini” is also “Sam's Mac-mini”.
-      let name = place + spoken.map { $0 == " " ? #"[ -]?"# : $0 == "s" ? "'?s" : String($0) }.joined()
+      // “sams mac mini 2” is also “Sam's Mac-mini (2)”.
+      let name = place + spoken.map { $0 == " " ? #"[^\p{L}\p{N}]{0,4}"# : $0 == "s" ? "'?s" : String($0) }.joined() + #"["”)]*(?![\p{L}\p{N}])"#
       // “On my PC, open Notepad” or “Open Notepad on my PC.”
       for pattern in [#"^(?:swoop,? )?(?:please )?"# + name + #"(?:,| please,?)? +(?=\S)"#, #",? +"# + name + #"(?:,? please)?[.!?]*$"#] {
         guard let found = whole.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { continue }

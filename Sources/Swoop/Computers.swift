@@ -235,7 +235,7 @@ final class OtherComputer: Identifiable {
           if ContinuousClock.now - quiet > .seconds(20) { throw Problem("\(name) didn’t answer.") }
           continue
         }
-        if let question = state.question { return "\(name) asks first: \(question.title) Answer it on the Computers page." }
+        if let question = state.question { return "\(name) asks first: “\(question.title)” You can answer it on the Computers page." }
         if state.busy {
           if !state.status.isEmpty { onStatus("\(name): \(state.status)") }
           continue

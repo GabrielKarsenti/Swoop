@@ -32,8 +32,13 @@ extension AppDelegate {
       session.prompt = "Scroll down and \(easy) on \(other.name)"
       session.submit(done: [.action(.scroll(-1))], spoken: true)
       while session.busy { try await Task.sleep(for: .milliseconds(50)) }
-      // A test Mac can't scroll, and says so itself.
-      try expect((session.result + session.status).contains(other.name + ": "), "a request that began here still goes there: “\(session.result.isEmpty ? session.status : session.result)”")
+      try expect(session.result.hasPrefix(other.name), "a request that began here still goes there: “\(session.result)”")
+      if let question = other.state.question {
+        other.answer(question, false)
+        let end = ContinuousClock.now + .seconds(5)
+        while other.state.question != nil, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(50)) }
+        try expect(other.state.question == nil, "a no from here counts there")
+      }
       // “… on my PC” only comes at the end, so nothing may start here before that.
       try expect(eager != .none && session.eagerness == .none, "with another computer, steps wait for the end of the sentence")
       // The connection is new each time it is needed.

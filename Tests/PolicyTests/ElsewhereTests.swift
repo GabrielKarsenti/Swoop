@@ -18,6 +18,17 @@ struct ElsewhereTests {
     }
     #expect(Elsewhere("Open Notepad on my PC", computers: []) == nil)
   }
+  @Test func aNameWithSignsInIt() {
+    let names = ["Test's MacBook Pro 16\" (6)", "Mac mini (2)"]
+    for name in names + ["Test\u{2019}s MacBook Pro 16 6"] {
+      for text in ["On \(name), open Notes", "Open Notes on \(name)?", "Open Notes, on \(name), please."] {
+        let found = Elsewhere(text, computers: names)
+        #expect(found?.request == "Open Notes" && found?.computer == (name == names[1] ? name : names[0]), "\(text)")
+      }
+    }
+    #expect(Elsewhere("Open Notes on my Mac mini", computers: names)?.computer == names[1])
+    #expect(Elsewhere("Open Notes on Mac mini 25", computers: names) == nil)
+  }
   @Test func twoThatFitAreNobodys() {
     let two = ["DESKTOP-1", "LAPTOP-2"]
     #expect(Elsewhere("Open Notepad on my PC", computers: two) == nil)

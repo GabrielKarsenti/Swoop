@@ -36,7 +36,7 @@ enum Remote {
   }
 }
 extension Trouble: CustomLocalizedStringResourceConvertible {
-  var localizedStringResource: LocalizedStringResource { "\(text)" }
+  public var localizedStringResource: LocalizedStringResource { "\(text)" }
 }
 
 /// The moon, from a widget, Control Center, Siri or a shortcut. It runs in the app, which can show the Live Activity.
