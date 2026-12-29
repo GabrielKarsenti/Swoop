@@ -7,7 +7,8 @@ import Policy
 /// Speech to text for an open microphone.
 protocol Ears {
   func begin(names: [String]) async throws
-  func hear(_ buffer: AVAudioPCMBuffer, quick: Bool) async throws -> (text: String, ended: Bool)
+  /// `talks` is false while there was no voice since the last sentence.
+  func hear(_ buffer: AVAudioPCMBuffer, quick: Bool, talks: Bool) async throws -> (text: String, ended: Bool)
   func next() async throws -> String
   func finish() async throws -> String
   func reset() async
@@ -72,11 +73,17 @@ final class Listener: Ears {
       return try await asr.transcribe(buffer, decoderState: &state)
     }
   }
-  func hear(_ buffer: AVAudioPCMBuffer, quick: Bool) async throws -> (text: String, ended: Bool) {
+  func hear(_ buffer: AVAudioPCMBuffer, quick: Bool, talks: Bool) async throws -> (text: String, ended: Bool) {
     let fresh = try resampler.convert(buffer)
     samples += fresh
     clock += Double(fresh.count) / Self.rate
     unread += fresh.count
+    // Read on its own, the room after a sentence becomes a “yeah” or a “thank you”.
+    guard talks || !reading.isEmpty else {
+      samples = Array(samples.suffix(16000))
+      unread = 0
+      return ("", false)
+    }
     // Before a sentence counts as over, the newest sound is read too. It may hold another word.
     guard Double(unread) >= max(1500, cost * 2.5 * Self.rate) || reading.ended(at: clock, quick: quick)
     else { return (reading.all, false) }
@@ -156,7 +163,7 @@ final class Small: Ears {
     }
     await recognizer.reset()
   }
-  func hear(_ buffer: AVAudioPCMBuffer, quick: Bool) async throws -> (text: String, ended: Bool) {
+  func hear(_ buffer: AVAudioPCMBuffer, quick: Bool, talks: Bool) async throws -> (text: String, ended: Bool) {
     _ = try await recognizer.process(audioBuffer: buffer)
     return (await recognizer.getPartialTranscript(), await recognizer.eouDetected)
   }

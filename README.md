@@ -203,6 +203,7 @@ Hold Control and Option, in any app. The mic comes on at once. Say one thing or 
 - **Words to remember.** Say “my last name is spelled K-O-R-S-E-N-D-I”, “remember the word Noctal” or “when I say slew, I mean Swoop”, or add them on the **Words** page of Swoop’s window.
 - **Where it types.** At the cursor, and never in password tools or password fields. It sends nothing unless you ask for it. Then it counts down three seconds, and Escape stops it.
 - **Background noise.** Swoop listens for a voice close to the microphone and hears the rest of the room as silence. It learns how loud you usually are at each microphone, and only that number is kept.
+- **Pauses.** After each sentence, Swoop only listens on once it hears a voice again. A quiet pause or a humming room can’t turn into words you never said.
 - **Only your voice.** Turn on **Only listen to my voice** under **Settings → Voice**, or ask for it. “Listen to everyone” turns it off. Swoop learns how you sound from about 12 seconds of talking, for each microphone, and leaves out sentences by anyone else. Calls from your phone aren’t compared. What it keeps is a list of numbers in one file on this Mac, and **Forget…** deletes it. This is for comfort, not a lock: a recording of you, or someone who sounds a lot like you, can get through.
 - **Microphone.** With Bluetooth headphones, Swoop listens through the Mac’s own mic, which is clearer and keeps your music from dropping in quality.
 

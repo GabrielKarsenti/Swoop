@@ -4,9 +4,19 @@ import Foundation
 public enum Hearing {
   private static func words(_ text: String) -> [String] { text.split(whereSeparator: \.isWhitespace).map(String.init) }
 
-  public static func choose(quick: String, careful: String?, names: [String] = [], isWord: (String) -> Bool = { _ in true }) -> String {
-    guard let careful = careful?.trimmingCharacters(in: .whitespacesAndNewlines), !careful.isEmpty else { return quick }
+  /// `voice` is for how many seconds somebody talked since the sentence before this one, which the careful model
+  /// read together with it. Nil when there was none before.
+  public static func choose(
+    quick: String, careful: String?, names: [String] = [], voice: Double? = nil, isWord: (String) -> Bool = { _ in true }
+  ) -> String {
+    guard let careful = careful?.trimmingCharacters(in: .whitespacesAndNewlines) else { return quick }
     let (few, many) = (words(quick), words(careful))
+    // Read on its own, a breath after a sentence sounds like “yeah” or “ha ha ha”. Next to the sentence it is only
+    // a breath. Nobody says seven words in a second, so more than that is made up too.
+    if many.isEmpty {
+      guard let voice else { return quick }
+      return few.count > 3 && Double(few.count) <= voice * 7 ? quick : ""
+    }
     // Out of a cough or a click it can make a “yes”. Both have to hear a short answer.
     if few.isEmpty { return many.count > 3 ? careful : "" }
     // It lost its place, or went round in circles.

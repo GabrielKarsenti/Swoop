@@ -12,6 +12,18 @@ import Testing
     #expect(Hearing.choose(quick: "", careful: "Yes.") == "")
     #expect(Hearing.choose(quick: "", careful: "I will be there at nine") == "I will be there at nine")
   }
+  @Test func afterASentenceBothHaveToHearAShortOne() {
+    // The careful model read “Did it finish?” again and nothing after it.
+    let nothing = Hearing.tail(of: "Did it finish?", after: "Did it finish?", like: "It's good.")
+    #expect(nothing == "")
+    for made in ["It's good.", "Yeah.", "Ha ha ha", "Ha ha ha ha ha ha", "No one can go on to be on me."] { #expect(Hearing.choose(quick: made, careful: nothing, voice: 0.4) == "") }
+    // Said for real, it stays.
+    let real = Hearing.tail(of: "Did it finish? It's good.", after: "Did it finish?", like: "It's good.")
+    #expect(Hearing.choose(quick: "It's good.", careful: real, voice: 0.4) == "It's good.")
+    // More than that isn't made up, and without the careful model nothing speaks against it.
+    #expect(Hearing.choose(quick: "and send it to Sam", careful: "", voice: 1.1) == "and send it to Sam")
+    #expect(Hearing.choose(quick: "It's good.", careful: nil, voice: 0.4) == "It's good.")
+  }
   @Test func lostOrGoingInCircles() {
     let long = "one two three four five six seven eight nine ten eleven twelve"
     #expect(Hearing.choose(quick: long, careful: "One two.") == long)

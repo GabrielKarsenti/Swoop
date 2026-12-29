@@ -9,6 +9,7 @@ import os
   /// One reading at a time. While one takes too long, the next sentence doesn't wait behind it.
   private let free = OSAllocatedUnfairLock(initialState: false)
   private var tape = Tape()
+  private var voiced = Voiced()
   /// The sentences before this one: where each began, and its words.
   private var earlier = [(from: Double, text: String)]()
   private var begin = 0.0
@@ -37,6 +38,7 @@ import os
   }
   func clear() {
     tape.clear()
+    voiced.clear()
     earlier = []
     look = nil
     fresh(0)
@@ -50,6 +52,7 @@ import os
   func hear(_ sound: [Float]) {
     guard !sound.isEmpty else { return }
     tape.add(sound)
+    voiced.hear(sound)
     let level = 10 * log10(sound.reduce(0) { $0 + $1 * $1 } / Float(sound.count) + 1e-10)
     peak = max(peak, level)
     if level > peak - 28 { faint = tape.end }
@@ -57,6 +60,10 @@ import os
     guard let loud, tape.end - loud > 0.22, (look?.at ?? -1) < loud else { return }
     look = read(until: tape.end)
   }
+  /// Somebody talked since the last sentence was handed over. Next to that sentence it is clear what is only the
+  /// room. Even “yes” takes longer than this.
+  var hasVoice: Bool { talked >= 0.1 }
+  private var talked: Double { voiced.seconds(from: from, after: begin, until: tape.end) }
   private var from: Double { earlier.first { begin - $0.from < Self.context }?.from ?? begin }
   private func read(until end: Double) -> (at: Double, words: Task<String?, Never>)? {
     guard free.withLock({ ready in defer { ready = false }; return ready }) else { return nil }
@@ -79,7 +86,7 @@ import os
       }
       if let look, let careful = await Self.soon(look.words) {
         let old = earlier.filter { $0.from >= from }.map(\.text).filter { !$0.isEmpty }.joined(separator: " ")
-        text = Hearing.choose(quick: quick, careful: Hearing.tail(of: careful, after: old, like: quick), names: names)
+        text = Hearing.choose(quick: quick, careful: Hearing.tail(of: careful, after: old, like: quick), names: names, voice: old.isEmpty ? nil : talked)
       }
     }
     look = nil

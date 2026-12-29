@@ -108,7 +108,7 @@ while let line = readLine() {
       let sound = try pcm(request.samples, rate: request.rate)
       careful.hear(try resampler.convert(sound))
       await speaker.hear(sound)
-      let heard = try await ears.hear(sound, quick: request.quick == true)
+      let heard = try await ears.hear(sound, quick: request.quick == true, talks: careful.hasVoice)
       try emit(Reply(text: heard.text, ended: heard.ended))
     case "next":
       // Hand over this utterance and keep listening.
