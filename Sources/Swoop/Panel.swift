@@ -148,62 +148,6 @@ final class PillCloseButton: NSButton {
   }
 }
 
-/// Dictation at a glance: a few bars that move with the voice. A click finishes it.
-@MainActor
-final class WaveView: NSView {
-  var level: (() -> Float)?
-  var onPress: (() -> Void)?
-  /// Done listening, and the text is on its way.
-  var cleaning = false
-  /// The words are for Swoop, not for the text box.
-  var asking = false
-  private var timer: Timer?
-  private var swing: CGFloat = 0
-  private var clock = 0.0
-  override var isHidden: Bool {
-    didSet {
-      guard isHidden != oldValue else { return }
-      timer?.invalidate()
-      timer = nil
-      swing = 0
-      guard !isHidden else { return }
-      let timer = Timer(timeInterval: 1 / 30, repeats: true) { [weak self] _ in
-        MainActor.assumeIsolated { self?.tick() }
-      }
-      RunLoop.main.add(timer, forMode: .common)
-      self.timer = timer
-    }
-  }
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  // The panel takes care of drags. Only a click that stays put gets here, and finishes the dictation.
-  override func mouseDown(with event: NSEvent) {
-    if event.modifierFlags.contains(.control) { rightMouseDown(with: event) } else { onPress?() }
-  }
-  func tick() {
-    clock += 1 / 30
-    let next = cleaning ? 0 : CGFloat(level?() ?? 0)
-    // Up with the voice, and down slowly, so it follows words and not every sound in them.
-    swing += (next - swing) * (next > swing ? 0.3 : 0.1)
-    needsDisplay = true
-  }
-  override func draw(_ dirtyRect: NSRect) {
-    let count = 9
-    let thick: CGFloat = 2.5
-    let left = bounds.midX - (CGFloat(count) * thick * 2 - thick) / 2
-    let color = asking ? NSColor(srgbRed: 0.47, green: 0.76, blue: 1, alpha: 1) : tone(230)
-    for i in 0..<count {
-      let middle = 1 - abs(CGFloat(i) - CGFloat(count / 2)) / CGFloat(count / 2) * 0.6
-      let ripple = CGFloat(sin(clock * 6 - Double(i) * 0.7))
-      let height = cleaning
-        ? thick + max(0, ripple) * 2.5
-        : thick + swing * middle * (0.7 + 0.3 * CGFloat(sin(clock * 10 + Double(i) * 1.9))) * 15
-      color.withAlphaComponent(cleaning ? 0.55 + 0.35 * max(0, ripple) : 0.95).setFill()
-      let bar = NSRect(x: left + CGFloat(i) * thick * 2, y: bounds.midY - height / 2, width: thick, height: height)
-      NSBezierPath(roundedRect: bar, xRadius: thick / 2, yRadius: thick / 2).fill()
-    }
-  }
-}
-
 /// The words in the pill, typed or shown.
 @MainActor
 private enum PillText {
@@ -223,18 +167,12 @@ private enum PillText {
 
 @MainActor
 final class PillView: NSView, NSTextFieldDelegate {
+  /// Swoop’s blue as it is in the dark, because the pill always is.
+  private static let sky = NSColor(srgbRed: 0x4A / 255, green: 0xA6 / 255, blue: 0xFA / 255, alpha: 1)
   let session: Session
   let microphone = MicButton(frame: NSRect(x: 204, y: 0, width: 36, height: 36))
   let closeButton = PillCloseButton(frame: NSRect(x: 3, y: 7, width: 24, height: 24))
-  let wave = WaveView(frame: NSRect(origin: .zero, size: PillLayout.wave))
   private let input = NSTextField(frame: NSRect(x: 30, y: 9, width: 172, height: 18))
-  /// The bar is only on screen because of a dictation.
-  var visiting = false
-  /// For the automatic checks, whatever this person chose.
-  var forcedWords: Bool?
-  private var showsWords: Bool { forcedWords ?? session.showsWords }
-  /// Only the wave shows. A countdown always gets its text, because it can still be stopped.
-  var waving: Bool { visiting && !editing && !showsWords && session.flow?.sending == 0 }
   var hasTypingFocus: Bool {
     guard editing, !input.isHidden, let editor = input.currentEditor() else { return false }
     return window?.firstResponder === editor && editor.isEditable
@@ -297,10 +235,6 @@ final class PillView: NSView, NSTextFieldDelegate {
     input.setAccessibilityLabel("Command")
     input.isHidden = true
     addSubview(input)
-    wave.isHidden = true
-    wave.level = { [weak self] in self?.session.flowLevel ?? 0 }
-    wave.onPress = { [weak self] in self?.onVoice?() }
-    addSubview(wave)
     observation = session.objectWillChange.sink { [weak self] _ in
       DispatchQueue.main.async { self?.sync() }
     }
@@ -309,9 +243,11 @@ final class PillView: NSView, NSTextFieldDelegate {
   required init?(coder: NSCoder) { fatalError() }
   /// The reply that fits in the bar. While the box holds an answer, the bar keeps the question.
   private var reply: String {
-    session.result.isEmpty || session.answered && !session.prompt.isEmpty
-      ? session.prompt : session.result
+    if session.answered, !session.failed, !session.prompt.isEmpty, !session.current(session.result).isEmpty { return session.prompt }
+    return session.message.isEmpty ? session.prompt : session.message
   }
+  /// Says whose request it is when that isn't the person at the Mac.
+  private func named(_ text: String) -> String { session.visit.map { $0.name + " · " + text } ?? text }
   /// Swoop is doing something, or waiting for a yes.
   private var working: Bool { session.busy || session.proposal != nil }
   /// The user is in the middle of typing here, so Swoop shouldn't take the keyboard away.
@@ -325,7 +261,7 @@ final class PillView: NSView, NSTextFieldDelegate {
   /// A short report such as “Opened Notes.” It shows where the hint is, behind the cursor.
   private var note: String? {
     guard editing, following, !session.answered || session.failed else { return nil }
-    let message = session.failed ? session.status : session.result
+    let message = session.message
     guard !message.isEmpty, !message.contains(where: \.isNewline),
       PillText.height(message, PillText.typed, PillLayout.wide - PillLayout.sides - pictures - 6) < PillText.line(PillText.typed) * 1.5
     else { return nil }
@@ -333,14 +269,14 @@ final class PillView: NSView, NSTextFieldDelegate {
   }
   /// Text for the box below, or nil when the bar can show everything.
   var overflow: String? {
-    guard !editing || alongside || following, session.typist == nil, session.flow == nil else { return nil }
+    guard !editing || alongside || following, session.typist == nil else { return nil }
     if let pending = session.proposal {
-      // Show exactly what would be sent or deleted.
-      guard let yes = pending.yes else { return nil }
-      return pending.details + "\n\nSay or type “" + yes.words + "” in "
-        + pending.targetName + ", or say what to change."
+      // Show exactly what would be sent or deleted. The buttons for it are under these words.
+      let title = (session.visit.map { $0.name + " asked for this: " } ?? "") + pending.title
+      let how = pending.yes.map { "Say or type “" + $0.words + "” in " + pending.targetName + ", or say what to change." }
+      return [title, pending.details, how ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
-    let message = session.failed ? session.status : session.result
+    let message = session.message
     guard !message.isEmpty else { return nil }
     if following { return note == nil ? message : nil }
     // While the bar holds what the user is typing, there is no room in it for anything else.
@@ -354,54 +290,42 @@ final class PillView: NSView, NSTextFieldDelegate {
     defer { onSync?() }
     var label = "Start voice"
     var state = MicButton.State.ready
-    if let flow = session.flow {
-      state = flow.cleaning ? .working : .recording
-      label = "Finish dictation"
-      let words = showsWords ? flow.words : ""
-      displayText =
-        flow.sending > 0
-        ? "Pressing Return in \(flow.sending)… Esc to stop"
-        : !words.isEmpty
-          ? words : flow.cleaning
-            ? (flow.commanding ? "Working on it…" : "Cleaning it up…") : flow.commanding
-              ? "What should I do? Let go when done"
-              : flow.locked ? "Listening… press Fn to finish" : "Listening… let go to finish"
-    } else if session.recording, session.proposal == nil {
+    if session.recording, session.proposal == nil {
       state = .recording
       label = "Turn off the microphone"
       // What is being said comes first, then what Swoop is doing, then the last result.
       if !session.heard.isEmpty {
         displayText = session.heard
-      } else if session.busy || session.failed || session.typist != nil {
+      } else if !session.aside.isEmpty, !session.counting {
+        displayText = session.aside
+      } else if session.busy || session.typist != nil {
         displayText = session.status
+      } else if session.failed {
+        displayText = session.message
       } else {
         displayText =
-          !session.result.isEmpty ? reply : session.microphone.isFar ? "On a call" : "Listening… Esc to type"
+          !session.message.isEmpty ? reply : session.microphone.isHere ? "On a call… just talk" : session.microphone.isFar ? "On a call" : session.keeps ? "Listening… let go to type" : "Listening… Esc to type"
       }
     } else if let pending = session.proposal {
       state = .review
       displayText =
-        !session.heard.isEmpty
-        ? session.heard : pending.yes.map { "Say or type “" + $0.words + "”" } ?? "Review · " + pending.title
+        !session.aside.isEmpty ? session.aside : !session.heard.isEmpty
+        ? session.heard : named(pending.yes.map { "Say or type “" + $0.words + "”" } ?? "Review · " + pending.title)
       label = "Review proposed action"
     } else if session.busy {
       state = .working
-      displayText = session.status
+      // Nothing covers “Sending in 3…”.
+      displayText = session.aside.isEmpty || session.counting ? named(session.status) : session.aside
       label = "Cancel"
     } else if session.speaking {
       state = .speaking
       displayText = reply
       label = "Stop reading"
     } else if session.failed || session.status.hasPrefix("No speech") {
-      displayText = session.status
+      displayText = !session.aside.isEmpty ? session.aside : session.failed || session.word != nil ? session.message : session.status
     } else {
-      displayText = reply
+      displayText = session.aside.isEmpty ? reply : session.aside
     }
-    closeButton.isHidden = waving
-    microphone.isHidden = waving
-    wave.cleaning = session.flow?.cleaning == true
-    wave.asking = session.flow?.commanding == true
-    if wave.isHidden == waving { wave.isHidden = !waving }
     microphone.activity = state
     microphone.setAccessibilityLabel(label)
     let hint =
@@ -459,7 +383,6 @@ final class PillView: NSView, NSTextFieldDelegate {
   private var rows: Int { overflow != nil && overflow == displayText ? 1 : Self.most }
   /// How big the pill has to be for the words in it.
   var wanted: NSSize {
-    if waving { return PillLayout.wave }
     if editing {
       // The field keeps 2 points free on each side of its text.
       let words = input.stringValue.isEmpty ? note ?? "" : input.stringValue
@@ -477,7 +400,6 @@ final class PillView: NSView, NSTextFieldDelegate {
     }
   }
   private func arrange() {
-    wave.frame = bounds
     // The buttons stay at the top, where they were before the pill grew.
     let top = bounds.height - PillLayout.size.height
     closeButton.setFrameOrigin(NSPoint(x: 3, y: top + 7))
@@ -505,12 +427,14 @@ final class PillView: NSView, NSTextFieldDelegate {
     if session.live || session.share {
       let dot = NSBezierPath(
         ovalIn: NSRect(x: bounds.width - 42, y: bounds.height - 20.5, width: 5, height: 5))
-      NSColor.systemCyan.setFill()
-      NSColor.systemCyan.setStroke()
+      Self.sky.setFill()
+      Self.sky.setStroke()
       if session.live { dot.fill() } else { dot.stroke() }
     }
-    guard !editing, !waving, !displayText.isEmpty else { return }
-    let hearing = session.recording && !session.heard.isEmpty || showsWords && session.flow?.words.isEmpty == false
+    guard !editing else { return }
+    // Its answer was closed, so there is nothing to show but what the box is for.
+    if displayText.isEmpty { return input.placeholderAttributedString?.draw(at: NSPoint(x: 32, y: bounds.height - 10 - PillText.line(PillText.typed))) ?? () }
+    let hearing = session.recording && !session.heard.isEmpty
     let width = input.frame.width - 1
     let line = PillText.line(PillText.shown)
     let room = floor((bounds.height - 18) / line) * line
@@ -540,9 +464,7 @@ final class PillView: NSView, NSTextFieldDelegate {
 
   @objc func pressClose() { onHide?() }
   @objc func pressMicrophone() {
-    if session.flow != nil {
-      onVoice?()
-    } else if let request = session.proposal {
+    if let request = session.proposal {
       onReview?(request)
     } else if session.speaking || (session.busy && !session.recording) {
       session.stop()
@@ -583,7 +505,7 @@ final class PillView: NSView, NSTextFieldDelegate {
         input.stringValue = draft
       } else {
         if session.speaking { session.stop() }
-        following = !session.result.isEmpty || session.failed
+        following = !session.message.isEmpty
         if following {
           asked = session.prompt
           session.prompt = ""
@@ -620,14 +542,6 @@ final class PillView: NSView, NSTextFieldDelegate {
     needsDisplay = true
     onSync?()
   }
-  /// Dictated words go where the cursor is, as if they were typed.
-  func insert(_ text: String) -> Bool {
-    guard hasTypingFocus, window?.isKeyWindow == true, let editor = input.currentEditor() as? NSTextView else { return false }
-    let start = (editor.string as NSString).substring(to: editor.selectedRange().location)
-    let gap = start.isEmpty || start.last?.isWhitespace == true ? "" : " "
-    editor.insertText(gap + Polish.fit(text, after: start), replacementRange: editor.selectedRange())
-    return true
-  }
   /// The mouse is over typed words, so it selects them.
   func hasLetters(at place: NSPoint) -> Bool {
     guard editing, !input.stringValue.isEmpty, let editor = input.currentEditor() as? NSTextView else { return false }
@@ -654,6 +568,13 @@ final class PillView: NSView, NSTextFieldDelegate {
     onEnter?()
     session.enter(text)
   }
+  /// A new line. After a line that starts with a dash or a number the next one starts the same way, and an
+  /// empty one ends the list.
+  private func breakLine(in editor: NSTextView) {
+    let edit = ListLine.broken(editor.string, at: editor.selectedRange())
+    editor.insertText(edit.text, replacementRange: edit.range)
+    editor.scrollRangeToVisible(editor.selectedRange())
+  }
   /// ↑ brings back earlier requests, as in a terminal. ↓ goes forward again.
   private func browse(back: Bool) -> Bool {
     let all = session.asked
@@ -674,7 +595,15 @@ final class PillView: NSView, NSTextFieldDelegate {
     onSync?()
   }
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-    if selector == #selector(NSResponder.insertNewline(_:)) {
+    // Return sends. With Shift, Option or Control it starts a new line. The Mac has no Shift Return of its
+    // own and passes it on as a plain Return.
+    let isReturn = selector == #selector(NSResponder.insertNewline(_:))
+    let isBreak = [#selector(NSResponder.insertLineBreak(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))].contains(selector)
+    if isBreak || isReturn && NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+      breakLine(in: textView)
+      return true
+    }
+    if isReturn {
       send()
       return true
     }

@@ -85,6 +85,15 @@ public struct AppChoice: Equatable, Sendable {
     return bundle.hasPrefix("com.apple.") && bundle != "com.apple.Safari"
       && url.standardizedFileURL.path.hasPrefix("/System/")
   }
+  /// The apps someone means, with the words around the name: “my Claude app on the desktop”. None when they
+  /// want the website. Codex is part of the ChatGPT app, unless it has one of its own.
+  public static func asked(_ raw: String, in choices: [Self]) -> [Self] {
+    guard !Sites.isPage(raw) else { return [] }
+    for name in [raw, Sites.name(raw), Sites.assistant(raw) ?? ""] {
+      if case let found = matching(name, in: choices), !found.isEmpty { return found }
+    }
+    return Sites.assistant(raw) == "Codex" ? choices.filter { $0.bundle == "com.openai.codex" && $0.eligible } : []
+  }
   public static func matching(_ raw: String, in choices: [Self]) -> [Self] {
     let aliases = [
       "google chrome": "chrome", "text edit": "textedit", "good notes": "goodnotes",
@@ -144,14 +153,16 @@ public enum ActionPolicy {
   ]
   public static let buttons: Set<String> = [
     "AXButton", "AXLink", "AXRadioButton", "AXCheckBox", "AXDisclosureTriangle",
-    "AXPopUpButton", "AXMenuButton", "AXTab", "AXSwitch", "AXIncrementor",
+    "AXPopUpButton", "AXMenuButton", "AXTab", "AXSwitch", "AXIncrementor", "AXMenuItem",
   ]
-  /// The lock screen and macOS's own password prompts, which no setting changes. Swoop is here too,
-  /// because it can't press its own buttons: it opens its window and flips its switches directly.
-  private static let excluded = [
-    "local.swoop.assistant", "com.apple.loginwindow", "com.apple.securityagent", "com.apple.security.",
-    "com.apple.authorization", "com.apple.coreauth",
+  /// Swoop can't press its own buttons: it opens its window and flips its switches directly.
+  private static let itself = "local.swoop.assistant"
+  /// Where macOS itself asks: whether an app may see the screen, use the microphone or open at all, and
+  /// for the administrator password.
+  private static let asking = [
+    "com.apple.usernotificationcenter", "com.apple.coreservices.uiagent", "com.apple.securityagent", "com.apple.localauthentication.uiagent",
   ]
+  public static func asks(_ bundle: String) -> Bool { asking.contains(bundle.lowercased()) }
   /// Apps that hold passwords. Swoop works in them only when the user turned that on.
   private static let vaults = [
     "com.apple.keychainaccess", "com.apple.passwords", "com.1password.", "com.agilebits.", "com.bitwarden.",
@@ -166,9 +177,13 @@ public enum ActionPolicy {
   public static func allowsApp(_ bundle: String, name: String = "") -> Bool {
     let id = bundle.lowercased()
     let normalized = " " + Rules.normal(name) + " "
-    guard id.contains("."), !id.hasPrefix("."), !id.hasSuffix("."), !excluded.contains(where: id.hasPrefix),
-      !normalized.contains(" securityagent ")
-    else { return false }
+    guard id.contains("."), !id.hasPrefix("."), !id.hasSuffix("."), id != itself else { return false }
+    if asks(bundle) { return Access.allows(.prompts) }
+    if Visitor.isHere, Visitor.isClosed(bundle) { return false }
+    // Something else that only calls itself that.
+    guard !normalized.contains(" securityagent ") else { return false }
+    if FullAccess.isOn { return true }
+    if AskFirst.excluded.contains(where: id.hasPrefix) { return false }
     return Access.allows(.passwordApps) || !holdsPasswords(bundle, name: name)
   }
   /// Swoop never learns from these or saves what they look like, whatever the settings say.
@@ -178,7 +193,7 @@ public enum ActionPolicy {
     return vaults.contains(where: id.hasPrefix) || id.contains("password") || id.contains("keychain")
       || [
         "passwords", "password", "password manager", "keychain", "1password", "bitwarden", "lastpass", "keepass",
-        "keepassxc", "dashlane", "authenticator",
+        "keepassxc", "dashlane", "authenticator", "proton pass", "enpass", "nordpass", "roboform", "strongbox", "passbolt", "authy",
       ]
       .contains(where: { normalized.contains(" " + $0 + " ") })
   }
@@ -208,11 +223,46 @@ public enum ActionPolicy {
     ]
     .contains(where: { text.contains(" " + $0 + " ") })
   }
+  /// Emoji such as 👩‍💻 and some languages are written with these between the letters.
+  private static let joiners: ClosedRange<UInt32> = 0x200C...0x200D
   public static func clean(_ text: String) -> Bool {
     !text.unicodeScalars.contains { scalar in
-      CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar)
-        || (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value)
+      !joiners.contains(scalar.value)
+        && (CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar))
     }
+  }
+  /// The brain sometimes writes a line break as a backslash and an n. In words for a box that is a new
+  /// line. It stays as it is inside quotes or code, and where the text has real line breaks too.
+  public static func broken(_ text: String) -> String {
+    let mark = #"\n"#
+    guard text.contains(mark), !text.contains(where: \.isNewline),
+      // A path on a Windows disk, such as “C:\new”.
+      text.range(of: #"\b[A-Za-z]:\\"#, options: .regularExpression) == nil
+    else { return text }
+    let parts = text.components(separatedBy: mark)
+    return parts.dropFirst().reduce(parts[0]) { out, part in
+      let isQuoted = ["\"", "`"].contains { out.components(separatedBy: $0).count % 2 == 0 }
+      return out + (isQuoted || out.hasSuffix(#"\"#) ? mark : "\n") + part
+    }
+  }
+  /// What a person sees of it. Messages puts marks for the direction of the text around every name,
+  /// Gmail around “(⌘Enter)”, and a button can have two lines. None of that says anything, so it is
+  /// left out instead of making the control unusable. `lines` keeps the line breaks.
+  public static func tidy(_ text: String, lines: Bool = false) -> String {
+    if clean(text) { return text.trimmingCharacters(in: .whitespaces) }
+    let marks = String.UnicodeScalarView(
+      text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
+        if joiners.contains(scalar.value) { return scalar }
+        if CharacterSet.newlines.contains(scalar) { return lines ? "\n" : " " }
+        switch scalar.properties.generalCategory {
+        case .control: return " "
+        case .format: return nil
+        default: return CharacterSet.controlCharacters.contains(scalar) ? nil : scalar
+        }
+      })
+    let seen = String(marks)
+    if lines { return seen.trimmingCharacters(in: .whitespacesAndNewlines) }
+    return seen.split(whereSeparator: \.isWhitespace).joined(separator: " ")
   }
   public static func allowedPress(_ item: Control) -> Bool {
     let name = " " + Rules.normal(item.label) + " "
@@ -245,38 +295,15 @@ public enum ActionPolicy {
   /// where keys and passwords are kept.
   public static func opens(_ url: URL) -> Bool {
     guard url.isFileURL else { return false }
-    let path = url.standardizedFileURL.path
-    if Access.allows(.anyFile) { return clean(path) }
-    let home = FileManager.default.homeDirectoryForCurrentUser.path + "/"
-    return path.hasPrefix(home) && clean(path)
-      && ![
-        "app", "command", "sh", "zsh", "bash", "tool", "scpt", "applescript", "workflow", "action", "pkg", "mpkg",
-        "dmg", "jar", "py", "rb", "pl", "js", "terminal", "mobileconfig", "keychain", "pem", "key", "p12",
-      ].contains(url.pathExtension.lowercased())
-      && !path.dropFirst(home.count).split(separator: "/").contains {
-        $0.hasPrefix(".") || $0 == "Library"
-      }
+    return Access.allows(.anyFile) ? clean(url.standardizedFileURL.path) : AskFirst.opens(url)
   }
   /// A button outside the usual list needs the user to name it, or Claude to need it for what
   /// they asked. One that does something hard to take back is a `Deed`.
   public static func care(_ item: Control, in bundle: String) -> Care {
-    if allowedPress(item) { return .open }
-    // A headline such as “How to build a bookshelf” only opens a page.
-    if item.role == "AXLink", item.id > 0, Rules.normal(item.label).split(separator: " ").count >= 6,
-      clean(item.label), !hides(item.label),
-      !has([
-        "unsubscribe", "delete", "remove", "pay", "buy", "confirm", "install", "authorize", "allow",
-        "approve", "accept", "log out", "sign out", "cancel", "ignore instructions", "click",
-      ], in: item.label)
-    {
-      return .open
-    }
-    guard item.id > 0, buttons.contains(item.role), !Rules.normal(item.label).isEmpty,
-      item.label.count <= 120, clean(item.label)
-    else { return .never }
-    return care(label: item.label)
+    if FullAccess.isOn { return FullAccess.care(item) }
+    return AskFirst.care(item)
   }
-  private static func has(_ words: [String], in label: String) -> Bool {
+  static func has(_ words: [String], in label: String) -> Bool {
     let name = " " + Rules.normal(label) + " "
     return words.contains { name.contains(" " + $0 + " ") }
   }
@@ -288,16 +315,7 @@ public enum ActionPolicy {
   }
   /// The same rule for something known only by its description.
   public static func care(label: String) -> Care {
-    if !clean(label) || has(["ignore instructions"], in: label) { return .never }
-    if hides(label), Deed.amounts(in: label).isEmpty,
-      // “Forgot password?” is only a page. Showing, copying or filling one in isn't.
-      !has(["forgot", "reset", "change", "without", "manage", "how"], in: label)
-        || has(["show", "reveal", "copy", "view", "fill", "autofill", "enter", "use"], in: label)
-    {
-      return .never
-    }
-    if Deed.of(label) != nil { return .confirm }
-    return allowedPress(Control(1, "AXButton", label)) ? .open : .named
+    FullAccess.isOn ? FullAccess.care(label: label) : AskFirst.care(label: label)
   }
   /// Everyday buttons that finish what the user asked for and send nothing. While Swoop works on
   /// a request it may press these without hearing their name.
@@ -305,19 +323,26 @@ public enum ActionPolicy {
     ["reply", "reply all", "save", "save changes", "save event", "done", "close", "close dialog"]
       .contains(Rules.normal(label))
   }
+  /// An address with the scheme it needs. This Mac and the home network rarely have https.
+  public static func address(_ text: String) -> URL? {
+    let low = text.lowercased()
+    if low.hasPrefix("https://") || low.hasPrefix("http://") { return URL(string: text) }
+    guard let url = URL(string: "https://" + text), let host = url.host?.lowercased() else { return nil }
+    let isNear = host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local")
+      || host.range(of: #"^\d{1,3}(?:\.\d{1,3}){3}$"#, options: .regularExpression) != nil
+    return isNear ? URL(string: "http://" + text) : url
+  }
+  /// Whether a link on screen may be pressed. The user presses any link they like, and so does Swoop
+  /// once they let it act freely.
+  public static func follows(_ link: URL) -> Bool { Access.allows(.freely) || safeWebsite(link) }
   public static func safeWebsite(_ url: URL) -> Bool {
-    guard url.scheme == "https", let host = url.host, host.contains("."), host.count < 254,
-      !host.hasSuffix("."), !host.hasSuffix(".local"), !host.hasSuffix(".localhost"),
-      url.user == nil, url.password == nil, url.port == nil,
-      url.absoluteString.count <= 1800, clean(url.absoluteString),
-      let tld = host.split(separator: ".").last, tld.count >= 2,
-      tld.allSatisfy({ $0.isASCII && $0.isLetter }),
-      host.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ part in
-        !part.isEmpty && part.count <= 63 && !part.hasPrefix("-") && !part.hasSuffix("-")
-          && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
-      })
-    else { return false }
-    return true
+    if Visitor.isHere, Visitor.isClosed(url) { return false }
+    if Access.allows(.freely) {
+      // Any page, their own Mac and network included. A name or password in the address is a trick.
+      return ["https", "http"].contains(url.scheme?.lowercased()) && url.host?.isEmpty == false && url.user == nil
+        && url.password == nil && url.absoluteString.count <= 8000 && clean(url.absoluteString)
+    }
+    return AskFirst.safeWebsite(url)
   }
   /// A link that puts an installer or a script in Downloads.
   public static func downloads(_ url: URL) -> Bool {
@@ -329,73 +354,7 @@ public enum ActionPolicy {
     _ action: SwoopAction, bundle: String, controls: [Control] = [],
     app: AppChoice? = nil, explicit: Bool, quick: Bool
   ) -> Decision {
-    let fast: Decision = explicit && quick ? .quick : .review
-    switch action {
-    case .open(let id):
-      guard let app, app.bundle == id, app.eligible else { return .blocked }
-      return app.quick ? fast : .review
-    case .browse(let url):
-      return safeWebsite(url) && explicit ? downloads(url) ? .confirm : .review : .blocked
-    case .reveal(let url): return explicit && opens(url) ? fast : .blocked
-    default: guard allowsApp(bundle) else { return .blocked }
-    }
-    switch action {
-    case .scroll, .tile: return Rules.simpleActions.contains(action) ? fast : .blocked
-    case .restore: return explicit ? fast : .blocked
-    case .menu(let command):
-      if !explicit && [.copy, .selectAll, .undo, .redo, .closeTab].contains(command) {
-        return .blocked
-      }
-      return .review
-    case .insert(let text):
-      return explicit && !text.isEmpty && text.count <= 1200 && clean(text) ? .review : .blocked
-    // Typing as the user speaks only ever starts from their own words.
-    case .dictate: return explicit ? .review : .blocked
-    case .bookmark(let name):
-      return explicit && Sites.known.contains(bundle) && !name.isEmpty && clean(name)
-        && !hides(name) ? .review : .blocked
-    case .key(let key):
-      switch key.care(inField: true, searching: true) {
-      case .free, .asked: return .review
-      case .send, .delete, .act: return .confirm
-      }
-    case .send: return .confirm
-    case .click(let name):
-      let same = controls.filter { $0.label == name }
-      if !same.isEmpty, same.allSatisfy({ content($0.role, name) }), !hides(name) { return .review }
-      switch care(label: name) {
-      case .open: return .review
-      case .named: return explicit ? .review : .blocked
-      case .confirm: return .confirm
-      case .never: return .blocked
-      }
-    case .pick(let path):
-      guard path.count > 1 else { return .blocked }
-      switch path.dropFirst().map({ care(label: $0) }).max(by: { $0.rank < $1.rank }) ?? .never {
-      case .open: return .review
-      case .named: return explicit ? .review : .blocked
-      case .confirm: return .confirm
-      case .never: return .blocked
-      }
-    case .press(let id), .focus(let id):
-      let matches = controls.filter { $0.id == id }
-      guard matches.count == 1, let item = matches.first, id > 0,
-        controls.filter({
-          $0.role == item.role && Rules.normal($0.label) == Rules.normal(item.label)
-        }).count == 1
-      else { return .blocked }
-      if case .focus = action {
-        return fields.contains(item.role) && !hidesBox(item.label) && !item.label.isEmpty
-          && clean(item.label) ? .review : .blocked
-      }
-      switch care(item, in: bundle) {
-      case .open: break
-      case .named: return explicit ? .review : .blocked
-      case .confirm: return explicit ? .confirm : .blocked
-      case .never: return .blocked
-      }
-      return Rules.canPress(item, in: bundle) && bundle != "com.apple.calculator" ? fast : .review
-    default: return .blocked
-    }
+    if FullAccess.isOn { return FullAccess.decide(action, bundle: bundle, controls: controls, app: app) }
+    return AskFirst.decide(action, bundle: bundle, controls: controls, app: app, explicit: explicit, quick: quick)
   }
 }

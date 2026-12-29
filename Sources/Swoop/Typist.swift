@@ -62,7 +62,7 @@ final class Typist {
       throw Problem("A password field is in use, so I stopped typing.")
     }
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
-      let focus = target.app.element("AXFocusedUIElement"), focus.process == target.pid
+      let focus = target.app.element("AXFocusedUIElement"), focus.isPart(of: target)
     else { return false }
     guard !(dictated ? Self.secret(focus) : focus.offHands) else {
       throw Problem("I don’t type into protected fields.")

@@ -1,13 +1,53 @@
 import Foundation
 
 /// Names that fall apart into ordinary words when they are heard. “OpenClaw” comes out as “open
-/// claw” or “open clau”, and “README” as “read me” or “ree adane”. The words around them tell
-/// which one was meant, so “open Claude” and “read me my messages” stay as they are.
+/// claw” or “open clau”, “README” as “read me” or “ree adane”, and “Noctal” as “noctil” or “not all”.
+/// The words around them tell which one was meant, so “open Claude” and “read me my messages” stay as they are.
 public enum SplitNames {
   /// `names` are the ones this person uses. In a command, “open” is mostly what to do.
   public static func mend(_ text: String, names: [String], commanding: Bool) -> String {
-    text.components(separatedBy: "\n").map { opens(readme($0), names: names, commanding: commanding) }.joined(separator: "\n")
+    let own = names.contains("Noctal")
+    return text.components(separatedBy: "\n").map { line in
+      let line = opens(readme(line), names: names, commanding: commanding)
+      return own ? noctal(line, commanding: commanding) : line
+    }.joined(separator: "\n")
   }
+
+  // MARK: Noctal
+
+  /// Swoop's own part has a name that is no word. It is heard as “Noctil”, “Noctilux” or, with “on” after it, “Noctilon”, and hardly
+  /// anybody says those on purpose, except for Leica's lens. “Nocturne”, “knock tall” and “not all” mean something, so they count only
+  /// in a command that fits nothing else.
+  public static func noctal(_ text: String, commanding: Bool) -> String {
+    guard text.range(of: "no", options: .caseInsensitive) != nil else { return text }
+    return (commanding ? misheard + commands : misheard).reduce(text) { text, rule in
+      rule.0.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: rule.1)
+    }
+  }
+  private static let misheard: [(NSRegularExpression, String)] = [
+    (#"\bk?no(?:c|k|ck)t[aeiou]l{1,2}[ -]?on\b"#, "Noctal on"),
+    (#"\bk?no(?:c|k|ck)t(?:[aei]l{1,2}e?|[ou]l{1,2}|le)\b"#, "Noctal"),
+    (#"(?<!\bleica )\bk?no(?:c|k|ck)t[aei]l+ux\b(?!-| (?:lens|\d|f\b))"#, "Noctal"),
+  ].map { (try! NSRegularExpression(pattern: "(?i)" + $0.0), $0.1) }
+  private static let commands: [(NSRegularExpression, String)] = {
+    let near = #"nocta|nocturn(?:e|al)|k?no(?:ck|g)(?:s|ed)? ?(?:tall?|all|pull|ball)"#
+    let after = #"\s+(?:for|until|till|while|and|then|now|please|again)\b"#
+    // “Turn on not all, just one” goes on after the comma.
+    let sounds = [(near + "|k?no(?:x|cks|ks) ?(?:hall|all?|el|le)", #"(?=\s*(?:[.!?,;]|$)|\#(after))"#), ("not ?(?:tall|all|tool)", #"(?=\s*(?:[.!?]|$)|\#(after))"#)]
+    return (sounds.flatMap { name, end in
+      [
+        (#"\b((?:turn|switch)(?:ing)? (?:on|off)) (?:\#(name))\#(end)"#, "$1 Noctal"),
+        (#"\b(turn|switch|keep) (?:\#(name)) (on|off|running)\#(end)"#, "$1 Noctal $2"),
+        (#"(^|[.!?,;] |\b(?:and|then|swoop|hey|ok|okay) )(is) (?:\#(name)) ((?:still )?(?:on|off|running|active))\#(end)"#, "$1$2 Noctal $3"),
+        (#"\b((?:how long|until when|till when|when) (?:does|will|is)) (?:\#(name))(?= (?:stay|be|on|run|stop|end|turn))"#, "$1 Noctal"),
+        (#"\b((?:open|show|bring up|pull up)(?: me)?(?: the| my)?) (?:\#(name))(?=(?:['’]s)? (?:settings|preferences|options|(?:token )?usage|chats|pairing)\b)"#, "$1 Noctal"),
+      ]
+    } + [
+      (#"\b(keep) (?:k?no(?:x|cks)[ae]l+ ?on)(?=\#(after))"#, "$1 Noctal on"),
+      (#"\b((?:open|show|launch|go to|bring up|pull up)(?: me)?(?: up)?(?: the| my)?) (?:\#(near)|k?nox(?:el|le| ?all))(?=(?: app)?\#(sounds[0].1))"#, "$1 Noctal"),
+      (#"\b(start|stop|quit|exit|close) (?:nocta|nocturnal|k?nock ?tall?)\#(sounds[0].1)"#, "$1 Noctal"),
+    ]).map { (try! NSRegularExpression(pattern: "(?i)" + $0.0), $0.1) }
+  }()
 
   // MARK: README
 

@@ -13,6 +13,9 @@ final class PasswordCard {
   /// Said while the box was still being looked for.
   var early = [PasswordEdit]()
   var isTyping = false
+  /// It is for the Mac's lock screen.
+  var unlocks = false
+  var isReady: Bool { item != nil || unlocks }
   var work: Task<Void, Never>?
   var lapse: Task<Void, Never>?
   init(_ guest: UUID) { self.guest = guest }
@@ -50,21 +53,22 @@ extension PhoneLink {
     let edits = SpokenPassword.read(text)
     guard !edits.contains(.cancel) else { return close(card, "") }
     renew(card)
-    if card.item == nil { card.early += edits } else { guests[card.guest]?.send(.passwordSaid(card.id, edits)) }
+    if !card.isReady { card.early += edits } else { guests[card.guest]?.send(.passwordSaid(card.id, edits)) }
   }
   func fill(_ id: UUID, _ text: String, _ guest: Guest) {
-    guard let card, card.id == id, card.guest == guest.id, card.item != nil else {
+    guard let card, card.id == id, card.guest == guest.id, card.isReady else {
       return guest.send(.passwordOver(id, "That took too long, so nothing was typed. Try again."))
     }
     guard !card.isTyping else { return }
     card.isTyping = true
     Task {
       do {
-        let note = try await type(text, card)
+        var note = ""
+        if card.unlocks { try await unlock(text) } else { note = try await type(text, card) }
         close(card, note)
-        if guest.id == caller?.id, guest.aloud { speak(note.isEmpty ? "It’s typed in." : note) }
+        if guest.id == caller?.id, guest.aloud { speak(card.unlocks ? "Your Mac is unlocked." : note.isEmpty ? "It’s typed in." : note) }
         // Claude was waiting for it. It learns that it is there and not what it is.
-        if let question = session.pursuit?.question, ActionPolicy.secret(question) {
+        if !card.unlocks, let question = session.pursuit?.question, ActionPolicy.secret(question) {
           session.enter("I filled in the password box myself. Go on.")
         }
       } catch {
@@ -91,9 +95,14 @@ extension PhoneLink {
   // MARK: The box
 
   private func find(_ card: PasswordCard) async throws -> PasswordBox {
+    if AppDelegate.locked { return try await unlockBox(card) }
     try mayType()
     guard let front = Target(NSWorkspace.shared.frontmostApplication) ?? session.target else { throw Problem(Self.none) }
-    guard front.eligible else { throw Problem("Swoop can’t type passwords in " + front.name + ". Use the hand button to press there yourself.") }
+    guard front.eligible else {
+      throw Problem(
+        front.asks ? "That’s macOS asking. Turn on “Answer macOS’s own pop-ups” under Access in Swoop on your Mac first."
+          : "Swoop can’t type passwords in " + front.name + ". Use the hand button to press there yourself.")
+    }
     let view = try await Task.detached(priority: .userInitiated) { try ViewState(front, scan: true, budget: 3) }.value
     let boxes = view.entries.filter { ActionPolicy.fields.contains($0.info.role) && $0.element.protectedField }
     // One that hides what is typed counts more than one that is only named like it.
@@ -110,10 +119,10 @@ extension PhoneLink {
   }
   private static let none = "There is no password box in front on your Mac. Open the sign-in page first."
   private func mayType() throws {
+    if let visit = session.visit { throw Problem("Your Mac is working on something for " + visit.name + ". Stop that first, or try again when it is done.") }
     guard Access.allows(.passwordBoxes) else { throw Problem("Typing in password boxes is off. Turn it on under Access in Swoop on your Mac.") }
     guard !AppDelegate.locked else { throw Problem("Your Mac is locked. Unlock it first.") }
     guard AXIsProcessTrusted() else { throw Problem("Turn on Accessibility for Swoop on your Mac, in its Settings.") }
-    guard session.flow == nil else { throw Problem("Your Mac is in the middle of a dictation. Try again in a moment.") }
   }
   /// The real address of the page the box is on. A page could write any name in its text.
   private static func site(of field: AXUIElement, in target: Target) -> (place: String, isSafe: Bool) {

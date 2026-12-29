@@ -120,9 +120,9 @@ extension Desktop {
     guard inside, state.target.valid else { throw Problem("I couldn’t put the cursor in that box.") }
     let pointer = CGEvent(source: nil)?.location
     for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
-      CGEvent(
-        mouseEventSource: nil, mouseType: kind, mouseCursorPosition: center, mouseButton: .left)?
-        .post(tap: .cghidEventTap)
+      let event = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: center, mouseButton: .left)
+      event?.flags = []
+      event?.post(tap: .cghidEventTap)
     }
     if let pointer { CGWarpMouseCursorPosition(pointer) }
     for _ in 0..<15 {

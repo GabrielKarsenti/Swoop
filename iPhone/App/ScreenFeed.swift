@@ -11,10 +11,23 @@ final class ScreenFeed {
   private(set) var phase = Phase.off
   /// Width by height of the Mac's display.
   private(set) var size = CGSize(width: 16, height: 10)
+  /// Counts the presses. The Mac's cursor may be somewhere else after each one.
+  private(set) var moves = 0
   @ObservationIgnored let canvas = ScreenCanvas()
+  #if DEBUG && targetEnvironment(simulator)
+    /// The controls over a gray Mac, to look at without one.
+    func pretend() {
+      canvas.backgroundColor = .darkGray
+      phase = .live
+    }
+  #endif
   @ObservationIgnored private var job: Task<Void, Never>?
   @ObservationIgnored private(set) var pictures = 0
   @ObservationIgnored private var wire: Wire?
+  /// ⌘ and its neighbours, while they are held for the next press.
+  var keys = Set<HeldKey>()
+  /// The finger has hold of something on the Mac.
+  @ObservationIgnored var onHolding: () -> Void = {}
   /// Says why a press wasn’t made.
   @ObservationIgnored var onNotice: (String) -> Void = { _ in }
 
@@ -46,12 +59,37 @@ final class ScreenFeed {
     job?.cancel()
     job = nil
     phase = .off
+    keys = []
     canvas.clear()
   }
   /// Only on a picture that is live, so nobody presses what isn’t there any more.
   func press(_ press: Press) {
     guard phase == .live else { return }
+    moves += 1
+    var press = press
+    press.keys = held
     wire?.send(.press(press))
+  }
+  private var held: [HeldKey]? { keys.isEmpty ? nil : HeldKey.allCases.filter(keys.contains) }
+  func finger(_ finger: Finger) {
+    // What came down has to come up again, whatever happened to the picture.
+    guard phase == .live || finger.phase == .up || finger.phase == .cancel else { return }
+    if finger.phase == .down, finger.way == .carry { moves += 1 }
+    var finger = finger
+    finger.keys = held
+    wire?.send(.finger(finger))
+  }
+  func swipe(_ swipe: Swipe) {
+    guard phase == .live else { return }
+    moves += 1
+    wire?.send(.swipe(swipe))
+  }
+  /// The same for what is typed, so it always goes where the person can see it.
+  func type(_ typed: Typed) {
+    if phase == .live { wire?.send(.type(typed)) }
+  }
+  func key(_ name: String) {
+    if phase == .live { wire?.send(.key(name)) }
   }
   private func watch(_ pairing: Pairing, _ device: Device, _ display: UInt32?, onLive: () -> Void) async throws {
     let (wire, _) = try await Wire.connect(pairing, .screen, as: device)
@@ -73,6 +111,8 @@ final class ScreenFeed {
     defer { patience.cancel() }
     try await withTaskCancellationHandler {
       for try await packet in wire.packets {
+        // Pictures that had already arrived when it was stopped would bring the screen back.
+        try Task.checkCancellation()
         if let format = PictureFormat(packet) {
           size = CGSize(width: format.width, height: format.height)
           painter.use(format)
@@ -90,6 +130,8 @@ final class ScreenFeed {
           throw Trouble(text)
         } else if case .unpressed(let why) = packet.fromMac {
           onNotice(why)
+        } else if packet.fromMac == .holding {
+          onHolding()
         }
       }
     } onCancel: {

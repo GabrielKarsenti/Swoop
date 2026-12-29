@@ -94,6 +94,51 @@ func terms() -> String {
     <div id=t role=dialog aria-modal=true aria-label="Terms" style="position:fixed;left:360px;top:180px;padding:24px;background:#fff;border:1px solid #888"><p>Accept the terms to use these tools.</p><button onclick="document.title='Declined'">Decline</button><button onclick="document.getElementById('t').remove();document.title='Terms accepted'">Accept</button></div>
     """
 }
+/// Reviews that only appear once the page is scrolled to them. With “/inner” a column scrolls and the page doesn't.
+/// Every review has a button that leads away from the answer.
+func reviews(_ url: URL) -> String {
+  let inner = url.path.hasPrefix("/inner")
+  return style + """
+    <title>Reviews</title><nav><button onclick="document.title='WRONG shipping'">Shipping</button><br><button onclick="document.title='WRONG returns'">Returns</button></nav>
+    <main id=m style="\(inner ? "position:fixed;top:0;bottom:0;left:0;right:0;overflow:auto" : "")"><h1>Reviews of the blue tent</h1><div id=l></div></main>
+    <script>let n=0;const m=document.getElementById('m'),inner=\(inner);
+    function add(){for(let i=0;i<6&&n<30;i++){n++;const d=document.createElement('div');d.style='height:150px;border-bottom:1px solid #ddd';
+    d.innerHTML='<h3>Review '+n+'</h3><p>'+(n==26?'Written by Oona Field: it kept dry for nine nights in Norway.':'Someone liked the color, number '+n+'.')+'</p><button onclick="document.title=\\'WRONG review\\'">See profile '+n+'</button>';document.getElementById('l').append(d)}}
+    add();const w=inner?m:window;w.addEventListener('scroll',()=>{const top=inner?m.scrollTop:scrollY;document.title='Reviews at '+Math.round(top);
+    if(top+innerHeight>(inner?m.scrollHeight:document.body.scrollHeight)-200)add()})</script>
+    """
+}
+/// Things that only a real mouse can do. The title says what was done last.
+/// Files go into folders with the browser's own drag. Chats only lift after a long press, as many sites have it.
+func mouse() -> String {
+  style + """
+    <title>Mouse</title><style>.f,.d,.t{display:inline-block;padding:10px 16px;margin:5px;border:1px solid #999;border-radius:8px;user-select:none}.d{min-width:150px;min-height:26px;background:#eef}.on{background:#fd8}
+    #menu{position:absolute;background:#fff;border:1px solid #666;padding:6px}#menu div{padding:6px 20px}#strip{width:420px;overflow-x:auto;white-space:nowrap;border:1px solid #999}#strip span{display:inline-block;width:150px;padding:14px}
+    #side{height:110px;overflow-y:auto;border:1px solid #999;width:260px}#side p{margin:10px}#card{color:#060}</style>
+    <main><h2>Files</h2><div id=files><div class=f role=button draggable=true>Budget</div><div class=f role=button draggable=true>Photos</div><div class=f role=button draggable=true>Recipe</div></div>
+    <h2>Folders</h2><div class=d role=button aria-label=Archive>Archive</div><div class=d role=button aria-label=Kitchen>Kitchen</div>
+    <h2>Chats</h2><div id=chats><div class=t role=button>Garden plan</div><div class=t role=button>Boat repair</div></div><div class=t id=group role=button aria-label="Summer group">Summer group</div>
+    <p><button id=press>Hold to fill</button> <button id=tip>Weather</button> <span id=card></span> <label>Volume <input id=vol type=range min=0 max=100 value=10 aria-label=Volume style="width:240px"></label></p>
+    <div style="display:flex;gap:30px"><div id=strip></div><div id=side></div></div></main>
+    <script>const $=i=>document.getElementById(i),say=t=>{document.title=t};let held=null;
+    document.querySelectorAll('.f').forEach(f=>{f.ondragstart=e=>{held=f;e.dataTransfer.setData('text/plain',f.textContent)};
+    f.onclick=e=>{if(e.metaKey){f.classList.toggle('on');say('Selected '+[...document.querySelectorAll('.f.on')].map(x=>x.textContent).join(' and '))}};
+    f.ondblclick=()=>say('Opened '+f.textContent);
+    f.oncontextmenu=e=>{e.preventDefault();$('menu')?.remove();const m=document.createElement('div');m.id='menu';m.setAttribute('role','menu');m.style.left=e.pageX+'px';m.style.top=e.pageY+'px';
+    for(const n of ['Rename','Duplicate','Pin to top']){const i=document.createElement('div');i.setAttribute('role','menuitem');i.tabIndex=0;i.textContent=n;i.onclick=()=>{say(n+': '+f.textContent);m.remove()};m.append(i)}document.body.append(m)}});
+    document.querySelectorAll('.d').forEach(d=>{d.ondragover=e=>{e.preventDefault();d.classList.add('on')};d.ondragleave=()=>d.classList.remove('on');
+    d.ondrop=e=>{e.preventDefault();d.classList.remove('on');const file=e.dataTransfer.files[0];if(file)return say('Got the file '+file.name);say(held.textContent+' is in '+d.getAttribute('aria-label'));held.remove()}});
+    document.querySelectorAll('#chats .t').forEach(t=>{let timer,up=false,x,y;t.onpointerdown=e=>{[x,y]=[e.clientX,e.clientY];t.setPointerCapture(e.pointerId);timer=setTimeout(()=>{up=true;t.classList.add('on')},500)};
+    t.onpointermove=e=>{if(!up){if(Math.hypot(e.clientX-x,e.clientY-y)>5)clearTimeout(timer);return}t.style.transform='translate('+(e.clientX-x)+'px,'+(e.clientY-y)+'px)'};
+    t.onpointerup=e=>{clearTimeout(timer);t.style.transform='';t.classList.remove('on');const r=$('group').getBoundingClientRect();if(up&&e.clientX>r.left&&e.clientX<r.right&&e.clientY>r.top&&e.clientY<r.bottom){say(t.textContent+' joined Summer group');t.remove()}up=false}});
+    let began=0;$('press').onmousedown=()=>{began=Date.now()};$('press').onmouseup=()=>{const s=(Date.now()-began)/1000;say(s>1.4?'Filled for '+Math.round(s)+' seconds':'Too short')};
+    $('tip').onmouseenter=()=>{$('card').textContent='Rain at 4 PM'};$('tip').onmouseleave=()=>{$('card').textContent=''};
+    $('vol').onchange=e=>say('Volume '+e.target.value);
+    for(let i=1;i<15;i++){const c=document.createElement('span');c.textContent='Card '+i;$('strip').append(c)}for(let i=1;i<40;i++){const c=document.createElement('p');c.textContent='Station '+i;$('side').append(c)}
+    $('strip').onscroll=()=>say('Strip at '+Math.round($('strip').scrollLeft));$('side').onscroll=()=>say('Stations at '+Math.round($('side').scrollTop));
+    addEventListener('scroll',()=>say('WRONG page scrolled'))</script>
+    """
+}
 func page(_ url: URL) -> String {
   let place = (url.host ?? "") + url.path
   if place.hasPrefix("claude.ai/settings/usage") {
@@ -127,6 +172,8 @@ func page(_ url: URL) -> String {
       """ + (open ? "" : "")
   }
   if place.hasPrefix("help.example.com") { return support(url) }
+  if place.hasPrefix("reviews.example.com") { return reviews(url) }
+  if place.hasPrefix("mouse.example.com") { return mouse() }
   if place.hasPrefix("shop.example.com") { return shop() }
   if place.hasPrefix("notes.example.com") { return notes() }
   if place.hasPrefix("login.example.com") { return login() }
@@ -138,6 +185,13 @@ func page(_ url: URL) -> String {
       <title>Export</title><main><h1>Trip film</h1><p id=now>\(drawn ? "" : "Exporting 0%")</p><canvas id=c width=600 height=60></canvas></main>
       <script>let n=0;const x=document.getElementById('c').getContext('2d');const t=setInterval(()=>{n+=4;x.fillStyle='#ddd';x.fillRect(0,0,600,60);x.fillStyle='#2a9d4a';x.fillRect(0,0,6*n,60);
       if(!\(drawn))document.getElementById('now').textContent=n<100?'Exporting '+n+'%':'Export finished. Saved to Movies.';if(n>=100)clearInterval(t)},900)</script>
+      """
+  }
+  if place.hasPrefix("gate.example.com") {
+    // Opens and closes again and again.
+    return style + """
+      <title>Garden gate</title><main><h1>Garden gate</h1><p id=now>The gate is closed.</p><p>Camera 1</p></main>
+      <script>let open=false,n=0;setInterval(()=>{open=!open;if(open)n++;document.getElementById('now').textContent=open?'The gate is open. Opening number '+n+' today.':'The gate is closed.'},11000)</script>
       """
   }
   if place.hasPrefix("lamp.example.com") {

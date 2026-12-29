@@ -1,39 +1,64 @@
 #!/bin/zsh
 # Open a test copy of Swoop that an iPhone or the Simulator can pair with. It has its own pairing,
 # port and notes, and full access is off. `Tools/lab/phone stop` removes it.
-# With --passwords it may type in password boxes.
-#   Tools/lab/phone [--skip-build] [--passwords]
+# With --passwords it may type in password boxes. With --dry it only writes down what a finger would do.
+# With --ask it has full access and other apps may give it tasks, through AskSwoop --at "$HOME/Library/Application Support/Swoop/lab/ask.sock".
+# With --locked a small window stands in for the lock screen. Its password is “open sesame”.
+# With --alone it looks after a made-up Mac. If a file called half in lab/mac isn't empty, that one is half awake.
+# Its Noctal has a moon and settings of its own, in lab/noctal.
+# It never changes how this Mac sleeps, locks or sounds. It writes down what it would do in lab/heard.txt.
+# With --listen it only writes down what was said on a call, and does none of it.
+#   Tools/lab/phone [--skip-build] [--debug] [--passwords] [--dry] [--ask] [--locked] [--alone] [--listen]
 set -euo pipefail
 cd "${0:A:h:h:h}"
+for option in $*; do
+  [[ $option == (stop|--skip-build|--debug|--passwords|--dry|--ask|--locked|--alone|--listen) ]] || { sed -n '2,/^#   Tools/s/^# *//p' "$0" >&2; exit 2; }
+done
 lab="$HOME/Library/Application Support/Swoop/lab"
 app="$lab/Swoop.app"
 code="$lab/phone-code.txt"
+# What the last test copy kept for a restart.
+kept=("$lab"/{later,watching,standing,unfinished,shared}.json)
 pkill -f "^$app/Contents/MacOS/Swoop" || true
 if [[ ${1:-} == stop ]]; then
   sleep 1
   security delete-generic-password -s 'Swoop iPhone' -a lab >/dev/null 2>&1 || true
-  rm -rf "$app" "$code" "$lab/heard.txt"
+  rm -rf "$app" "$code" "$lab/heard.txt" "$lab/chats" "$lab/noctal" "$lab/usage" $kept
+  defaults delete local.swoop.assistant 'NSStatusItem Preferred Position insomnia.status.test' 2>/dev/null || true
   exit
 fi
 identity=-
 [[ -s .local/signing-identity ]] && identity="$(<.local/signing-identity)"
+kind=release
+[[ " $* " == *' --debug '* ]] && kind=debug
 if [[ " $* " != *' --skip-build '* ]]; then
-  swift build -c release --scratch-path .build-lab -Xswiftc -DLAB --disable-automatic-resolution --product Swoop -j 8 2>&1 | grep -E 'error|Build' | tail -3
+  swift build -c $kind --scratch-path .build-lab -Xswiftc -DLAB --disable-automatic-resolution --product Swoop -j 8 2>&1 | grep -E 'error|Build' | tail -3
 fi
 mkdir -p "$lab/notes"
-rm -rf "$lab/notes" "$code" "$app" "$lab/heard.txt"
+rm -rf "$lab/notes" "$code" "$app" "$lab/heard.txt" $kept
 mkdir -p "$lab/notes"
 cp -R Resources/Memory "$lab/notes/Swoop Memory"
+# What Claude and Codex used is read from a copy, and written there too.
+usage="$HOME/Library/Application Support/AI Usage"
+rm -rf "$lab/usage"
+if [[ -d $usage ]]; then cp -Rc "$usage" "$lab/usage"; else mkdir "$lab/usage"; fi
 ditto "$HOME/Applications/Swoop.app" "$app"
-install -m 755 .build-lab/release/Swoop "$app/Contents/MacOS/Swoop"
+install -m 755 .build-lab/$kind/Swoop "$app/Contents/MacOS/Swoop"
 install -m 755 .build/release/VoiceWorker "$app/Contents/MacOS/VoiceWorker"
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/{infer.py,worker.sb} "$app/Contents/Resources/"
+rm -rf "$app/Contents/Resources/Noctal"
+cp -R Resources/Noctal "$app/Contents/Resources/Noctal"
 codesign --force --sign "$identity" --identifier local.swoop.assistant.speech "$app/Contents/MacOS/VoiceWorker" 2>/dev/null
 codesign --force --sign "$identity" "$app" 2>/dev/null
 more=()
 [[ " $* " == *' --passwords '* ]] && more=(--passwords)
-open -g -n "$app" --args --lab --phone $more
+[[ " $* " == *' --dry '* ]] && more+=(--dry)
+[[ " $* " == *' --ask '* ]] && more+=(--ask)
+[[ " $* " == *' --locked '* ]] && more+=(--locked)
+[[ " $* " == *' --alone '* ]] && more+=(--alone)
+[[ " $* " == *' --listen '* ]] && more+=(--listen)
+open -g -n --env AI_USAGE_DATA_DIR="$lab/usage" "$app" --args --lab --phone $more
 for i in {1..60}; do [[ -s "$code" ]] && break; sleep 0.25; done
 [[ -s "$code" ]] || { echo 'The test copy did not open.' >&2; exit 1; }
 echo "Ready. The code is in $code"

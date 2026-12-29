@@ -1,0 +1,12 @@
+#!/bin/zsh
+# Tell Noctal the lid closed or opened, without touching it. The screen, the sound and the apps then do what
+# Noctal's settings say. It listens only while it keeps the Mac awake. With --test it's the test copy from Tools/lab/phone.
+#   Tools/lab/lid closed|open [--test]
+set -euo pipefail
+home="$HOME/Library/Application Support/Insomnia"
+[[ ${2:-} == --test ]] && home="$HOME/Library/Application Support/Swoop/lab/noctal"
+[[ ${1:-} == (closed|open) ]] || { sed -n '2,/^#   Tools/s/^# *//p' "$0" >&2; exit 2; }
+[[ -d $home ]] || { echo 'Noctal has no folder yet. Open Swoop once.' >&2; exit 1; }
+# Moved into place, so nobody reads half a file.
+print -r -- "$1" > "$home/.simulate-lid.$$"
+mv -f "$home/.simulate-lid.$$" "$home/simulate-lid"

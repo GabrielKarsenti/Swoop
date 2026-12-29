@@ -42,7 +42,7 @@ public struct Later: Equatable, Sendable {
   private static let time = "(?:in " + span + "|" + clock + ")"
   /// Requests that make sense with a delay. “Explain it in five minutes” isn't one.
   private static let verbs =
-    "(?:open|play|pause|resume|close|quit|start|stop|send|text|message|email|show me|go to|press|click|mute|unmute|turn|check|scroll|type|run|lock)"
+    "(?:open|play|pause|resume|close|quit|start|stop|send|text|message|email|show me|go to|press|click|mute|unmute|turn|check|scroll|type|run|lock|put)"
 
   /// “Text Maya that I’ll be there in 5 minutes” sends now, so words for someone never end in a delay.
   private static let quiet = "(?:open|play|pause|resume|close|quit|stop|mute|unmute|turn|lock)"
@@ -61,7 +61,7 @@ public struct Later: Equatable, Sendable {
     if let part = match("remind me " + about + " (.+?),? (" + time + ")") { return make(part[1], part[0], says: true) }
     if let part = match("(" + time + "),? remind me " + about + " (.+)") { return make(part[0], part[1], says: true) }
     if let part = match("(?:set|start) an? (?:timer|alarm) (?:for |in )?(?:(" + span + ")|(" + clock + "))") {
-      return make(part[0].isEmpty ? part[1] : "in " + part[0], "Time’s up.", says: true)
+      return make(part[0].isEmpty ? part[1] : "in " + part[0], over, says: true)
     }
     if let part = match("(" + time + "),? (" + verbs + " .+)") { return make(part[0], part[1], says: false) }
     if let part = match("(" + quiet + " .+?) (in " + span + ")") { return make(part[1], part[0], says: false) }
@@ -88,7 +88,7 @@ public struct Later: Equatable, Sendable {
     let clean = text.trimmingCharacters(in: .whitespaces)
     return clean.isEmpty ? nil : Later(when, clean.prefix(1).uppercased() + clean.dropFirst(), says: says)
   }
-  private static func wait(_ text: String) -> When? {
+  static func wait(_ text: String) -> When? {
     let half = text.hasSuffix(" and a half")
     let body = half ? String(text.dropLast(11)) : text
     guard let unit = body.range(of: #"\s*(?:sec|min|h)[a-z]*$"#, options: .regularExpression) else { return nil }
@@ -99,7 +99,7 @@ public struct Later: Equatable, Sendable {
     let seconds = amount * (kind.hasPrefix("s") ? 1 : kind.hasPrefix("m") ? 60 : 3600)
     return seconds >= 1 && seconds <= 172_800 ? .after(seconds) : nil
   }
-  private static func clock(_ text: String) -> When? {
+  static func clock(_ text: String) -> When? {
     let tomorrow = text.contains("tomorrow")
     let body = text.replacingOccurrences(of: "tomorrow", with: "").replacingOccurrences(of: "at ", with: "")
       .replacingOccurrences(of: ".", with: "").trimmingCharacters(in: .whitespaces)
@@ -112,10 +112,48 @@ public struct Later: Equatable, Sendable {
     let minute = digits.count == 2 ? digits[1] : 0
     return .at(named ? hour % 12 + (evening ? 12 : 0) : hour, minute, sure: named, tomorrow: tomorrow)
   }
-  /// “Cancel my timer” or “stop watching”.
-  public static func cancels(_ raw: String) -> Bool {
-    Rules.normal(raw).range(
-      of: #"^(?:please )?(?:(?:cancel|clear|remove|delete|forget|stop) (?:all )?(?:of )?(?:my |the |that |this |those )?(?:timers?|reminders?|alarms?|watch(?:ing|es)?)|stop (?:watching|waiting)(?: (?:it|that|this|for (?:it|that)))?)$"#,
-      options: .regularExpression) != nil
+  /// What a timer says when it goes off.
+  public static let over = "Time’s up."
+  /// “Cancel my timer”, “stop watching” or “cancel all my reminders”.
+  public struct Cancel: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable { case watches, timers, reminders }
+    public let kind: Kind
+    /// All of that kind, and not only the one there is.
+    public let isAll: Bool
+    public init(_ kind: Kind, isAll: Bool) { (self.kind, self.isAll) = (kind, isAll) }
+  }
+  public static func cancels(_ raw: String) -> Cancel? {
+    let text = Rules.normal(raw)
+    if text.range(of: #"^(?:please )?stop (?:watching|waiting)(?: (?:it|that|this|for (?:it|that)))?$"#, options: .regularExpression) != nil {
+      return Cancel(.watches, isAll: text.hasSuffix("ing"))
+    }
+    guard let found = text.wholeMatch(of: #/(?:please )?(?:cancel|clear|remove|delete|forget|stop|end) (all )?(?:of )?(?:my |the |that |this |those |these )?(timer|reminder|alarm|watch)(s|es)?/#) else { return nil }
+    return Cancel(found.2 == "watch" ? .watches : found.2 == "reminder" ? .reminders : .timers, isAll: found.1 != nil || found.3 != nil)
+  }
+  /// “Stop watching the gate” or “cancel the reminder about the paint”: what it is about. Nil for anything else.
+  public static func ending(_ raw: String) -> String? {
+    let text = Rules.normal(raw)
+    guard let start = text.range(
+      of: #"^(?:please )?(?:(?:stop|quit) (?:watching|looking|waiting|checking|telling me|reminding me|letting me know|keeping an eye)|(?:cancel|clear|remove|delete|forget|end) (?:my |the |that |this )?(?:timer|reminder|alarm|watch))(?: (?:for|on|at|about|to|when|if|whether|every time|each time|of|that))* "#,
+      options: .regularExpression)
+    else { return nil }
+    let rest = String(text[start.upperBound...]).trimmingCharacters(in: .whitespaces)
+    return rest.isEmpty ? nil : rest
+  }
+  /// Whether they want Swoop itself to stop watching or reminding, whatever it is about. Only Swoop knows that nothing
+  /// like that is set. “Cancel the reminder about the milk” may be one in another app.
+  public static func isForSwoop(_ raw: String) -> Bool {
+    Rules.normal(raw).range(of: #"^(?:please )?(?:stop|quit) (?:watching|waiting|telling me|reminding me|letting me know|keeping an eye)\b"#, options: .regularExpression) != nil
+  }
+  /// Which of these the words are about. Several when they fit equally well, and none when nothing does.
+  public static func pick(_ words: String, from all: [String]) -> [Int] {
+    let wanted = Set(Vault.tokens(words).filter { $0.count > 1 })
+    guard !wanted.isEmpty else { return [] }
+    let scores = all.map { text -> Int in
+      let has = Vault.tokens(text)
+      return wanted.filter { word in has.contains { $0 == word || word.count > 3 && $0.count > 3 && ($0.hasPrefix(word) || word.hasPrefix($0)) } }.count
+    }
+    guard let best = scores.max(), best > 0, best * 2 >= wanted.count else { return [] }
+    return scores.indices.filter { scores[$0] == best }
   }
 }

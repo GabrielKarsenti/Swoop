@@ -10,13 +10,14 @@ folder="$out/Swoop $version"
 rm -rf "$folder"
 mkdir -p "$folder/Tools" "$folder/Swoop.app/Contents/"{Resources,MacOS}
 app="$folder/Swoop.app"
-for program in Swoop VoiceWorker; do install -m 755 ".build/release/$program" "$app/Contents/MacOS/$program"; done
+for program in Swoop VoiceWorker AskSwoop; do install -m 755 ".build/release/$program" "$app/Contents/MacOS/$program"; done
 # Debug information holds the folders it was built in.
-strip -S -x "$app/Contents/MacOS/"{Swoop,VoiceWorker} 2>/dev/null
+strip -S -x "$app/Contents/MacOS/"{Swoop,VoiceWorker,AskSwoop} 2>/dev/null
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/{infer.py,worker.sb,Swoop.icns} "$app/Contents/Resources/"
 cp -R Resources/Memory "$app/Contents/Resources/Memory"
 codesign --force --sign - --identifier local.swoop.assistant.speech "$app/Contents/MacOS/VoiceWorker" 2>/dev/null
+codesign --force --sign - --identifier local.swoop.assistant.ask "$app/Contents/MacOS/AskSwoop" 2>/dev/null
 codesign --force --sign - "$app" 2>/dev/null
 codesign --verify --strict --deep "$app"
 cp -R Manifests pyproject.toml uv.lock "$folder/"

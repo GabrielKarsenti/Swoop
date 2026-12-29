@@ -156,6 +156,8 @@ extension Session {
     try check(id)
     guard let n = reply.id, n > 0, n <= options.count else { return nil }
     let choice = options[n - 1]
+    // Scrolling on is how the rest of a long page is read. At its end the scroll itself says so.
+    if case .scroll = choice.action { return choice }
     return finding?.steps.contains(choice.title) == true ? nil : choice
   }
 }

@@ -106,7 +106,7 @@ enum AppInventory {
     {
       candidates = [choice]
     } else if let name {
-      candidates = AppChoice.matching(name, in: installed())
+      candidates = AppChoice.asked(name, in: installed())
     } else {
       candidates = installed().filter { $0.bundle == bundle }
     }

@@ -37,11 +37,19 @@ start() {
   sleep 1
   pgrep -f "^$bin" >/dev/null || { echo 'Swoop did not start. Open it from Applications.' >&2; return 1; }
 }
+# Quitting now would leave half of what it is doing on the screen. As long as it is in the middle of something, its own
+# process number is in this file.
+if [[ "${1:-}" != --now && -s "$base/working" ]] && pgrep -f "^$bin" | grep -qx "$(<"$base/working")"; then
+  echo 'Swoop is in the middle of something. Wait until it is done, or run Tools/update --now.' >&2
+  exit 5
+fi
 codesign --verify --deep --strict "$new"
 Tools/same-identity "$new" "$app"
 save="$base/Backups/$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$save"
 cp "$report" "$save/"
+# “Change how you work” opens this folder in Claude Code.
+defaults write local.swoop.assistant sourceFolder -string "$PWD"
 stop
 mv "$app" "$save/original.app-offline"
 mv "$new" "$app" || { mv "$save/original.app-offline" "$app"; start; exit 1; }

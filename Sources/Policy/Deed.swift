@@ -64,7 +64,18 @@ public enum Deed: String, CaseIterable, Sendable {
   /// What pressing this would do, or nil when it is an ordinary button.
   public static func of(_ label: String) -> Deed? {
     let name = " " + Rules.normal(label) + " "
+    // “Don't Allow” allows nothing.
+    guard !name.hasPrefix(" don t ") else { return nil }
     return names.first { $0.1.contains { name.contains(" " + $0 + " ") } }?.0
+  }
+  /// A button in a window of macOS itself that lets nothing through: a no, or only more about it.
+  public static func refuses(_ label: String) -> Bool {
+    let name = Rules.normal(label)
+    return name.hasPrefix("don t ")
+      || [
+        "deny", "cancel", "no", "not now", "later", "close", "done", "help", "use password", "enter password", "more info", "learn more",
+        "details", "show details", "hide details",
+      ].contains(name)
   }
   /// “OK” and “Continue” do whatever the message above them says.
   public static func generic(_ label: String) -> Bool {
@@ -234,6 +245,63 @@ public struct Asked: Equatable, Sendable {
     case .pay, .book, .install, .sign, .accept, .power:
       return before.count < 2 * (times[deed] ?? 0) && before.filter { $0.label == name }.count < times[deed] ?? 0
     }
+  }
+
+  /// Whether their own words answer a window of macOS itself: “press allow”, “approve it” or “my password
+  /// is …”. One yes is for one window, unless they said all of them. No label means typing in its box.
+  /// `early` is what they said long before, for a timer or a watched window that starts by itself. Nobody
+  /// may be there by then, and it can't have been about this window, so only what they said since counts.
+  /// `window` is what macOS asks. “Enable dark mode in Slack” is no yes to whatever comes up meanwhile.
+  public static func answers(_ said: String, _ label: String?, window: String? = nil, done: [Done] = [], early: String? = nil) -> Bool {
+    let said = early.flatMap { said.hasPrefix($0) ? String(said.dropFirst($0.count)) : nil } ?? said
+    guard !Consent.waits(said) else { return false }
+    let name = label.map(Rules.normal) ?? ""
+    let button = NSRegularExpression.escapedPattern(for: name) + (name == "return" ? "|enter" : "")
+    func has(_ clause: String, _ pattern: String) -> Bool { clause.range(of: pattern, options: .regularExpression) != nil }
+    var yes = 0
+    for line in said.lowercased().components(separatedBy: "\n") {
+      // “Open Sam's pull request and approve it” is about the pull request.
+      var before = false
+      for clause in Consent.clauses(line) {
+        defer { before = true }
+        if Consent.takesBack(clause) || has(clause, #"\b(?:don t|dont|do not|never|without|not)\b"#) {
+          yes = 0
+        } else if deeds(clause.split(separator: " ").map(String.init)).contains(.accept) && isAbout(clause, window ?? "", after: before)
+          || !name.isEmpty && has(clause, #"^(?:press|click|hit|tap|push|choose|select|pick)(?: on)?(?: the)? (?:"# + button + #")\b"#)
+          || window.map({ $0.range(of: #"pass(?:word|code)|\bPIN\b"#, options: [.regularExpression, .caseInsensitive]) != nil }) != false
+            && has(clause, #"\b(?:password|passcode) (?:is|s)\b|^(?:enter|type|put|fill|use)\b.*\b(?:password|passcode)\b"#)
+        {
+          yes += has(clause, #"\b(?:all|every|everything|each|any|anything|whatever)\b"#) ? 30 : 1
+        }
+      }
+    }
+    return done.filter { $0.deed == .accept }.count < yes
+  }
+
+  /// Whether “allow …” is about the window itself: it says no more than “it” or “everything”, or only what the window
+  /// says too, such as the name of the app and what that wants.
+  private static func isAbout(_ clause: String, _ window: String, after other: Bool) -> Bool {
+    let there = Set(Rules.normal(window).split(separator: " ").map(String.init))
+    let same = ["mic": "microphone", "docs": "documents", "file": "files", "folders": "folder", "screenshots": "screen", "device": "devices", "notification": "notifications"]
+    func says(_ word: String) -> Bool { there.contains(word) || same[word].map(there.contains) == true }
+    let words = clause.split(separator: " ").dropFirst().map(String.init)
+    guard words.allSatisfy({ bare.contains($0) || says($0) }) else { return false }
+    // With something else named before, “it” is that, unless this speaks of the window or of what it asks.
+    return !other || words.contains { asking.contains($0) || !bare.contains($0) }
+  }
+  private static let asking = Set(
+    "asks ask asked asking wants want needs need comes come came pops popped shows appears window windows dialog dialogs box popup popups pop ups prompt prompts question questions permission permissions macos"
+      .split(separator: " ").map(String.init))
+  private static let bare = Set(
+    "it its this that them these those they one ones all both any anything every everything each whatever what which who the a an to for of in on from with by at as me my i you your please now again once always just also too right away ahead and or so asks ask asked asking wants want needs need comes come came up through pops popped shows appears window windows dialog dialogs box popup popups pop ups prompt prompts question questions request requests permission permissions access button buttons macos mac os system apple s is are be if when until use using see seeing read reading open look hear"
+      .split(separator: " ").map(String.init))
+
+  /// Whether this is the password they gave, as in “my password is …”.
+  public static func isPassword(_ text: String, in said: String) -> Bool {
+    guard text.count > 2, let place = said.range(of: text) else { return false }
+    let before = said[..<place.lowerBound].components(separatedBy: "\n").last!.lowercased().suffix(60)
+    guard let word = before.range(of: #"\b(?:password|passcode)\b"#, options: [.regularExpression]) else { return false }
+    return before[word.upperBound...].range(of: #"\b(?:user ?name|name|email|account|login)\b"#, options: .regularExpression) == nil
   }
 
   // MARK: Reading the words

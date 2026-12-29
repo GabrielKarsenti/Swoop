@@ -17,7 +17,7 @@ tags: [swoop, swoop-memory]
 
 ## Good to know
 
-- **Sending** · When the request said to send it. A draft waits
+- **Sending** · When the request said to send it, and always with full access. A draft waits
 
 ## Shortcuts
 

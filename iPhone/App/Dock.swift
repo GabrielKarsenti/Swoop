@@ -5,24 +5,31 @@ import SwiftUI
 struct Dock: View {
   let mac: Mac
   @Binding var draft: String
+  /// Beside the Mac on an iPhone on its side, where height is short.
+  let isFlat: Bool
   @State private var isTyping = false
   var body: some View {
-    VStack(spacing: 14) {
+    VStack(spacing: isFlat ? 10 : 14) {
       if let question = mac.question, !question.yes.isEmpty {
         QuestionCard(question: question) { mac.answer(question, $0) }
       }
-      if let entry = mac.password { PasswordCard(mac: mac, entry: entry, isFlat: false).id(entry.id) }
+      if let entry = mac.password { PasswordCard(mac: mac, entry: entry, isFlat: isFlat).id(entry.id) }
       if mac.isCalling {
-        if mac.showsWords, mac.password == nil {
+        if isFlat {
+          if mac.showsWords, mac.password == nil, !mac.heard.isEmpty {
+            Text(mac.heard).font(.callout.weight(.medium)).lineLimit(2).truncationMode(.head).multilineTextAlignment(.center)
+          }
+        } else if mac.showsWords, mac.password == nil {
           VoiceLine(heard: mac.heard, isListening: mac.isListening, isMuted: mac.isMuted, loudness: { mac.loudness })
         }
         if isTyping { AskBar(mac: mac, draft: $draft) }
+        if !isFlat || !isTyping { TalkButton(mac: mac, height: isFlat ? 52 : 68) }
         CallControls(mac: mac, isTyping: $isTyping)
       } else {
         AskBar(mac: mac, draft: $draft)
       }
     }
-    .padding(.horizontal, 16).padding(.vertical, 12)
+    .padding(.horizontal, 16).padding(.top, isFlat ? 6 : 12).padding(.bottom, isFlat ? 4 : 12)
     .animation(.smooth(duration: 0.3), value: mac.isCalling)
     .animation(.smooth(duration: 0.3), value: mac.question)
     .animation(.smooth(duration: 0.3), value: isTyping)
@@ -42,11 +49,13 @@ struct AskBar: View {
     GlassEffectContainer(spacing: 10) {
       HStack(alignment: .bottom, spacing: 10) {
         HStack(alignment: .bottom, spacing: 0) {
-          TextField(mac.question.map { $0.yes.isEmpty } == true ? "Answer your Mac" : "Ask your Mac", text: $draft, axis: .vertical)
+          TextField(hint, text: $draft, prompt: Text(hint).foregroundStyle(Color.onSky), axis: .vertical)
             .lineLimit(1...5)
             .focused($isFocused)
             .submitLabel(.send)
             .onChange(of: draft) { if draft.last == "\n" { send() } }
+            // A keyboard that is plugged in or paired only says this.
+            .onSubmit { if !isEmpty { send() } }
             .padding(.leading, 20).padding(.trailing, isEmpty ? 0 : 20).padding(.vertical, 15)
           if isEmpty, mac.password == nil, mac.isConnected, mac.takesPasswords {
             Button("Password", systemImage: "key.fill", action: mac.askPassword)
@@ -57,15 +66,16 @@ struct AskBar: View {
         if mac.isBusy, isEmpty {
           RoundButton(title: "Stop", symbol: "stop.fill", color: .red, action: mac.stop)
         } else if !isEmpty || mac.isCalling || onDone != nil {
-          RoundButton(title: "Send", symbol: "arrow.up", color: .swoop, action: send).disabled(isEmpty)
+          RoundButton(title: "Send", symbol: "arrow.up", color: .swoopFill, action: send).disabled(isEmpty)
         }
         if !mac.isCalling, isEmpty, onDone == nil {
-          RoundButton(title: "Call Mac", symbol: "phone.fill", color: .green, action: mac.startCall)
+          RoundButton(title: "Call Mac", symbol: "phone.fill", color: .talkFill, action: mac.startCall)
         }
       }
     }
     .onAppear { if onDone != nil { isFocused = true } }
   }
+  private var hint: LocalizedStringKey { mac.question.map { $0.yes.isEmpty } == true ? "Answer your Mac" : "Ask your Mac" }
   private func send() {
     guard !isEmpty else { return onDone?() ?? () }
     let text = draft
@@ -98,26 +108,59 @@ private struct VoiceLine: View {
   let loudness: () -> Double
   var body: some View {
     VStack(spacing: 6) {
-      Glide(loudness: loudness, isLive: isListening && !isMuted).frame(height: 56).accessibilityHidden(true)
+      Glide(loudness: loudness, isLive: isListening && !isMuted).frame(height: 64).accessibilityHidden(true)
       Text(heard.isEmpty ? hint : LocalizedStringKey(stringLiteral: heard))
-        .font(heard.isEmpty ? .callout : .title3)
-        .foregroundStyle(heard.isEmpty ? .secondary : .primary)
+        .font(heard.isEmpty ? .callout : .title3.weight(.medium))
+        .foregroundStyle(heard.isEmpty ? Color.onSky : .primary)
         .lineLimit(3).truncationMode(.head)
         .multilineTextAlignment(.center)
     }
     .frame(maxWidth: .infinity)
   }
-  private var hint: LocalizedStringKey { isMuted ? "Muted" : isListening ? "Listening" : "Connecting…" }
+  private var hint: LocalizedStringKey { !isListening ? "Connecting…" : isMuted ? "Tap the button, then talk" : "Go ahead. Take your time." }
+}
+
+/// Without hands, it only shortens the wait. Otherwise press to talk, press again to send, and a pause sends nothing.
+struct TalkButton: View {
+  let mac: Mac
+  var height = 68.0
+  private var title: LocalizedStringKey {
+    guard mac.isHandsFree, mac.isTalking else { return mac.isTalking ? "Tap to Send" : "Tap to Talk" }
+    return mac.heard.isEmpty ? "Listening" : "Send Now"
+  }
+  private var symbol: String {
+    guard mac.isTalking else { return "mic.fill" }
+    return mac.isHandsFree && mac.heard.isEmpty ? "waveform" : "arrow.up"
+  }
+  /// It may go out just as the finger comes down, so then a tap does nothing.
+  private func press() {
+    guard mac.isHandsFree, mac.isTalking else { return mac.toggleTalk() }
+    if !mac.heard.isEmpty { mac.sendNow() }
+  }
+  var body: some View {
+    Button(action: press) {
+      Label(title, systemImage: symbol)
+        .font(.title3.bold()).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: height)
+        .contentTransition(.symbolEffect(.replace))
+        .glassEffect(.regular.tint(mac.isTalking ? .talkFill : .swoopFill).interactive(), in: .capsule)
+    }
+    .buttonStyle(.plain)
+    .disabled(!mac.isLive).opacity(mac.isLive ? 1 : 0.5)
+    .sensoryFeedback(.impact, trigger: mac.isTalking)
+  }
 }
 
 struct CallControls: View {
   let mac: Mac
   @Binding var isTyping: Bool
   var body: some View {
-    GlassEffectContainer(spacing: 18) {
-      HStack(spacing: 14) {
+    // Five fit next to each other on the narrowest iPhone, and there they mustn't melt together.
+    GlassEffectContainer(spacing: mac.isHandsFree ? 4 : 18) {
+      HStack(spacing: mac.isHandsFree ? 10 : 14) {
         WordsToggle(mac: mac)
-        RoundToggle(title: "Mute", symbol: mac.isMuted ? "mic.slash.fill" : "mic.fill", isOn: mac.isMuted, action: mac.toggleMute)
+        if mac.isHandsFree {
+          RoundToggle(title: mac.isMuted ? "Unmute" : "Mute", symbol: mac.isMuted ? "mic.slash.fill" : "mic.fill", isOn: mac.isMuted, action: mac.toggleTalk)
+        }
         RouteButton().frame(width: 60, height: 60).glassEffect(.regular.interactive(), in: .circle)
           .accessibilityLabel("Speaker")
         if mac.isBusy {
@@ -174,10 +217,13 @@ struct QuestionCard: View {
   let question: Question
   let answer: (Bool) -> Void
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      VStack(alignment: .leading, spacing: 3) {
-        Text(question.title).font(.headline)
-        if !question.place.isEmpty { Text(question.place).font(.subheadline).foregroundStyle(.secondary) }
+    VStack(alignment: .leading, spacing: 14) {
+      HStack(spacing: 12) {
+        MoodBadge(mood: .asking, side: 36)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(question.title).font(.headline)
+          if !question.place.isEmpty { Text(question.place).font(.subheadline).foregroundStyle(Color.onCard) }
+        }
       }
       if !question.details.isEmpty {
         ScrollView { Text(question.details).frame(maxWidth: .infinity, alignment: .leading) }
@@ -185,7 +231,7 @@ struct QuestionCard: View {
       }
       HStack(spacing: 12) {
         Button { answer(false) } label: { Text("Cancel").frame(maxWidth: .infinity) }.tint(.primary).buttonStyle(.glass)
-        Button { answer(true) } label: { Text(question.yes).bold().frame(maxWidth: .infinity) }.buttonStyle(.glassProminent)
+        Button { answer(true) } label: { Text(question.yes).bold().frame(maxWidth: .infinity) }.buttonStyle(.glassProminent).tint(.swoopFill)
       }
       .controlSize(.large)
     }

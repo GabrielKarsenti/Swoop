@@ -107,6 +107,11 @@ import Testing
   for said in ["stop the music", "don't stop", "please", "tell them to stop", "stop by the store"] {
     #expect(!Rules.isStop(said), "\(said)")
   }
+  // That is about more than the request.
+  for said in ["stop everything", "Stop everything!", "Swoop, stop everything now", "cancel everything", "stop it all", "please stop all of that"] {
+    #expect(Rules.isStop(said) && Rules.stopsAll(said), "\(said)")
+  }
+  for said in ["stop", "stop it", "cancel", "stop everything from syncing", "don't stop everything", "stop the chat"] { #expect(!Rules.stopsAll(said), "\(said)") }
 }
 
 @Test func repeatedNamesStayOutOfTheBox() {

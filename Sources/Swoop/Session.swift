@@ -27,9 +27,6 @@ final class Session: ObservableObject {
   let records: Records
   /// What the person sounds like, so others can be left out.
   let known: KnownVoice
-  /// The last dictation was left out because it sounded like someone else. If it was the person
-  /// after all, this is what to learn from.
-  var refused: (samples: [OwnVoice.Sample], place: String)?
   /// Requests since Swoop started, oldest first, for the up arrow.
   private(set) var asked = [String]()
   func keep(_ text: String) {
@@ -38,13 +35,37 @@ final class Session: ObservableObject {
     asked = Array((asked + [text]).suffix(40))
   }
   func forget() { asked = [] }
+  /// What there is to read: an answer, news, or why something didn't work.
+  var shown: String { current(failed ? status : answered ? result : "") }
+  /// News that came by itself, so maybe nobody has seen it.
+  var unread: String { lasting ? shown : current(carried) }
+  /// News that came up next to a request. Nobody may have read it there, so it comes back once that is over.
+  private(set) var carried = ""
+  /// They said something or closed it, so they are here and saw it.
+  func sawNews() { carried = "" }
+  /// The next in line would only take it away again, so it waits for the last one.
+  func bringBack() {
+    guard !carried.isEmpty, !works, soon == nil, typist == nil else { return }
+    let text = current(carried)
+    carried = ""
+    guard !text.isEmpty else { return }
+    // Once is enough.
+    if text.contains(current(besides)) { endAside() }
+    announce(text)
+    // A “no” now may be about what just ended. For what this asks, they have to say the words it names.
+    questions.getCompany()
+  }
   /// Something the user was waiting for, shown like an answer.
   func announce(_ text: String) {
+    // What is there already stays below it. Nobody may have read that yet.
+    let old = shown
+    if !lasting || old.isEmpty { announced = Date() }
+    ask(in: text)
     failed = false
     lasting = true
     prompt = ""
     completed = []
-    result = text
+    result = old.isEmpty || old == text ? text : old.hasPrefix(text + "\n\n") ? old : text + "\n\n" + old
     answered = true
     status = "Done"
     #if LAB
@@ -52,7 +73,14 @@ final class Session: ObservableObject {
     #endif
   }
   let brain = Brain()
+  /// Tells what something typed in the middle of a request is, next to the one that works on it.
+  let sorter = Brain(.sorting, for: .small)
+  /// Messages it still has to look at, the request each was typed for, and how often something was stopped before.
+  /// No step runs until they are sorted.
+  var typed = [(text: String, task: UUID, stops: Int)]()
   let driver = Driver()
+  /// Where each display lies, from the last time the brain looked at all of them.
+  var displays = [CGRect]()
   /// The request the brain is working on now.
   var pursuit: Pursuit?
   /// Things the user said while that was going on.
@@ -67,21 +95,31 @@ final class Session: ObservableObject {
   var chatting: Bool { pursuit?.chat != nil }
   var scene: Scene?
   /// The last few requests and what came of them, so “open it” makes sense.
-  var recent = [String]()
+  var conversation = Conversation()
   /// The mic picked up words that weren't meant for Swoop.
   var overheard = false
   /// Looks at words from a phone before anything else does, with whether they are complete. True
   /// means they are taken care of.
   var onFar: ((String, Bool) -> Bool)?
+  /// Whether words from a phone are only what Swoop is saying there right now.
+  var isEcho: ((String) -> Bool)?
+  /// Whoever calls presses to talk and presses again when they are done, so a pause ends nothing.
+  var takesTurns = false
+  /// On such a call Swoop tells by itself when they are done, from the words and the silence. They can still press.
+  var guessesEnd = false
   /// The user said to stop listening.
   var onSleep: (() -> Void)?
   /// What was showing before the current request.
-  var showed = (result: "", answered: false)
+  var showed = (result: "", answered: false, questions: Questions())
   var lastProject: String?
   /// What was typed last, for “send it”.
   var lastTyped: (pid: pid_t, text: String)?
   /// A box was found for the user, so their next words are text.
   var openBox = false
+  /// That text is a prompt, so it goes when they are done.
+  var openPrompt = false
+  /// The mic turned itself off after half a minute, maybe in the middle of a sentence.
+  var cutOff = false
   /// Why the brain couldn't help, said once.
   var notice = ""
   /// The last answer came from the brain, so it may be mentioned to it again.
@@ -91,41 +129,136 @@ final class Session: ObservableObject {
   /// The last request in the history still waits for what came of it.
   var replying = false
   var lastDone = -100.0
-  // Dictation with Fn.
-  @Published var flow: FlowState?
-  var flowJob: Task<Void, Never>?
-  /// How high the wave goes, from 0 to 1. It only moves for the person's own voice.
-  var flowLevel: Float = 0
-  /// Dictations the user threw away while they were running.
-  var flowDropped = Set<UUID>()
-  /// The mic was on for commands when Fn was pressed.
-  var flowResumes = false
+  /// When they last said yes to something.
+  var saidYes = -100.0
   /// Show a page of Swoop's own window.
   var onHub: ((Hub) -> Void)?
+  /// “Keep my Mac awake”, in the person's own words. Another app can't ask for it.
+  var onAwake: ((AwakeWish) async throws -> String)?
   /// Change one of Swoop's own switches, or how much it does without asking. Says what happened.
   var onSetting: ((OwnSetting, Bool) -> String?)?
+  /// Finds something they shared, and opens its note.
+  var onSaved: ((SavedSearch.Ask) -> String?)?
+  /// Whether anything they shared fits that.
+  var hasSaved: ((SavedSearch.Ask) -> Bool)?
   var onReach: ((OwnReach) -> String?)?
   /// An alarm or news the person was waiting for. It stays until they saw it.
   var lasting = false
+  var announced = Date()
   /// The request the result belongs to.
   var question = ""
   /// When the box went away by itself.
   var rested: Double?
   /// The mic was turned on to stay on, whatever the setting says.
   var keeps = false
-  /// The last dictated text, until Swoop quits.
-  var lastFlow = ""
+  /// The mic went off, and the last words are still being read.
+  @Published var settling = false
+  /// Something said while a task runs. The task's own words come back after it.
+  var aside: String { visible(besides) }
+  @Published private var besides = ""
+  /// The newest part of it.
+  private(set) var newestAside = ""
+  private var asideEnds: Task<Void, Never>?
+  /// It only answers what they just said, so it goes when they say “stop”.
+  private var asideIsReply = false
+  func say(aside text: String, isReply: Bool = false, isNews: Bool = false) {
+    // A reminder nobody may have read yet stays below it.
+    let old = current(besides), unread = asideIsReply || text.contains(old) ? "" : old
+    if !isReply { ask(in: text) }
+    if isNews { carried = carried.isEmpty || text.contains(carried) ? text : text + "\n\n" + carried }
+    newestAside = text
+    besides = unread.isEmpty ? text : text + "\n\n" + unread
+    asideIsReply = isReply && unread.isEmpty
+    asideEnds?.cancel()
+    // Long enough to read it.
+    let time = min(24, max(6, Double(besides.count) / 14))
+    let asked = askedAt
+    asideEnds = Task {
+      try? await Task.sleep(for: .seconds(time))
+      guard !Task.isCancelled else { return }
+      endAside()
+      // Its question isn't on the screen while the request goes on, so a “no” isn't the answer to it.
+      if works, askedAt == asked { questions.getCompany() }
+    }
+  }
+  private func endAside() {
+    asideEnds?.cancel()
+    (besides, newestAside, asideIsReply) = ("", "", false)
+  }
+  func dropReply() { if asideIsReply { endAside() } }
+  /// Swoop works on a request, or shows a step of it that waits for a yes.
+  var works: Bool { busy || proposal != nil }
+  /// A step is pressing or typing right now. A dictation waits for the end of it before it types.
+  var stepping = false
+  /// The person said to hold still. The request is not over, and goes on where it was.
+  @Published var isHeld = false {
+    didSet {
+      if isHeld { strayed = true } else { questions.close(.hold) }
+      if oldValue, !isHeld { dropReply() }
+      stayAwake()
+    }
+  }
+  /// They paused this request, so another app in front doesn't mean that they took over.
+  var strayed = false
+  /// The app they went to meanwhile. It is in front again when the request is over.
+  var theirs: pid_t?
+  /// Requests that come after the one that is running.
+  @Published var queue = [String]() {
+    didSet {
+      // The next one that comes in starts by itself again.
+      if queue.isEmpty, isQueueHeld { isQueueHeld = false }
+    }
+  }
+  /// The one before them failed or was stopped, so the person says whether they still should run.
+  @Published var isQueueHeld = false { didSet { if !isQueueHeld { questions.close(.next) } } }
+  /// Sets up, ends or reports what Swoop keeps doing. Only the person's own words get there.
+  var onStanding: ((Standing.Wish) -> String?)?
+  /// What Swoop was in the middle of when it closed, until the person says what to do with it.
+  @Published var offered: Unfinished? { didSet { if offered == nil { questions.close(.before) } } }
+  /// It opened again in the middle of that and goes on with it in a moment.
+  var resuming = false
+  /// What Swoop asked, so that “go on”, “no” and “forget it” are about the right thing.
+  @Published var questions = Questions()
+  /// When it asked last.
+  var askedAt = -1000.0
+  /// This request went on after a restart, and something in it can't be taken back.
+  var isRepeat = false
+  /// A step of it sent, deleted or bought something. And the one that is doing that right now.
+  var weighty = false
+  var risky: String?
+  var began = Date()
+  /// The brain has to hear that Swoop was closed in the middle.
+  var resumes = false
+  /// Something happened that has to be on the disk before Swoop could close.
+  var onBookmark: () -> Void = {}
+  private var isOwn: Bool { visit == nil && works && !(pursuit?.words ?? goal).isEmpty && !live && !share }
+  /// It has a password or a code in it, so nothing of it is ever written down or kept.
+  var isPrivate: Bool { isOwn && (sealed || !Unfinished.mayKeep(pursuit?.words ?? goal)) }
+  /// What is running, so that it can go on after a restart.
+  var unfinished: Unfinished? {
+    let asked = pursuit?.words ?? goal
+    // What comes after one with a password in it may need it, so that waits for a word.
+    let runs = isOwn && !isPrivate && !Unfinished.endsItself(asked)
+    guard runs || !queue.isEmpty else { return nil }
+    var all = Unfinished(runs ? asked : "", done: runs ? completed : [], next: queue.filter(Unfinished.mayKeep), began: began, saved: Date())
+    // One that is only being counted down has not gone out yet.
+    if runs { (all.isChat, all.risky, all.isWeighty, all.sent, all.isEarly) = (chatting, risky, weighty, weighty ? sentOnRequest : 0, early == nil ? nil : true) }
+    if runs && isHeld || (isQueueHeld || isPrivate) && !queue.isEmpty { all.isHeld = true }
+    return all
+  }
+  /// The request ended before it was done. Nothing stays paused, and what comes next may have needed this one,
+  /// so it waits for a word. Adds that to the message.
+  func letGo(_ message: String) -> String {
+    (isHeld, theirs) = (false, nil)
+    return andNext(message)
+  }
   let polisher = Polisher()
-  /// Dictation began or ended.
-  var onFlow: ((Bool) -> Void)?
-  /// Something about dictation needs saying, so the bar has to be on screen.
-  var onExplain: (() -> Void)?
-  /// Puts dictated text in Swoop's own bar when the user is typing there.
-  var onDictated: ((String) -> Bool)?
-  /// Something said with Fn and Control that is a request, not an edit.
-  var onRequest: ((String) -> Void)?
-  var flowScene: Task<FlowScene, Never>?
-  var flowWatch: Task<Void, Never>?
+  /// The other app whose request Swoop is working on, or nil while it works for the person.
+  var visit: Visit?
+  /// Who the last request came from, also once it is over. Empty for the person.
+  var asker = ""
+  /// That request is over, and what came of it.
+  var onLeave: ((Visit, Report) -> Void)?
   var earlier: Earlier?
   /// The last request that failed, and the rewording that then worked.
   var missed: Earlier?
@@ -137,11 +270,15 @@ final class Session: ObservableObject {
   var pumping: Task<Void, Never>?
   var work = [Heard]()
   var earlyFailed = false
+  /// The first step of a sentence was dropped before it ran, so the rest can't count on it.
+  var earlyLost = false
   @Published var heard = ""
   /// Messages this request already sent on the user's own “… and send it”.
   var sentOnRequest = 0
   /// The other steps their words covered: deletes, purchases, installs and so on.
   var didOnRequest = [Asked.Done]()
+  /// The request a timer or a watched window started by itself.
+  var early: String?
   @Published var typist: Typist? {
     didSet {
       guard typist !== oldValue else { return }
@@ -165,6 +302,8 @@ final class Session: ObservableObject {
   var learned = ""
   /// Feedback for later that nothing has saved yet.
   var untold: String?
+  /// When nobody answered a question about a password in time.
+  var unanswered: Double?
   /// Characters read from the last picture Swoop took itself. For the live check.
   var lastSeen = 0
   init(
@@ -179,7 +318,11 @@ final class Session: ObservableObject {
     coach = TypingCoach(mind: mind, preferences: preferences)
     // A copy that only runs checks leaves the real timers alone.
     let regular = preferences === UserDefaults.standard && CommandLine.arguments.dropFirst().allSatisfy { $0 == "--setup" }
-    waiting = Waiting(regular ? Worker.root.appendingPathComponent("later.json") : nil)
+    var later = regular ? Worker.root.appendingPathComponent("later.json") : nil
+    #if LAB
+      if Lab.isOn { later = Lab.folder.appendingPathComponent("later.json") }
+    #endif
+    waiting = Waiting(later)
     records = Records(regular ? Worker.root.appendingPathComponent("journal.json") : nil, preferences: preferences)
     var voiceFile = regular ? Worker.root.appendingPathComponent("voice.json") : nil
     #if LAB
@@ -190,6 +333,12 @@ final class Session: ObservableObject {
       preferences === UserDefaults.standard
         ? Worker.root.appendingPathComponent("layouts.json") : nil)
     self.runStep = runStep
+    usePlans()
+    // A long drag stops when the person takes the mouse, if Swoop steps aside for them at all.
+    Desktop.tookOver = { [weak self] since in
+      guard let self, self.yields, self.driver.isOn else { return false }
+      return self.driver.idle < ProcessInfo.processInfo.systemUptime - since
+    }
   }
   @Published var mode = Mode.auto
   @Published var prompt = ""
@@ -197,10 +346,24 @@ final class Session: ObservableObject {
   /// The result is a reply to read, not a short action report.
   var answered = false
   @Published var status = "Ready on this Mac"
-  @Published var busy = false
+  @Published var busy = false { didSet { stayAwake() } }
+  private var awake: NSObjectProtocol?
+  /// A dark screen would end the request, so it stays on while one runs. Not while that one is paused.
+  private func stayAwake() {
+    let runs = busy && !isHeld
+    if runs, awake == nil {
+      awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled, .idleSystemSleepDisabled], reason: "Working on a request")
+    } else if !runs, let old = awake {
+      ProcessInfo.processInfo.endActivity(old)
+      awake = nil
+    }
+  }
   @Published var recording = false
   @Published var speaking = false
-  @Published var proposal: Proposal?
+  @Published var proposal: Proposal? {
+    // “This waits for your yes” isn't true any more.
+    didSet { if oldValue != nil, proposal == nil { dropReply() } }
+  }
   @Published var target: Target?
   /// Pictures pasted in the bar that wait for the request.
   @Published var pasted = [PastedImage]()
@@ -218,7 +381,7 @@ final class Session: ObservableObject {
   @Published var fullDisk = false
   @Published var lastActions = [String]()
   @Published var failed = false
-  let model = Worker(.model), voice = Worker(.voice)
+  let model = LocalEngine.worker, voice = Worker(.voice)
   let microphone = Microphone()
   var player: AVAudioPlayer?
   var job: Task<Void, Never>?
@@ -252,8 +415,12 @@ final class Session: ObservableObject {
   var preheat: Task<Void, Never>?
   var isOpen = false
   var autoApprove: Bool {
-    get { preferences.bool(forKey: "autoApproveSupported") }
-    set { preferences.set(newValue, forKey: "autoApproveSupported") }
+    get { FullAccess.isOn || preferences.bool(forKey: "autoApproveSupported") }
+    set {
+      preferences.set(newValue, forKey: "autoApproveSupported")
+      // Full access is the one switch that decides. Who wants to be asked again doesn't have it any more.
+      if !newValue, reach.contains(.freely) { reach.remove(.freely) }
+    }
   }
   /// What the user turned on under Access. Claude is told on its next start.
   var reach: Access {
@@ -261,6 +428,8 @@ final class Session: ObservableObject {
     set {
       preferences.set(newValue.rawValue, forKey: "access")
       Access.use(newValue)
+      // In the middle of a request that would break it off. Its helper starts again once it is over.
+      guard pursuit == nil else { return brain.outdate() }
       brain.cancel()
       if canThink { brain.warm() }
     }
@@ -343,13 +512,15 @@ final class Session: ObservableObject {
     if !AXIsProcessTrustedWithOptions([key: true] as CFDictionary) { privacy("Accessibility") }
     refresh()
   }
-  /// `dictating` leaves the dictation alone that has just begun.
-  func stop(_ message: String = "Stopped", preserveCache: Bool = false, dictating: Bool = false) {
-    flowResumes = false
-    if !dictating { cancelFlow() }
+  /// This ends the request.
+  func stop(_ message: String = "Stopped", preserveCache: Bool = false) {
+    dropReply()
+    let ran = works, during = risky
     let chat = pursuit?.chat?.log.tail(1500, apart: "\n\n", tidy: true) ?? ""
-    closeReply(chat.isEmpty ? "You stopped it." : chat)
+    closeReply(chat.isEmpty ? during.map(Self.stopped) ?? "You stopped it." : chat)
     if busy { unlearn() }
+    leave(stopped: true)
+    questions.moveOn()
     stops += 1
     counting = false
     run = UUID()
@@ -358,8 +529,9 @@ final class Session: ObservableObject {
     watchdog?.cancel()
     expiry?.cancel()
     stopSharing()
-    if !dictating { microphone.stop() }
+    microphone.stop()
     recording = false
+    settling = false
     work = []
     typist = nil
     lostBox = false
@@ -369,7 +541,7 @@ final class Session: ObservableObject {
     finding = nil
     endPursuit()
     heard = ""
-    if !dictating, !preserveCache || busy || !keepWarm { unloadModels() }
+    if !preserveCache || busy || !keepWarm { unloadModels() }
     player?.stop()
     player = nil
     job = nil
@@ -382,30 +554,36 @@ final class Session: ObservableObject {
     expectedPID = nil
     expectedWindow = nil
     goal = ""
-    status = message
+    if message.hasPrefix("Ready") {
+      // The box closes, so nobody would read a question.
+      (isHeld, theirs) = (false, nil)
+      if !queue.isEmpty { isQueueHeld = true }
+      status = message
+    } else {
+      status = letGo(chat.isEmpty ? message : "Stopped the chat")
+      offered?.isHeld = true
+    }
     failed = false
     usingImage = false
     Desktop.clear()
-    if !chat.isEmpty {
-      // Leave what was said on screen.
-      status = "Stopped the chat"
-      result = chat
-      answered = true
-    }
+    if !message.hasPrefix("Ready") { showStop(chat, ran: ran, during: during) }
   }
-  func clear(dictating: Bool = false) {
+  func clear() {
     isOpen = false
-    stop("Ready on this Mac", preserveCache: true, dictating: dictating)
+    // Closing the box between two requests ends nothing, so the next one still comes.
+    let holds = isQueueHeld || works
+    stop("Ready on this Mac", preserveCache: true)
+    isQueueHeld = holds && !queue.isEmpty
     result = ""
     answered = false
     lasting = false
+    sawNews()
     question = ""
     rested = nil
     learned = ""
     prompt = ""
     missed = nil
     offer = nil
-    recent = []
     lastProject = nil
     lastTyped = nil
     scene = nil
@@ -415,7 +593,7 @@ final class Session: ObservableObject {
     dropImages()
     target = nil
     Desktop.previous = nil
-    if !dictating { expireCache() }
+    expireCache()
   }
   func begin(_ message: String, timeout: Double = 150) -> UUID {
     run = UUID()
@@ -435,9 +613,16 @@ final class Session: ObservableObject {
     watchdog?.cancel()
     watchdog = Task {
       try? await Task.sleep(for: .seconds(seconds))
+      // Time in which it was told to wait doesn't count.
+      while !Task.isCancelled, self.run == id, self.isHeld {
+        try? await Task.sleep(for: .seconds(2))
+        // The request sees a moment later that it may go on, and asks for more time then.
+        if !self.isHeld { try? await Task.sleep(for: .seconds(1)) }
+      }
       if !Task.isCancelled, self.busy, self.run == id {
-        let problem = "That got stuck, so I stopped. Try it another way."
+        let problem = "That got stuck, so I stopped. " + (self.risky.map { "Check whether this happened: " + $0 + "." } ?? "Try it another way.")
         self.closeReply(problem, failed: true)
+        self.leave(problem)
         self.stop(problem)
         self.failed = true
       }
@@ -451,6 +636,18 @@ final class Session: ObservableObject {
     watchdog?.cancel()
     noteReply()
     expireCache()
+    if proposal == nil {
+      isHeld = false
+      leave()
+      giveBack()
+    }
+  }
+  /// Puts the app the person went to during the request in front again, unless the request was about opening something.
+  private func giveBack() {
+    guard let pid = theirs else { return }
+    theirs = nil
+    guard completed.last?.hasPrefix("Open") != true else { return }
+    Task { await Desktop.front(pid) }
   }
   func check(_ id: UUID) throws {
     guard id == run, !Task.isCancelled else { throw CancellationError() }
@@ -476,13 +673,17 @@ final class Session: ObservableObject {
     }
     Desktop.clear()
     earlier?.outcome = "Failed: " + error.localizedDescription
-    if (error as? Problem)?.gap == true || error is RoutingError, let earlier,
+    if visit == nil, (error as? Problem)?.gap == true || error is RoutingError, let earlier,
       !earlier.text.isEmpty
     {
       missed = Earlier(text: earlier.text)
       notebook.missed(earlier.text, error.localizedDescription)
     }
     end(error.localizedDescription)
+    // Only now, since another app that asked for this gets the error, and what is in line is none of its business.
+    status = andNext(status)
+    // A reply they just got doesn't cover why it failed.
+    if asideIsReply, !aside.isEmpty { besides = status + "\n\n" + besides }
   }
 
   func speak() {
@@ -494,7 +695,7 @@ final class Session: ObservableObject {
     }
     guard !result.isEmpty, !busy, !recording, proposal == nil else { return }
     let id = begin("Preparing Kokoro…")
-    let excerpt = String(result.prefix(360))
+    let words = Asks.report(result), excerpt = String(words.prefix(360))
     job = Task {
       do {
         let reply = try await voice.call(Request(op: "speak", text: excerpt))
@@ -504,7 +705,7 @@ final class Session: ObservableObject {
         player = audio
         guard audio.play() else { throw Problem("No playback device.") }
         speaking = true
-        end(result.count > 360 ? "Reading the first 360 characters" : "Speaking locally")
+        end(words.count > 360 ? "Reading the first 360 characters" : "Speaking locally")
         while audio.isPlaying, !Task.isCancelled { try await Task.sleep(for: .milliseconds(100)) }
         if run == id {
           speaking = false

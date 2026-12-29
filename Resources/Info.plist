@@ -15,22 +15,27 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.9.0</string>
+	<string>4.4.3</string>
 	<key>CFBundleVersion</key>
-	<string>23</string>
+	<string>47</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSHighResolutionCapable</key>
-	<true/>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_swoop-link._tcp</string>
+		<string>_insomnia-feed._tcp</string>
 	</array>
+	<key>NSHighResolutionCapable</key>
+	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Let the iPhone and iPad you paired find this Mac, call Swoop and see the screen.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>macOS only tells Swoop the names of Wi-Fi networks if it may know where your Mac is. Swoop needs them to rejoin your hotspot, and does nothing else with it.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>macOS only tells Swoop the names of Wi-Fi networks if it may know where your Mac is. Swoop needs them to rejoin your hotspot, and does nothing else with it.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Transcribe your voice locally with Parakeet when you click the microphone or use Space + S in an empty pill, for up to 30 seconds.</string>
+	<string>Transcribe your voice locally with Parakeet while you hold Control, or after you click the microphone.</string>
 </dict>
 </plist>

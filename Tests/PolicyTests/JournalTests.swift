@@ -20,7 +20,7 @@ private func date(_ day: Int, _ hour: Int = 12, month: Int = 12) -> Date {
   journal.add(.request, "open the notes", app: "Mail", at: date(21), calendar: calendar)
   #expect(journal.add(.dictation, " … ", app: "Notes", at: date(23), calendar: calendar) == nil)
   let stats = journal.stats(at: date(23, 23), calendar: calendar)
-  #expect(stats.total == 203 && stats.week == 203 && stats.dictations == 3 && stats.requests == 1)
+  #expect(stats.total == 203 && stats.week == 203 && stats.dictations == 3 && stats.requests == 1 && stats.weekRequests == 1)
   // 200 timed words in a minute. Typing them takes five.
   #expect(stats.pace == 200 && stats.savedMinutes == 4 && stats.streak == 3)
   #expect(stats.points.count == 14 && stats.points.last?.words == 200 && stats.points.dropLast().last?.words == 3)

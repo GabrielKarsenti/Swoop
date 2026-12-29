@@ -13,27 +13,27 @@ struct SwoopApp: App {
   }
 }
 
-extension Color {
-  /// Swoop's blue, lighter in the dark.
-  static let swoop = Color(
-    UIColor {
-      $0.userInterfaceStyle == .dark ? UIColor(red: 0.29, green: 0.65, blue: 0.98, alpha: 1) : UIColor(red: 0.08, green: 0.45, blue: 0.9, alpha: 1)
-    })
-}
-
 struct RootView: View {
   let mac: Mac
   @Environment(\.scenePhase) private var scenePhase
+  @State private var showsExample = false
   var body: some View {
     ZStack {
       if mac.phase == .unpaired {
-        PairView(notice: mac.notice, pair: mac.pair)
+        PairView(notice: mac.notice, pair: mac.pair) {
+          mac.showExample(true)
+          showsExample = true
+        }
+        .sheet(isPresented: $showsExample) { mac.showExample(false) } content: { CareView(mac: mac) }
       } else {
         HomeView(mac: mac)
       }
     }
     #if DEBUG && targetEnvironment(simulator)
-      .task { TestCall.turn() }
+      .task {
+        TestCall.turn()
+        if let look = ProcessInfo.processInfo.environment["SWOOP_TEST_LOOK"] { mac.pretend(look) }
+      }
     #endif
     .onChange(of: scenePhase, initial: true) {
       // Inactive is only a glance at notifications or a call coming in.

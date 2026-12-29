@@ -8,7 +8,15 @@ final class PasswordEntry: Identifiable {
   let box: PasswordBox
   var draft = PasswordDraft()
   var isSending = false
-  init(_ box: PasswordBox) { self.box = box }
+  /// Keep it on this device once it worked.
+  var saves = false
+  /// It came from this device's own keychain.
+  @ObservationIgnored var isSaved = false
+  @ObservationIgnored var toSave: String?
+  init(_ box: PasswordBox) {
+    self.box = box
+    saves = box.unlocks == true && MacPassword.isThere
+  }
 }
 
 /// Fills the password box on the Mac. What is said meanwhile lands here and nowhere else.
@@ -29,7 +37,7 @@ struct PasswordCard: View {
           Text("This page isn’t encrypted, so others could read what you send it.").font(.footnote).foregroundStyle(.orange)
         }
         if mac.isCalling {
-          Text(mac.isMuted ? "You’re muted. Type it here." : "Say it, with “capital” before a big letter. Then say “type it”.")
+          Text(mac.isMuted ? "Type it here, or tap to talk and say it." : "Say it, with “capital” before a big letter. Then say “type it”.")
             .font(.footnote).foregroundStyle(.secondary).lineLimit(isFlat ? 1 : 3).fixedSize(horizontal: false, vertical: true)
         }
       }
@@ -40,6 +48,7 @@ struct PasswordCard: View {
         }
       } else {
         field
+        if entry.box.unlocks == true, let name = MacPassword.guardian { Toggle("Remember it with \(name)", isOn: $entry.saves).font(.callout) }
         HStack(spacing: 10) { buttons }.frame(maxWidth: .infinity, alignment: .trailing)
       }
     }
@@ -78,9 +87,9 @@ struct PasswordCard: View {
   @ViewBuilder private var buttons: some View {
     Button("Cancel", role: .cancel, action: mac.leavePassword).buttonStyle(.glass)
     Button(action: mac.typePassword) {
-      if entry.isSending { ProgressView() } else { Text("Type It") }
+      if entry.isSending { ProgressView() } else { Text(entry.box.unlocks == true ? "Unlock" : "Type It") }
     }
-    .buttonStyle(.glassProminent).disabled(isEmpty)
+    .buttonStyle(.glassProminent).tint(.swoopFill).disabled(isEmpty)
   }
 }
 /// Opens the card for the password box in front on the Mac.

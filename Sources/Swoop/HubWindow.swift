@@ -42,7 +42,6 @@ final class HubWindow: NSObject, NSWindowDelegate {
       window.setFrameOrigin(NSPoint(x: -4000, y: 0))
       return window.orderFrontRegardless()
     }
-    if NSApp.mainMenu == nil { NSApp.mainMenu = Self.menu(self) }
     NSApp.setActivationPolicy(.regular)
     if window.isMiniaturized { window.deminiaturize(nil) }
     window.makeKeyAndOrderFront(nil)
@@ -53,16 +52,9 @@ final class HubWindow: NSObject, NSWindowDelegate {
     // Let it close first, so the app that comes forward is the one behind it.
     DispatchQueue.main.async { NSApp.setActivationPolicy(.accessory) }
   }
-  /// Dictation into one of the window's own text fields.
-  func insert(_ text: String) -> Bool {
-    guard window.isKeyWindow, let editor = window.firstResponder as? NSTextView, editor.isEditable else { return false }
-    let words = editor.isFieldEditor ? text.split(whereSeparator: \.isNewline).joined(separator: " ") : text
-    editor.insertText(words, replacementRange: editor.selectedRange())
-    return true
-  }
-  @objc private func settings() { model.page = .settings }
 
-  private static func menu(_ owner: HubWindow) -> NSMenu {
+  /// `settings` is what `owner` does for Settings….
+  static func menu(_ owner: AnyObject, _ settings: Selector) -> NSMenu {
     func add(_ title: String, to bar: NSMenu, _ items: [NSMenuItem]) {
       let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
       let menu = NSMenu(title: title)
@@ -78,7 +70,7 @@ final class HubWindow: NSObject, NSWindowDelegate {
     }
     let bar = NSMenu()
     add("Swoop", to: bar, [
-      item("Settings…", #selector(settings), ",", target: owner), .separator(),
+      item("Settings…", settings, ",", target: owner), .separator(),
       item("Hide Swoop", #selector(NSApplication.hide(_:)), "h"),
       item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), .separator(),
       item("Quit Swoop", #selector(NSApplication.terminate(_:)), "q"),

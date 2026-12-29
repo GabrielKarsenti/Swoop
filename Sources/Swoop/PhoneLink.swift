@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import IOKit.pwr_mgt
 import Network
 import Policy
 
@@ -9,7 +8,7 @@ import Policy
 /// port, and a connection has to prove it knows the secret before a single message is read.
 @MainActor
 final class PhoneLink {
-  private weak var app: AppDelegate?
+  private(set) weak var app: AppDelegate?
   let session: Session
   private let store: PhoneStore
   private let port: UInt16
@@ -27,7 +26,14 @@ final class PhoneLink {
   // The call. There is one at a time.
   private var callerID: UUID?
   var caller: Guest? { callerID.flatMap { guests[$0] } }
-  var calling: Bool { callerID != nil }
+  var calling: Bool { callerID != nil || sound != nil }
+  /// The microphone and the speaker of a call on this Mac itself, where the person talks hands-free.
+  private var sound: CallSound?
+  var callsHere: Bool { sound != nil }
+  private var speaksAloud: Bool { callsHere || caller?.aloud == true }
+  /// When somebody last said something on a call on this Mac.
+  private var spoke = 0.0
+  private var idle: Task<Void, Never>?
   /// The password card on a phone. There is one at a time.
   var card: PasswordCard?
   private let talker = Worker(.speech)
@@ -36,19 +42,51 @@ final class PhoneLink {
   /// When the phone will have played everything that was sent.
   private var playing = 0.0
   private var opened = -10.0
+  /// They pressed to talk and haven't pressed again.
+  private var talking = false
+  /// Came up while they were talking.
+  private var unsaid = ""
   private var awake: NSObjectProtocol?
   private var leaving: Task<Void, Never>?
+  /// What was read out last of the things that came up next to a request.
+  private var toldAside = ""
+  /// The last phone just left a Mac that is only awake for it.
+  var resting: Task<Void, Never>?
+  /// Wrong passwords for the lock screen.
+  var tries = UnlockTries()
 
   private var following: AnyCancellable?
   private var state = MacState()
   private var request = ""
+  private var lastQuestion = ""
+  /// What they typed on the phone. That stays the way they wrote it.
+  private var typed = ""
+  /// The spoken request the way it was meant, for the phone to show.
+  private var clean = (of: "", text: "")
+  private let polisher = Polisher()
+  private var cleaning: Task<Void, Never>?
   private var asked: (text: String, id: UUID)?
+  /// What to suggest on the phone's first screen.
+  private var ideas: (at: Date, all: [Idea])?
+  private var thinking: Task<Void, Never>?
 
   init(_ app: AppDelegate, store: PhoneStore, port: UInt16 = Pairing.port) {
     (self.app, session, self.store, self.port) = (app, app.session, store, port)
     session.onFar = { [weak self] text, ended in self?.hears(text, ended) == true }
+    session.isEcho = { [weak self] text in
+      guard let self else { return false }
+      return ProcessInfo.processInfo.systemUptime < self.playing && CallVoice.isEcho(text, of: self.said)
+    }
     session.onSleep = { [weak self] in
-      if self?.calling == true { self?.endCall("You told Swoop to stop listening.") }
+      if self?.callsHere == true { self?.hangUp() } else if self?.calling == true { self?.endCall("You told Swoop to stop listening.") }
+    }
+    for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
+      DistributedNotificationCenter.default().addObserver(forName: .init(name), object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated {
+          if !AppDelegate.locked { self?.tries.opened() }
+          self?.update()
+        }
+      }
     }
   }
 
@@ -108,7 +146,7 @@ final class PhoneLink {
     guests.values.filter { $0.pairing.name == id }.forEach(gone)
     refresh()
   }
-  private static let name: String = {
+  static let name: String = {
     let name = Host.current().localizedName ?? "Mac"
     return String(name.prefix(60))
   }()
@@ -158,7 +196,7 @@ final class PhoneLink {
     doors = [:]
     offer = nil
     lapse?.cancel()
-    endCall(nil)
+    if callerID != nil { endCall(nil) }
     if let card { close(card, "") }
     guests.values.forEach { $0.close() }
     guests = [:]
@@ -184,7 +222,7 @@ final class PhoneLink {
     guest.close()
     if let card, card.guest == guest.id { close(card, "") }
     if guest.id == callerID { endCall(nil) }
-    if talks.isEmpty { following = nil }
+    if talks.isEmpty, !callsHere { following = nil }
     refresh()
   }
   private func refresh() {
@@ -192,12 +230,13 @@ final class PhoneLink {
     if active, awake == nil {
       // A phone can't wake a display, so it stays on while one is looking.
       awake = ProcessInfo.processInfo.beginActivity(
-        options: [.userInitiated, .idleDisplaySleepDisabled, .idleSystemSleepDisabled], reason: "An iPhone or iPad is using Swoop")
+        options: [.userInitiated, .idleDisplaySleepDisabled, .idleSystemSleepDisabled], reason: callsHere ? "On a call with Swoop" : "An iPhone or iPad is using Swoop")
     } else if !active, let awake {
       ProcessInfo.processInfo.endActivity(awake)
       self.awake = nil
     }
-    app?.showPhone(active)
+    app?.showState()
+    holdAwake()
     onChange()
   }
 
@@ -218,6 +257,10 @@ final class PhoneLink {
       case .watch(let pixels, let display): show(guest, pixels, display)
       case .redraw: guest.cast?.redraw()
       case .press(let press): self.press(press, guest)
+      case .swipe(let swipe): self.swipe(swipe, guest)
+      case .finger(let finger): self.finger(finger, guest)
+      case .type(let typed): type(typed, guest)
+      case .key(let name): key(name, guest)
       default: break
       }
       return
@@ -229,6 +272,8 @@ final class PhoneLink {
     case .say(let text): say(text, guest)
     case .call(true): startCall(guest)
     case .call(false): if guest.id == callerID { endCall(nil) }
+    case .talk(let on): if guest.id == callerID { talk(on) }
+    case .guess(let on): if guest.id == callerID { guess(on) }
     case .aloud(let on):
       guest.aloud = on
       if !on, guest.id == callerID { hush() }
@@ -238,7 +283,7 @@ final class PhoneLink {
     case .password(let id, let text): fill(id, text, guest)
     case .leavePassword(let id): if let card, card.id == id, card.guest == guest.id { close(card, "") }
     case .unpair: forget(guest.pairing.name)
-    case .hello, .watch, .redraw, .press: break
+    default: _ = tend(message, guest)
     }
   }
   private func greet(_ guest: Guest, _ version: Int, _ device: Device, _ channel: PhoneMessage.Channel) {
@@ -248,9 +293,21 @@ final class PhoneLink {
     }
     let known = devices.firstIndex { $0.pairing.secret == guest.pairing.secret }
     guard known != nil || channel == .talk && offer?.pairing.secret == guest.pairing.secret else { return gone(guest) }
+    // The device tries every way here at once and keeps the first that answers. At home several arrive together,
+    // so only the first gets an answer. Otherwise each would close the one before, and the device is left with none.
+    let clock = ProcessInfo.processInfo.systemUptime
+    guard !guests.values.contains(where: {
+      $0.id != guest.id && $0.pairing.name == guest.pairing.name && $0.channel == channel && clock - $0.greeted < 1
+    }) else { return gone(guest) }
+    guest.greeted = clock
     guest.device = Device(id: String(device.id.prefix(60)), name: String(device.name.filter { !$0.isNewline }.prefix(40)))
     guest.channel = channel
     guest.renewed = known == nil ? guest.pairing.renewed() : nil
+    if channel == .talk, known != nil, Machine.root.isHalfAwake {
+      // It came through while the Mac was only up for a moment, so the Mac wakes up and stays that way.
+      app?.noctal.hold(true)
+      wake()
+    }
     // A device that comes back on another network leaves its old connection behind.
     guests.values.filter { $0.id != guest.id && $0.pairing.name == guest.pairing.name && $0.channel == channel }.forEach(gone)
     if let known, devices[known].device != guest.device {
@@ -261,7 +318,7 @@ final class PhoneLink {
       .welcome(
         Welcome(
           mac: Self.name, hosts: Addresses.current(), port: doors[guest.pairing.name]?.port?.rawValue ?? guest.pairing.port,
-          displays: Self.displays, renewed: guest.renewed)))
+          displays: Self.displays, renewed: guest.renewed, wakes: Addresses.hardware())))
     guard channel == .talk, known != nil else { return }
     follow(guest)
     refresh()
@@ -301,14 +358,20 @@ final class PhoneLink {
   private func say(_ text: String, _ guest: Guest) {
     let text = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
     guard !text.isEmpty, let app else { return }
-    if Rules.isStop(text) { return stop() }
+    if Rules.isStop(text), !session.stopIsNo(text) {
+      stop()
+      if Rules.stopsAll(text) { session.halt() }
+      return
+    }
     if calling, guest.id == callerID, Goodbye.rest(of: text, moment) == "" { return endCall("") }
     // Typed out, it is exactly the password, so nothing is read into it.
     if let rest = SpokenPassword.opens(text) { return askPassword(guest, rest.isEmpty ? [] : [.add(rest)]) }
-    guard session.flow == nil else { return guest.send(.trouble("Your Mac is in the middle of a dictation. Try again in a moment.")) }
+    if AwakeWish.unlocks(text) {
+      return AppDelegate.locked ? askPassword(guest) : guest.send(.trouble("Your Mac isn’t locked."))
+    }
     wake()
     hush()
-    request = text
+    (request, typed) = (text, text)
     app.host()
     session.enter(text)
   }
@@ -328,25 +391,49 @@ final class PhoneLink {
     }
   }
   /// The display may be asleep, and macOS only wakes it for a person.
-  func wake() {
-    var id = IOPMAssertionID(0)
-    IOPMAssertionDeclareUserActivity("An iPhone or iPad is using Swoop" as CFString, kIOPMUserActiveRemote, &id)
-  }
+  func wake() { Machine.wake() }
 
   // MARK: What the phone shows
 
-  private func follow(_ guest: Guest) {
-    if following == nil {
-      // Whatever was going on before anyone connected isn't news to read out.
-      state = now
-      following = session.objectWillChange.receive(on: RunLoop.main)
-        .throttle(for: .milliseconds(90), scheduler: RunLoop.main, latest: true)
-        .sink { [weak self] _ in MainActor.assumeIsolated { self?.update() } }
-    }
-    guest.send(.state(now))
+  private func watch() {
+    guard following == nil else { return }
+    // Whatever was going on before anyone connected isn't news to read out.
+    state = now
+    following = session.objectWillChange.receive(on: RunLoop.main)
+      .throttle(for: .milliseconds(90), scheduler: RunLoop.main, latest: true)
+      .sink { [weak self] _ in MainActor.assumeIsolated { self?.update() } }
   }
-  private func update() {
+  private func follow(_ guest: Guest) {
+    watch()
+    guest.send(.state(now))
+    suggest()
+  }
+  /// Looks at what they worked on, when a phone connects and the last look is a while ago.
+  private func suggest() {
+    guard let app, thinking == nil, ideas.map({ Date().timeIntervalSince($0.at) > 300 }) ?? true else { return }
+    let book = app.chats
+    thinking = Task { [weak self] in
+      let chats = await book.named()
+      guard let self else { return }
+      let mind = self.session.mind
+      let all = Ideas.make(chats: chats, entries: self.session.records.journal.entries, at: Date())
+      self.ideas = (Date(), all.map { Idea(symbol: $0.symbol, text: mind.shown($0.text)) })
+      self.thinking = nil
+      self.update()
+    }
+  }
+  func update() {
+    // The microphone never stays on by itself. Whatever stopped the listening ends the call, and so does the lock.
+    if callsHere, !session.recording || AppDelegate.locked { hangUp() }
+    if session.guessesEnd, !unsaid.isEmpty, !hasTheFloor {
+      // What sounded like them was nothing.
+      let line = unsaid
+      unsaid = ""
+      speak(line)
+    }
+    if session.aside.isEmpty { toldAside = "" }
     let next = now
+    tidy()
     guard next != state else { return }
     let old = state
     state = next
@@ -355,7 +442,16 @@ final class PhoneLink {
       // The answer is a password, so it goes on the card and not to Claude.
       askPassword(caller, quietly: true)
     }
-    if caller?.aloud == true, let line = CallVoice.line(old, next) { speak(line) }
+    if speaksAloud {
+      if let line = CallVoice.line(old, next) {
+        speak(line)
+      } else if next.status != old.status, next.status == session.aside, !next.status.isEmpty, toldAside != next.status {
+        // Something that came up next to the running request, such as a reminder. Once is enough.
+        toldAside = next.status
+        speak(CallVoice.readable(session.newestAside))
+        session.sawNews()
+      }
+    }
     let works = next.busy || next.question != nil
     guard works != (old.busy || old.question != nil) else { return }
     leaving?.cancel()
@@ -368,19 +464,53 @@ final class PhoneLink {
       }
     }
   }
+  /// Takes “um” and false starts out of a spoken request and fixes misheard names. Swoop acts on what was said
+  /// and doesn't wait for this. The phone shows the words as heard until it is ready.
+  private func tidy() {
+    guard !talks.isEmpty, clean.of != request else { return }
+    cleaning?.cancel()
+    clean = (request, "")
+    let raw = request
+    guard !raw.isEmpty, raw == session.goal || raw == session.question, raw != typed, session.asker.isEmpty, !session.sealed, raw.count <= 4000 else { return }
+    let said = Spoken.names(session.mind.spelled(raw))
+    polisher.enabled = session.polishes
+    polisher.begin(session.mind.vault)
+    cleaning = Task { [weak self] in
+      guard let text = await self?.polisher.finish([said]), !Task.isCancelled, let self, self.clean.of == raw, !text.isEmpty else { return }
+      self.clean.text = text
+      self.update()
+    }
+  }
   private var now: MacState {
     var now = MacState()
-    if !session.goal.isEmpty { request = session.goal }
+    if session.lasting, !session.unread.isEmpty {
+      // It isn't the answer to what they asked last, which may still be there when that one failed.
+      request = "From your Mac, " + session.announced.formatted(date: .omitted, time: .shortened)
+    } else if !session.goal.isEmpty {
+      request = (session.asker.isEmpty ? "" : session.asker + " asked: ") + session.goal
+    } else if session.question != lastQuestion, !session.question.isEmpty, !session.sealed {
+      // It was answered so fast that nobody saw it as the goal.
+      request = (session.asker.isEmpty ? "" : session.asker + " asked: ") + session.question
+    }
+    lastQuestion = session.question
     now.request = session.mind.shown(request)
-    now.status = session.status
-    now.heard = session.microphone.isFar ? session.mind.shown(session.heard) : ""
-    now.answer = String(session.result.prefix(6000))
+    if clean.of == request, !clean.text.isEmpty, !session.sealed { now.clean = clean.text }
+    now.status = session.works && !session.counting && !session.aside.isEmpty ? session.aside : session.visible(session.status)
+    now.heard = callerID != nil && session.microphone.isFar ? session.mind.shown(session.heard) : ""
+    let answer = session.visible(session.result)
+    now.answer = String((answer.isEmpty || session.failed ? answer : session.shows(answer)).prefix(6000))
     now.busy = session.busy
-    now.listening = session.recording && session.microphone.isFar
+    now.listening = callerID != nil && session.recording && session.microphone.isFar
     now.failed = session.failed
     now.front = session.target?.name ?? ""
     now.locked = AppDelegate.locked
+    now.awake = app?.noctal.rule != nil
     now.sees = session.screen
+    now.ideas = ideas?.all
+    if let state = app?.now {
+      now.doing = state.doing.rawValue
+      now.line = session.mind.shown(String(state.line.prefix(300)))
+    }
     if let waiting = session.proposal {
       now.question = Question(
         id: waiting.id, title: waiting.title, details: session.sealed ? "" : String(waiting.details.prefix(3000)),
@@ -398,16 +528,15 @@ final class PhoneLink {
 
   private func startCall(_ guest: Guest) {
     guard guest.id != callerID else { return }
-    guard session.flow == nil else {
-      return guest.send(.ended("Your Mac is in the middle of a dictation. Call again in a moment."))
-    }
     if let caller {
       // Picked up on the other device.
       hush()
       caller.send(.ended("The call moved to your \(guest.device.name)."))
     }
+    if callsHere { hangUp() }
     callerID = guest.id
     (said, playing, opened) = ("", 0, -10)
+    (talking, unsaid, session.takesTurns, session.guessesEnd) = (false, "", false, false)
     wake()
     // One listener at a time. Whatever the Mac was hearing stops here.
     if session.recording, !session.microphone.isFar { _ = session.quiet() }
@@ -416,6 +545,53 @@ final class PhoneLink {
     guest.send(.state(now))
     refresh()
   }
+  /// The person at this Mac talks hands-free. Swoop tells when they are done and answers out loud.
+  func callHere() {
+    guard !callsHere, !AppDelegate.locked else { return }
+    if callerID != nil { endCall("The call moved to your Mac.") }
+    if session.recording { _ = session.quiet() }
+    (said, playing, opened) = ("", 0, -10)
+    (talking, unsaid, session.takesTurns, session.guessesEnd) = (false, "", true, true)
+    // The words of an old answer aren't news.
+    state = now
+    watch()
+    let sound = CallSound(prefersMac: session.macMic) { [weak self] samples in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self, self.callsHere else { return }
+          self.session.microphone.add(.init(samples, rate: Sound.microphoneRate))
+        }
+      }
+    } onTrouble: { [weak self] text in
+      DispatchQueue.main.async { MainActor.assumeIsolated { self?.hangUp(text) } }
+    }
+    self.sound = sound
+    session.listen(keeping: true, far: true, here: true)
+    guard session.recording else { return endCall(nil) }
+    session.microphone.add(.begins)
+    sound.start()
+    Task { _ = try? await talker.call(Request(op: "warmOutput")) }
+    spoke = ProcessInfo.processInfo.systemUptime
+    idle = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(20))
+        guard !Task.isCancelled, let self else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if self.session.works || self.session.proposal != nil || now < self.playing { self.spoke = now }
+        // Nobody forgets an open microphone for long.
+        if now - self.spoke > Self.patience { self.hangUp() }
+      }
+    }
+    refresh()
+  }
+  /// Seconds without a word from anybody after which a call on this Mac ends.
+  private static let patience = 600.0
+  /// Ends a call on this Mac and puts the box back the way it was. With `trouble`, it says why.
+  func hangUp(_ trouble: String? = nil) {
+    guard callsHere else { return }
+    endCall(nil)
+    app?.callEnded(trouble)
+  }
   private func listen() {
     let now = ProcessInfo.processInfo.systemUptime
     // Something keeps going wrong, so don't try again with each sound.
@@ -423,18 +599,53 @@ final class PhoneLink {
     opened = now
     app?.host()
     session.listen(keeping: true, far: true)
+    if talking { session.microphone.add(.begins) }
   }
+  /// They pressed to talk, or are done.
+  private func talk(_ on: Bool) {
+    session.takesTurns = true
+    if session.guessesEnd {
+      // Nothing to begin here. The microphone is open, and this only says that they don't want to wait.
+      if !on, session.recording { session.microphone.add(.ends) }
+      return
+    }
+    let was = talking
+    talking = on
+    if on {
+      unsaid = ""
+      hush()
+      if session.recording { session.microphone.add(.begins) } else { listen() }
+    } else if was {
+      session.microphone.add(.ends)
+      if session.heard.isEmpty, !unsaid.isEmpty { speak(unsaid) }
+      unsaid = ""
+    }
+  }
+  /// Swoop tells when they are done, or they press.
+  private func guess(_ on: Bool) {
+    guard on != session.guessesEnd || !session.takesTurns else { return }
+    (talking, unsaid, session.takesTurns, session.guessesEnd) = (false, "", true, on)
+    if session.recording { session.microphone.add(.begins) }
+  }
+  /// Nobody talks over the person.
+  private var hasTheFloor: Bool { talking || session.guessesEnd && !session.heard.isEmpty }
   func endCall(_ why: String?) {
     guard calling else { return }
     hush()
     talker.cancel()
-    if session.microphone.isFar { session.release() }
+    // Hanging up in the middle of a turn sends nothing.
+    if session.microphone.isFar { if session.takesTurns { _ = session.quiet() } else { session.release() } }
+    (talking, unsaid, session.takesTurns, session.guessesEnd) = (false, "", false, false)
     if let why { caller?.send(.ended(why)) }
     callerID = nil
+    idle?.cancel()
+    sound?.stop()
+    sound = nil
+    if talks.isEmpty { following = nil }
     refresh()
   }
   private func hear(_ data: Data) {
-    guard calling, data.count <= 64_000, session.flow == nil else { return }
+    guard calling, data.count <= 64_000 else { return }
     if !session.recording { listen() }
     let samples = Sound.floats(data)
     guard !samples.isEmpty else { return }
@@ -442,6 +653,7 @@ final class PhoneLink {
   }
   /// Words from the phone, before Swoop acts on them.
   private func hears(_ text: String, _ ended: Bool) -> Bool {
+    spoke = ProcessInfo.processInfo.systemUptime
     if let taken = keepsPrivate(text, ended) { return taken }
     #if LAB
       Lab.note("hears \(ended ? "whole" : "part") “\(text)”, talking \(ProcessInfo.processInfo.systemUptime < playing), said “\(said)”")
@@ -452,6 +664,21 @@ final class PhoneLink {
       if text.split(separator: " ").count > 1 || Rules.isStop(text) { hush() }
     }
     guard ended else { return false }
+    // Whatever that was about, there is something newer now.
+    if session.guessesEnd { unsaid = "" }
+    if AwakeWish.unlocks(text), AppDelegate.locked, let caller {
+      askPassword(caller)
+      return true
+    }
+    if callsHere, let rest = Goodbye.rest(of: text, moment) {
+      Task {
+        guard self.callsHere else { return }
+        if rest.isEmpty { return self.hangUp() }
+        self.endCall(nil)
+        self.app?.callEnded(then: Spoken.fix(self.session.mind.spelled(rest)))
+      }
+      return true
+    }
     if let rest = Goodbye.rest(of: text, moment), let caller {
       Task {
         self.endCall("")
@@ -497,6 +724,8 @@ final class PhoneLink {
     return nil
   }
   func speak(_ line: String) {
+    // Never over them.
+    guard !hasTheFloor else { return unsaid = line }
     saying?.cancel()
     said = line
     #if LAB
@@ -510,7 +739,7 @@ final class PhoneLink {
         let now = ProcessInfo.processInfo.systemUptime
         // What was heard arrives a moment after it was said.
         self.playing = max(now, self.playing - 1.5) + Double(wave.pcm.count / 2) / Double(wave.rate) + 1.5
-        self.caller?.send(Sound.speech(wave.pcm, rate: wave.rate))
+        if let sound = self.sound { sound.play(wave.pcm, rate: Double(wave.rate)) } else { self.caller?.send(Sound.speech(wave.pcm, rate: wave.rate)) }
       }
     }
   }
@@ -522,11 +751,13 @@ final class PhoneLink {
     #if LAB
       Lab.note("hush")
     #endif
+    sound?.hush()
     caller?.send(.hush)
   }
 
   /// The person at the Mac ends whatever the phone is doing.
   func dismiss() {
+    hangUp()
     endCall("The call was ended on your Mac.")
     for guest in guests.values where guest.cast != nil {
       guest.send(.trouble("Your Mac stopped sharing its screen."))
@@ -550,6 +781,7 @@ final class PhoneLink {
     cast.onEnd = { [weak self, weak guest] text in
       guard let guest else { return }
       guest.cast = nil
+      guest.finger.drop()
       guest.send(.trouble(text))
       self?.refresh()
     }
@@ -578,15 +810,6 @@ extension Assent {
   }
 }
 
-extension AppDelegate {
-  /// The menu bar shows that a phone is on a call or looking at the screen.
-  func showPhone(_ active: Bool) {
-    item?.button?.image = NSImage(
-      systemSymbolName: active ? "iphone.radiowaves.left.and.right" : "paperplane.fill",
-      accessibilityDescription: active ? "Swoop, in use by your iPhone or iPad" : "Swoop")
-  }
-}
-
 /// One connection from an iPhone or iPad.
 @MainActor
 final class Guest {
@@ -597,8 +820,17 @@ final class Guest {
   var device = Device(id: "", name: "")
   var aloud = true
   var channel: PhoneMessage.Channel?
+  /// When it said hello.
+  var greeted = -10.0
   var cast: ScreenCast?
   var presses = PressCount()
+  let finger = MovingFinger()
+  /// Hears about the Mac itself while its page is open.
+  var caring: AnyCancellable?
+  /// The same for how much was used. `check` asks for new numbers, unless there are some from the last so many seconds.
+  var using: (check: (TimeInterval) -> Void, end: AnyCancellable)?
+  /// Three fingers went down, and the Mac shows the windows of one app.
+  var showsWindows = false
   /// Presses go one after the other.
   var pressing: Task<Void, Never>?
   var onPacket: (Packet) -> Void = { _ in }
@@ -648,6 +880,9 @@ final class Guest {
   func close(after: Bool = false) {
     guard !closed else { return }
     closed = true
+    (caring, using) = (nil, nil)
+    finger.drop()
+    finger.still()
     cast?.stop()
     cast = nil
     if after {

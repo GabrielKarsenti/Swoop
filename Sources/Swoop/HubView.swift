@@ -3,21 +3,17 @@ import Charts
 import Policy
 import SwiftUI
 
-extension Color {
-  /// One blue for everything that is data, chosen for each appearance.
-  static let swoop = Color(
-    nsColor: NSColor(name: nil) { look in
-      look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        ? NSColor(srgbRed: 0x33 / 255, green: 0x8c / 255, blue: 0xed / 255, alpha: 1)
-        : NSColor(srgbRed: 0x25 / 255, green: 0x7d / 255, blue: 0xe0 / 255, alpha: 1)
-    })
-}
 extension Hub {
   /// The window's title. Home is Swoop itself.
   var heading: String { self == .home ? "Swoop" : title }
+  /// Keep Awake has the moon instead, which is the sun while the Mac stays awake.
   fileprivate var symbol: String {
     switch self {
+    case .now: return "paperplane"
     case .home: return "chart.bar"
+    case .awake: return "moon"
+    case .chats: return "bubble.left.and.text.bubble.right"
+    case .shared: return "square.and.arrow.down"
     case .history: return "clock"
     case .words: return "character.book.closed"
     case .shortcuts: return "keyboard"
@@ -31,22 +27,45 @@ struct HubView: View {
   var body: some View {
     NavigationSplitView {
       List(Hub.allCases, id: \.self, selection: $model.page) { page in
-        Label(page.title, systemImage: page.symbol)
+        if page == .awake {
+          Label { Text(page.title) } icon: { AwakeMark(noctal: model.noctal) }
+        } else {
+          Label(page.title, systemImage: page.symbol)
+        }
       }
+      .safeAreaInset(edge: .bottom, spacing: 0) { NowLine(now: model.now) { model.page = .now } }
       .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
     } detail: {
       HubPage(model: model)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The same sky as on the phone, and it turns with it.
+        .onSky(Mood(model.now.doing))
         .navigationTitle((model.page ?? .home).heading)
     }
     .tint(.swoop)
   }
 }
+extension View {
+  /// For a page with nothing to scroll. Without a scroll view, macOS paints a plain strip over the sky, behind the toolbar.
+  func skyToTheTop() -> some View {
+    GeometryReader { room in
+      ScrollView { self.frame(maxWidth: .infinity, minHeight: room.size.height) }.scrollBounceBehavior(.basedOnSize)
+    }
+  }
+}
+private struct AwakeMark: View {
+  @ObservedObject var noctal: Noctal
+  var body: some View { Moon(isOn: noctal.state.isOn, size: 17, tint: .swoop) }
+}
 private struct HubPage: View {
   let model: HubModel
   var body: some View {
     switch model.page ?? .home {
+    case .now: NowPage(model: model)
     case .home: HomePage(model: model)
+    case .awake: AwakePage(noctal: model.noctal)
+    case .chats: ChatsPage(plans: model.plans, book: model.chats)
+    case .shared: SharedPage(inbox: model.inbox)
     case .history: HistoryPage(model: model)
     case .words: WordsPage(model: model)
     case .shortcuts: ShortcutsPage()
@@ -59,43 +78,48 @@ private struct HubPage: View {
 
 private struct HomePage: View {
   let model: HubModel
+  /// As the phone calls it.
+  private static let name = PhoneLink.name
   var body: some View {
     let stats = model.records.stats
-    if stats.dictations + stats.requests == 0 {
-      ContentUnavailableView(
-        "Nothing here yet", systemImage: "waveform",
-        description: Text("Click into any text box, hold Fn and talk. Let go, and Swoop types it."))
-    } else {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 32) {
-          Numbers(week: stats.week, pace: stats.pace, streak: stats.streak, saved: stats.savedMinutes)
-          WordsChart(points: stats.points)
-          HStack(alignment: .top, spacing: 40) {
-            RecentList(model: model, entries: model.recent)
-            AppList(apps: stats.apps).frame(width: 230)
-          }
-          Text("Since you started: \(stats.total.formatted()) words dictated, \(stats.requests.formatted()) requests. Time saved compares talking with typing at \(Int(Journal.typing)) words a minute.")
-            .font(.callout).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 24) {
+        MoodHeader(mood: Mood(model.now.doing), name: Self.name, line: model.now.line) {
+          Text(model.now.doing == .idle ? "Ready" : model.now.doing.title)
         }
-        .padding(28)
-        .frame(maxWidth: 860, alignment: .leading)
-        .frame(maxWidth: .infinity)
+        if stats.requests == 0 {
+          Swoosh().frame(height: 200).frame(maxWidth: .infinity)
+            .background { IconSky() }
+            .clipShape(.rect(cornerRadius: .cardCorner, style: .continuous))
+          Examples(title: "Press Control twice and type something like this. Or hold Control and Option and say it.")
+        } else {
+          VStack(spacing: 0) {
+            Swoosh().frame(height: 112)
+            Numbers(week: stats.weekRequests, streak: stats.streak, total: stats.requests).padding(.horizontal, 20).padding(.bottom, 18)
+              // White words need a deeper blue than the sky has at its bright end.
+              .background { LinearGradient(colors: [Color(light: 0x1138B4, dark: 0x0D2C8E).opacity(0), Color(light: 0x1138B4, dark: 0x0D2C8E).opacity(0.65)], startPoint: .top, endPoint: .bottom).padding(.top, -28) }
+          }
+          .background { IconSky() }
+          .clipShape(.rect(cornerRadius: .cardCorner, style: .continuous))
+          RequestsChart(points: stats.points).padding(20).card()
+          RecentList(model: model, entries: model.recent)
+        }
       }
+      .padding(24)
+      .frame(maxWidth: 820, alignment: .leading)
+      .frame(maxWidth: .infinity)
     }
   }
 }
 private struct Numbers: View {
   let week: Int
-  let pace: Int?
   let streak: Int
-  let saved: Int
+  let total: Int
   var body: some View {
     HStack(alignment: .top, spacing: 24) {
-      Number(value: week.formatted(.number.notation(week < 10_000 ? .automatic : .compactName)), label: "Words in 7 days")
-      Number(value: pace?.formatted() ?? "–", label: "Words a minute")
+      Number(value: week.formatted(), label: week == 1 ? "Request in 7 days" : "Requests in 7 days")
       Number(value: streak.formatted(), label: streak == 1 ? "Day in a row" : "Days in a row")
-      Number(value: saved < 60 ? "\(saved) min" : "\((Double(saved) / 60).formatted(.number.precision(.fractionLength(0...1)))) h", label: "Saved over typing")
+      Number(value: total.formatted(), label: "Since you started")
     }
   }
 }
@@ -104,14 +128,16 @@ private struct Number: View {
   let label: String
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
-      Text(value).font(.system(size: 32, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
-      Text(label).font(.callout).foregroundStyle(.secondary)
+      Text(value).font(.title.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+      Text(label).font(.callout)
     }
+    // On the icon’s blue, in both appearances.
+    .foregroundStyle(.white)
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: .combine)
   }
 }
-private struct WordsChart: View {
+private struct RequestsChart: View {
   let points: [Journal.Point]
   @State private var over: Date?
   private var chosen: Journal.Point? {
@@ -120,19 +146,19 @@ private struct WordsChart: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(alignment: .firstTextBaseline) {
-        Text("Words each day").font(.headline)
+        Text("Requests each day").font(.headline)
         Spacer()
         // The day under the pointer, in a place of its own so the chart never jumps.
-        Text(chosen.map { "\($0.day.formatted(.dateTime.weekday(.wide).month().day())): \($0.words.formatted()) words" } ?? "Last 14 days")
-          .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+        Text(chosen.map { "\($0.day.formatted(.dateTime.weekday(.wide).month().day())): \($0.requests.formatted()) " + ($0.requests == 1 ? "request" : "requests") } ?? "Last 14 days")
+          .font(.callout).foregroundStyle(Color.onCard).monospacedDigit()
       }
       Chart(points) { point in
-        BarMark(x: .value("Day", point.day, unit: .day), y: .value("Words", point.words), width: .fixed(20))
+        BarMark(x: .value("Day", point.day, unit: .day), y: .value("Requests", point.requests), width: .fixed(20))
           .foregroundStyle(Color.swoop)
           .opacity(chosen == nil || chosen == point ? 1 : 0.4)
           .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
           .accessibilityLabel(point.day.formatted(.dateTime.weekday(.wide).month().day()))
-          .accessibilityValue("\(point.words) words")
+          .accessibilityValue("\(point.requests) requests")
       }
       .chartXSelection(value: $over)
       .chartXAxis {
@@ -150,37 +176,17 @@ private struct WordsChart: View {
     }
   }
 }
-private struct AppList: View {
-  let apps: [Journal.Share]
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text("Where you dictate").font(.headline)
-      if apps.isEmpty { Text("No dictation yet").foregroundStyle(.secondary) }
-      Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-        ForEach(apps) { share in
-          GridRow {
-            Text(share.app).lineLimit(1)
-            Spacer(minLength: 0)
-            Text(share.words.formatted()).foregroundStyle(.secondary).monospacedDigit().gridColumnAlignment(.trailing)
-          }
-          .accessibilityElement(children: .combine)
-        }
-      }
-      Text("Words in the last 30 days").font(.callout).foregroundStyle(.secondary)
-    }
-  }
-}
 private struct RecentList: View {
   let model: HubModel
   let entries: [Journal.Entry]
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: 16) {
       HStack {
-        Text("Latest dictations").font(.headline)
+        Text("Latest requests").font(.title3.bold())
         Spacer()
         Button("See all") { model.page = .history }.buttonStyle(.link)
       }
-      if entries.isEmpty { Text("Your words show up here once history is on.").foregroundStyle(.secondary) }
+      if entries.isEmpty { Text("Your requests show up here once history is on.").foregroundStyle(Color.onSky) }
       ForEach(entries) { entry in
         EntryRow(entry: entry, lines: 2, copy: model.copy, delete: model.delete)
       }
@@ -223,19 +229,23 @@ private struct HistoryList: View {
   let searching: Bool
   var body: some View {
     if days.isEmpty {
-      if searching {
-        ContentUnavailableView.search
-      } else {
-        ContentUnavailableView(
-          "No history yet", systemImage: "clock", description: Text("What you dictate and ask shows up here, with what Swoop answered. It stays on this Mac."))
+      Group {
+        if searching {
+          ContentUnavailableView(
+            "No results", systemImage: "magnifyingglass", description: Text("Check the spelling or try other words.").foregroundStyle(Color.onSky))
+        } else {
+          ContentUnavailableView(
+            "No history yet", systemImage: "clock", description: Text("What you ask shows up here, with what Swoop answered. It stays on this Mac.").foregroundStyle(Color.onSky))
+        }
       }
+      .skyToTheTop()
     } else {
       List {
         ForEach(days) { day in
           Section {
             ForEach(day.entries) { entry in
               EntryRow(entry: entry, lines: nil, copy: model.copy, delete: model.delete)
-                .padding(.vertical, 4)
+                .padding(.vertical, 6).listRowSeparator(.hidden)
             }
           } header: {
             DayTitle(day: day.day)
@@ -263,18 +273,21 @@ private struct EntryRow: View {
   let delete: (UUID) -> Void
   @State private var over = false
   var body: some View {
-    HStack(alignment: .top, spacing: 12) {
-      VStack(alignment: .leading, spacing: 3) {
+    VStack(alignment: .leading, spacing: 3) {
+      HStack(alignment: .top, spacing: 12) {
         if let text = entry.text {
           Text(lines == nil ? text : text.split(whereSeparator: \.isNewline).joined(separator: " ")).lineLimit(lines).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            // What was asked is a headline, as on the phone. What was dictated is only text.
+            .font(entry.kind == .request ? .headline : .body)
         } else {
-          Text("\(entry.words) words, not kept").foregroundStyle(.secondary)
+          Text("\(entry.words) words, not kept").foregroundStyle(Color.onSky)
         }
-        Text(details).font(.callout).foregroundStyle(.secondary)
-        if let reply = entry.reply { ReplyBox(reply: reply, over: over, copy: copy).padding(.top, 5) }
+        Spacer(minLength: 0)
+        if let text = entry.text { CopyButton(text: text, title: "Copy", over: over, copy: copy) }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      if let text = entry.text { CopyButton(text: text, title: "Copy", over: over, copy: copy) }
+      Text(details).font(.callout).foregroundStyle(Color.onSky)
+      // As wide as the other cards.
+      if let reply = entry.reply { ReplyBox(reply: reply, over: over, copy: copy).padding(.top, 5) }
     }
     .contentShape(.rect)
     .onHover { over = $0 }
@@ -319,29 +332,26 @@ private struct ReplyBox: View {
   let copy: (String) -> Void
   @State private var whole = false
   var body: some View {
-    HStack(alignment: .top, spacing: 8) {
-      Image(systemName: reply.failed ? "exclamationmark.triangle.fill" : "paperplane.fill")
-        .font(.callout).foregroundStyle(reply.failed ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint)).frame(width: 16).padding(.top, 2)
-        .accessibilityLabel(reply.failed ? "Swoop couldn’t do it" : "Swoop answered")
-      VStack(alignment: .leading, spacing: 4) {
-        if let text = reply.text {
-          if !text.isEmpty {
-            Text(text).lineLimit(whole ? nil : Self.short).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    ReplyCard(state: reply.failed ? .failed : .answered) {
+      HStack(alignment: .top, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
+          if let text = reply.text {
+            if !text.isEmpty {
+              Text(text).lineLimit(whole ? nil : Self.short).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+          } else {
+            Text("The answer looked private, so it wasn’t kept.").foregroundStyle(Color.onCard)
           }
-        } else {
-          Text("The answer looked private, so it wasn’t kept.").foregroundStyle(.secondary)
+          if !reply.steps.isEmpty {
+            Text(reply.steps.joined(separator: "  →  ")).font(.callout).foregroundStyle(Color.onCard)
+              .lineLimit(whole ? nil : 2).fixedSize(horizontal: false, vertical: true)
+          }
+          if isLong { Button(whole ? "Show Less" : "Show All") { whole.toggle() }.buttonStyle(.link).font(.callout) }
         }
-        if !reply.steps.isEmpty {
-          Text(reply.steps.joined(separator: "  →  ")).font(.callout).foregroundStyle(.secondary)
-            .lineLimit(whole ? nil : 2).fixedSize(horizontal: false, vertical: true)
-        }
-        if isLong { Button(whole ? "Show Less" : "Show All") { whole.toggle() }.buttonStyle(.link).font(.callout) }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if let text = reply.text, !text.isEmpty { CopyButton(text: text, title: "Copy Answer", over: over, copy: copy) }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      if let text = reply.text, !text.isEmpty { CopyButton(text: text, title: "Copy Answer", over: over, copy: copy) }
     }
-    .padding(10)
-    .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
   }
   private static let short = 6
   /// Whether some of it may be cut off.
@@ -357,24 +367,16 @@ private struct ReplyBox: View {
 private struct WordsPage: View {
   let model: HubModel
   var body: some View {
-    List {
-      ForEach(model.words) { word in
-        WordRow(name: word.name, also: word.also, remove: model.remove)
+    Form {
+      Section { AddWord(model: model, problem: model.problem) }
+      Section("Your words") {
+        ForEach(model.words) { word in
+          WordRow(name: word.name, also: word.also, remove: model.remove)
+        }
+        if model.words.isEmpty { Text("No words yet. Add a name Swoop keeps getting wrong.").foregroundStyle(Color.onCard) }
       }
     }
-    .listStyle(.inset)
-    .overlay {
-      if model.words.isEmpty {
-        ContentUnavailableView("No words yet", systemImage: "character.book.closed", description: Text("Add a name Swoop keeps getting wrong."))
-      }
-    }
-    .safeAreaInset(edge: .top, spacing: 0) {
-      VStack(spacing: 0) {
-        AddWord(model: model, problem: model.problem)
-        Divider()
-      }
-      .background(.background)
-    }
+    .cardForm()
   }
 }
 private struct AddWord: View {
@@ -387,7 +389,7 @@ private struct AddWord: View {
     VStack(alignment: .leading, spacing: 10) {
       Text("Names and words Swoop listens for and spells your way. You can also say “My last name is spelled K-A-R…” or “When I say slew, I mean Swoop.”")
         // Not fixedSize: at the narrowest width that is tried, it would stretch the window.
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color.onCard)
       HStack {
         TextField("Word", text: $word, prompt: Text("Word, spelled right")).focused($typing).labelsHidden()
         TextField("Heard as", text: $heard, prompt: Text("Heard as, if it’s often wrong")).labelsHidden()
@@ -395,9 +397,9 @@ private struct AddWord: View {
       }
       .textFieldStyle(.roundedBorder)
       .onSubmit(add)
-      if !problem.isEmpty { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary) }
+      if !problem.isEmpty { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(Color.onCard) }
     }
-    .padding(20)
+    .padding(.vertical, 5)
   }
   private func add() {
     guard model.add(word, heardAs: heard) else { return }
@@ -414,7 +416,7 @@ private struct WordRow: View {
     HStack(alignment: .firstTextBaseline, spacing: 12) {
       Text(name).fontWeight(.medium).frame(width: 170, alignment: .leading)
       Text(also.isEmpty ? "" : "Also heard as " + also.joined(separator: ", "))
-        .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(Color.onCard).frame(maxWidth: .infinity, alignment: .leading)
       Button("Remove \(name)", systemImage: "trash") { remove(name) }
         .labelStyle(.iconOnly).buttonStyle(.borderless).help("Remove")
         .opacity(over ? 1 : 0)
@@ -432,14 +434,34 @@ private struct ShortcutsPage: View {
   private struct Key: Identifiable {
     let keys: String
     let does: String
-    var id: String { keys }
+    var id: String { keys + does }
   }
   private static let keys = AppDelegate.keys.map { Key(keys: $0.0, does: $0.1) }
   private static let words = [
     Key(keys: "“New line”", does: "Starts a new line. Say it twice, or “two shift enters”, for an empty line"),
     Key(keys: "“Press enter”", does: "At the end: sends it, after a short countdown"),
     Key(keys: "“Scratch that”", does: "Takes back the last thing you said"),
-    Key(keys: "⌃⌘V", does: "Types your last dictation again"),
+  ]
+  private static let tasks = [
+    Key(keys: "“After that, …”", does: "Does this once the running request is done"),
+    Key(keys: "“Hold on”", does: "Pauses the running request. “Go on” continues it"),
+    Key(keys: "“Stop”", does: "Ends the running request. What is in line waits, and what goes on by itself stays on"),
+    Key(keys: "“Go on”, “Forget it”", does: "Does or drops what waits after “stop”, a restart or the Mac’s sleep"),
+    Key(keys: "“Stop everything”", does: "Ends the running request and pauses all the rest until “go on”"),
+    Key(keys: "“Pause everything”", does: "Everything rests until “go on”"),
+    Key(keys: "“What are you doing?”", does: "Says what runs, what comes next and what Swoop watches"),
+  ]
+  private static let watching = [
+    Key(keys: "“Tell me when …”", does: "Watches the window in front, for example “tell me when the export is done”"),
+    Key(keys: "“Tell me every time …”", does: "Goes on watching after the first time, until “stop watching”"),
+    Key(keys: "“Always approve what ChatGPT asks”", does: "Says yes to what Swoop knows is harmless, until “stop approving”"),
+    Key(keys: "“Take me there”", does: "Opens what waits for you"),
+    Key(keys: "“Remind me in 20 minutes to …”", does: "Says so then. “Cancel the reminder” ends it"),
+    Key(keys: "“Keep my Mac awake”", does: "Add “for two hours”, “until 6 pm” or “until Claude is done”, and “then sleep”"),
+  ]
+  private static let finding = [
+    Key(keys: "“Find that reel about …”", does: "Opens the note about something you shared from your iPhone"),
+    Key(keys: "“What did I save about …?”", does: "Lists the notes that fit"),
     Key(keys: "“Open your settings”", does: "Opens this window. History, words and stats work too"),
   ]
   var body: some View {
@@ -447,11 +469,11 @@ private struct ShortcutsPage: View {
       Section("Keys") {
         ForEach(Self.keys) { ShortcutRow(keys: $0.keys, does: $0.does) }
       }
-      Section("While you talk") {
-        ForEach(Self.words) { ShortcutRow(keys: $0.keys, does: $0.does) }
+      ForEach([("After “type …”", Self.words), ("While Swoop works", Self.tasks), ("Next to everything else", Self.watching), ("Finding things", Self.finding)], id: \.0) { title, words in
+        Section(title) { ForEach(words) { ShortcutRow(keys: $0.keys, does: $0.does) } }
       }
     }
-    .formStyle(.grouped)
+    .cardForm()
   }
 }
 private struct ShortcutRow: View {
@@ -460,7 +482,7 @@ private struct ShortcutRow: View {
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 16) {
       Text(keys).fontWeight(.medium).frame(width: 210, alignment: .leading)
-      Text(does).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+      Text(does).foregroundStyle(Color.onCard).frame(maxWidth: .infinity, alignment: .leading)
     }
     .accessibilityElement(children: .combine)
   }
@@ -493,12 +515,12 @@ private struct SettingsPage: View {
       ForEach(model.groups, id: \.group) { entry in
         Section(entry.group.rawValue) {
           ForEach(entry.switches) { SwitchRow(item: $0) }
-          if entry.group == .dictation {
+          if entry.group == .voice {
             LabeledContent {
               Button("Edit…") { model.editPhrases() }
             } label: {
-              Text("Phrases and styles")
-              Text("Short phrases that turn into longer text, and how to write in each app.")
+              Text("Phrases")
+              Text("Short phrases that turn into longer text when you say “type …”.")
             }
           }
           if entry.group == .voice, !model.ownVoice.isEmpty {
@@ -516,7 +538,7 @@ private struct SettingsPage: View {
         ForEach(model.permissions) { PermissionRow(permission: $0, allow: model.allow) }
       }
     }
-    .formStyle(.grouped)
+    .cardForm()
     .sheet(item: $model.code) { PairSheet(code: $0, copy: model.copy) }
   }
 }
@@ -560,16 +582,17 @@ private struct PairSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var hasCopied = false
   var body: some View {
-    VStack(spacing: 20) {
+    VStack(spacing: 18) {
+      Swoosh().frame(height: 84).padding(.horizontal, -24)
       Text("Pair your iPhone or iPad").font(.title2.bold())
       Image(nsImage: code.picture)
         .interpolation(.none).resizable().scaledToFit().frame(width: 260, height: 260)
-        .padding(14).background(.white, in: .rect(cornerRadius: 14))
+        .padding(14).background(.white, in: .rect(cornerRadius: .cardCorner, style: .continuous))
         .accessibilityLabel("Pairing code")
       Text("Open the Camera app on it, point it at this code and tap “Open in Swoop”.")
         .multilineTextAlignment(.center)
       Text("Whoever scans this can control your Mac. It works once, for ten minutes.")
-        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        .font(.callout).multilineTextAlignment(.center)
       HStack {
         Button(hasCopied ? "Copied" : "Copy Code") {
           copy(code.link.absoluteString)
@@ -581,6 +604,8 @@ private struct PairSheet: View {
       }
     }
     .padding(24).frame(width: 380)
+    // The first thing the phone shows looks like this too.
+    .foregroundStyle(.white).background { IconSky() }.environment(\.colorScheme, .dark)
   }
 }
 private struct VoiceRow: View {
@@ -598,7 +623,7 @@ private struct VoiceRow: View {
     .confirmationDialog("Forget how you sound?", isPresented: $isAsking) {
       Button("Forget", role: .destructive, action: forget)
     } message: {
-      Text("Swoop hears everyone again until it has learned your voice from your next dictations.")
+      Text("Swoop hears everyone again until it has learned your voice again.")
     }
   }
 }
@@ -618,7 +643,7 @@ private struct PermissionRow: View {
   var body: some View {
     LabeledContent {
       if permission.isOn {
-        Label("On", systemImage: "checkmark").foregroundStyle(.secondary)
+        Label("On", systemImage: "checkmark").foregroundStyle(Color.onCard)
       } else {
         Button("Allow…") { allow(permission.id) }
       }

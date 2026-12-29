@@ -3,8 +3,6 @@ import Foundation
 
 public enum PillLayout {
   public static let size = CGSize(width: 240, height: 36)
-  /// Dictation without its words: only a wave, in the middle of where the small pill would be.
-  public static let wave = CGSize(width: 72, height: 28)
   /// The width once the words don't fit in the small pill.
   public static let wide: CGFloat = 380
   /// What sits beside the words: the close button, the mic and the space around them.
@@ -59,11 +57,6 @@ public enum PillLayout {
   /// Grow away from the nearest edge of the screen, so the words already there move as little as
   /// possible. `home` is the top left corner of the small pill, which stays where the user put it.
   public static func frame(_ wanted: CGSize, home: CGPoint, in usableFrame: CGRect) -> CGRect {
-    if wanted == wave {
-      return CGRect(
-        x: home.x + (size.width - wave.width) / 2, y: home.y - (size.height + wave.height) / 2,
-        width: wave.width, height: wave.height)
-    }
     let small = CGRect(x: home.x, y: home.y - size.height, width: size.width, height: size.height)
     guard wanted != size else { return small }
     let left: CGFloat
@@ -80,7 +73,7 @@ public enum PillLayout {
   /// The home of a pill that was dragged while it had this frame.
   public static func home(dragged frame: CGRect, in usableFrame: CGRect) -> CGPoint {
     let middle = CGPoint(x: frame.midX - size.width / 2, y: frame.midY + size.height / 2)
-    guard frame.size != wave, frame.size != size else { return middle }
+    guard frame.size != size else { return middle }
     // The edge it grew from tells where the small pill is.
     for side in [Side.center, .left, .right] {
       let x = side == .left ? frame.minX : side == .right ? frame.maxX - size.width : middle.x

@@ -135,7 +135,7 @@ extension Session {
 
   /// Get a chat message ready to type. The user's own request to chat covers sending it.
   func chat(_ text: String, into n: Int?, _ pursuit: Pursuit, id: UUID) async throws -> Proposal? {
-    let message = Session.lines(text)
+    let message = Session.lines(ActionPolicy.broken(text))
     if let chat = pursuit.chat { try await bring(chat, pursuit, id: id) }
     refresh()
     guard let current = target, current.eligible, current.valid else {
@@ -271,7 +271,7 @@ extension Session {
   private func takeBack(_ pursuit: Pursuit) async throws -> Proposal? {
     try? await pursuit.pen?.scratch()
     pursuit.chat?.last = ""
-    pursuit.failed("chat", "The user said something new first, so the message was not sent and is out of the box")
+    pursuit.overtaken("chat", ", so the message was not sent and is out of the box")
     return nil
   }
   private func letThemFinish(_ id: UUID) async throws {
@@ -411,9 +411,15 @@ extension Session {
     answered = true
     result = question
     status = "I need your answer. Type it here or say it."
-    let limit = ProcessInfo.processInfo.systemUptime + 600
+    var left = 600.0
+    var last = ProcessInfo.processInfo.systemUptime
     while steering.isEmpty {
-      guard ProcessInfo.processInfo.systemUptime < limit else {
+      let now = ProcessInfo.processInfo.systemUptime
+      // Only the time in which they could have answered counts, and not a pause.
+      if !isHeld { left -= now - last }
+      last = now
+      guard left > 0 else {
+        if ActionPolicy.secret(question) { unanswered = now }
         pursuit.over = true
         break
       }

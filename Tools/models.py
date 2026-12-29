@@ -11,6 +11,10 @@ from huggingface_hub import hf_hub_download
 
 ROOT = Path.home() / "Library/Application Support/Swoop"
 REPOS = {
+    "gemma": (
+        "lmstudio-community/gemma-4-26B-A4B-it-QAT-MLX-4bit",
+        "aa5e2e50376f54254d503276ca2222ea8569b95e",
+    ),
     "qwen": (
         "mlx-community/Qwen3.5-9B-MLX-4bit",
         "938d8919941c6e7efd3c7150eff7fe9d12afa631",
@@ -22,6 +26,10 @@ REPOS = {
     "parakeet-ultra": (
         "FluidInference/parakeet-ultra-coreml",
         "95eaa59a39d4394f047a4dc5cce480388a60d1b6",
+    ),
+    "cohere-nano": (
+        "FluidInference/cohere-transcribe-2.0-nano-coreml",
+        "e7abe35295a4d6e7cea3d8c81655f7223f10b31f",
     ),
     "kokoro": (
         "FluidInference/kokoro-82m-coreml",
@@ -37,7 +45,7 @@ REPOS = {
 def include(which, path):
     if ".." in Path(path).parts or path.startswith("/"):
         raise ValueError(path)
-    if which == "qwen":
+    if which in {"qwen", "gemma"}:
         return "/" not in path and path.endswith((".jinja", ".safetensors", ".json"))
     if which == "eou":
         return (path.startswith("160ms/") and ".mlmodelc/" in path) or path in {
@@ -53,6 +61,15 @@ def include(which, path):
             "parakeet_vocab.json",
             "parakeet_v3_vocab.json",
         }
+    if which == "cohere-nano":
+        # The small version. The large one and the older ones stay behind.
+        return path in {"q8/vocab.json", "q8/alignment_tokenizer.json"} or path.startswith(
+            (
+                "q8/cohere_encoder_v3.mlmodelc/",
+                "q8/cohere_decoder_cache_external_v5_int8.mlmodelc/",
+                "q8/cohere_cross_kv.mlmodelc/",
+            )
+        )
     if which == "campplus":
         # The older version of each model stays behind.
         return path.startswith(

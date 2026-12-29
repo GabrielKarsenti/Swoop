@@ -15,8 +15,14 @@ final class SwoopPanel: NSPanel {
     guard event.type == .leftMouseDown, event.clickCount < 2, !event.modifierFlags.contains(.control), onDrag != nil,
       hasLetters?(event.locationInWindow) != true, !(contentView?.hitTest(event.locationInWindow) is NSScroller)
     else { return super.sendEvent(event) }
+    let button = contentView?.hitTest(event.locationInWindow) as? NSButton
     // The control under the mouse would keep the mouse to itself, so first see what this becomes.
-    guard let release = track(from: Self.place(of: event)) else { return }
+    guard let release = track(from: Self.place(of: event), on: button) else { return }
+    // Since macOS 27 a button ignores a release that was taken out of the queue before.
+    if let button {
+      if !becomesKeyOnlyIfNeeded { makeKey() }
+      return button.performClick(nil)
+    }
     NSApp.postEvent(release, atStart: true)
     super.sendEvent(event)
   }
@@ -26,10 +32,16 @@ final class SwoopPanel: NSPanel {
     return NSPoint(x: spot.x, y: main.frame.maxY - spot.y)
   }
   /// Follows the mouse until it lets go. Gives back that event when it hardly moved: a click.
-  private func track(from start: NSPoint) -> NSEvent? {
+  private func track(from start: NSPoint, on button: NSButton?) -> NSEvent? {
     var last = start
     var moving = false
-    defer { if moving { onDrag?(nil) } }
+    // A hand slips a little on a small button, and it still means the button.
+    let slip = button == nil ? 3.0 : 10
+    button?.highlight(true)
+    defer {
+      button?.highlight(false)
+      if moving { onDrag?(nil) }
+    }
     while true {
       let next = nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: Date(timeIntervalSinceNow: 0.5), inMode: .eventTracking, dequeue: true)
       guard let next else {
@@ -39,7 +51,8 @@ final class SwoopPanel: NSPanel {
       }
       if next.type == .leftMouseUp { return moving ? nil : next }
       let now = Self.place(of: next)
-      guard moving || hypot(now.x - start.x, now.y - start.y) > 3 else { continue }
+      guard moving || hypot(now.x - start.x, now.y - start.y) > slip else { continue }
+      if !moving { button?.highlight(false) }
       moving = true
       onDrag?(CGSize(width: now.x - last.x, height: now.y - last.y))
       last = now
@@ -69,7 +82,7 @@ final class SwoopPanel: NSPanel {
     return super.performKeyEquivalent(with: event)
   }
   // A click on the wave leaves the keyboard with the app the words are for.
-  override var canBecomeKey: Bool { bar?.waving != true }
+  override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
 }
 

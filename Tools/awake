@@ -1,0 +1,32 @@
+#!/bin/zsh
+# Let Swoop keep this Mac awake with the lid closed. macOS wants a password for that each time, unless a rule allows it.
+# The rule allows four pmset commands and nothing else. Your password is needed once.
+#   Tools/awake            add the rule, or say that it is there
+#   Tools/awake --remove   take it away, and the helper that lets the Mac sleep again when Swoop crashes
+set -euo pipefail
+rule=/etc/sudoers.d/insomnia
+label=local.swoop.assistant.backstop
+allowed() { sudo -n -l /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1; }
+case ${1:-} in
+  --remove)
+    pgrep -xq Swoop && { echo 'Quit Swoop first.' >&2; exit 1; }
+    launchctl bootout "gui/$UID/$label" 2>/dev/null || true
+    rm -f "$HOME/Library/LaunchAgents/$label.plist"
+    [[ ! -e $rule ]] || sudo rm -f "$rule"
+    echo 'Removed. With the lid closed, this Mac now sleeps.' ;;
+  '')
+    if [[ -e $rule ]] && allowed; then echo 'The rule is there.'; exit; fi
+    new=$(mktemp)
+    trap 'rm -f "$new"' EXIT
+    {
+      echo '# Swoop keeps this Mac awake with these. Exactly four commands, nothing else.'
+      for command in '-a disablesleep 1' '-a disablesleep 0' '-b lowpowermode 1' '-b lowpowermode 0'; do
+        echo "$USER ALL=(root) NOPASSWD: /usr/bin/pmset $command"
+      done
+    } > "$new"
+    # A rule with a mistake in it could lock everyone out of sudo, so it is checked before it goes in.
+    sudo visudo -cf "$new" >/dev/null || { echo 'Nothing was changed.' >&2; exit 1; }
+    sudo install -m 0440 -o root -g wheel "$new" "$rule"
+    echo 'Done. Swoop can now keep this Mac awake with the lid closed.' ;;
+  *) sed -n '2,/^#   Tools\/awake --remove/s/^# *//p' "$0" >&2; exit 2 ;;
+esac

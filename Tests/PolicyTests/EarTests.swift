@@ -164,6 +164,40 @@ private func ear() -> Ear {
   #expect(say(&ear, "turn off the mic") == [.sleep])
 }
 
+@Test func stopWaitsForWhatComesAfterIt() {
+  // Said alone, it counts a moment later, without a pause.
+  var ear = ear()
+  ear.isWorking = true
+  #expect(ear.hear("stop", at: 1, ended: false) == [] && ear.hear("stop", at: 1.2, ended: false) == [])
+  #expect(ear.hear("stop", at: 1.32, ended: false) == [.stop] && ear.hear("stop", at: 1.6, ended: false) == [] && ear.hear("stop", at: 1.9, ended: true) == [])
+  // As the beginning of a sentence it ends nothing.
+  for text in ["stop watching the gate", "cancel my timer", "stop approving what chatgpt asks", "stop the music"] {
+    var other = ear
+    other.attend()
+    #expect(say(&other, text) == [.command(text, done: [])], "\(text)")
+  }
+  #expect(say(&ear, "stop everything") == [.halt] && say(&ear, "please stop") == [.stop])
+  // Said slowly, the first word already ended the request, and the rest still counts.
+  #expect(ear.hear("stop", at: 1, ended: false) + ear.hear("stop", at: 1.4, ended: false) + ear.hear("stop everything", at: 1.8, ended: false) + ear.hear("stop everything", at: 2.2, ended: true) == [.stop, .halt])
+}
+@Test func wordsForTheRunningRequest() {
+  // “Type my name there too” goes to the request and doesn't open a box.
+  var ear = ear()
+  ear.isBusy = true
+  ear.attend()
+  #expect(say(&ear, "type my name there too") == [.command("type my name there too", done: [])] && !ear.typing)
+  #expect(say(&ear, "and write a message that says see you soon") == [.command("and write a message that says see you soon", done: [])] && !ear.typing)
+  ear.isBusy = false
+  ear.attend()
+  #expect(say(&ear, "type my name there too").first == .write([], field: nil))
+}
+@Test func shortAnswersOnlyWhenTheyAreExpected() {
+  var ear = ear()
+  for text in ["no", "yeah", "okay"] { #expect(say(&ear, text).allSatisfy { if case .ignored = $0 { true } else if case .yes = $0 { true } else { false } }, "\(text)") }
+  ear.expected = ["no", "yeah", "okay", "hold on", "go on"]
+  for text in ["no", "yeah", "okay", "hold on", "go on"] { #expect(say(&ear, text) == [.command(text, done: [])], "\(text)") }
+}
+
 @Test func earlyStepsRunOnceAndMustStillMatch() throws {
   var ear = ear()
   let events = say(&ear, "open chrome and go to gmail")
@@ -663,4 +697,77 @@ private func ear() -> Ear {
     #expect(Dictation.trimmed(words, by: last?.words ?? 0).joined(separator: " ") == text, "\(said)")
   }
   #expect(try Router.route("write a prompt that says summarize my notes and send it") == [.write("summarize my notes", field: "prompt")])
+}
+/// With the mic on for a while, a sentence has to sound like one for Swoop.
+@Test func whatIsMeantForSwoop() {
+  for said in [
+    "Remind me in 20 minutes to check the oven", "At 5 open Zoom", "set a timer for ten minutes", "keep my Mac awake for two hours", "Approve what ChatGPT asks", "keep approving what my Mac asks", "take me there", "clear the queue",
+    "Reply to Maya that I’ll be there and send it", "Reply to Maya", "Text Maya that I’m running late", "Email Tom Reyes that the room changed", "message Anna about the tickets", "Walk me through it", "Reorganize this email", "Swoop, send it", "What are you doing?",
+  ] { #expect(Router.addressed(said), "\(said)") }
+  for said in [
+    "text me when you get home", "email me that later", "message me tomorrow", "reply when you can", "reply to him", "text her that we're late", "text my mom that we're late", "take me home", "keep the change", "set the table please", "clear the table", "remind him to call his mother", "remind me later",
+    "at five we have to leave", "in ten minutes we have to go", "stay awake", "don't go to sleep", "approve of what he does", "send it", "delete it", "delete the note about soup", "buy the blue notebook", "he said he will reply to Maya",
+  ] { #expect(!Router.addressed(said), "\(said)") }
+  for (said, rest) in [
+    ("Swoop, send it", "send it"), ("Hey Swoop, delete the note", "delete the note"), ("swoop go on", "go on"), ("Okay Swoop. Forget it", "Forget it"), ("Swoop: open Notes", "open Notes"), ("Swoop, is it raining?", "is it raining?"),
+  ] { #expect(Ear.called(said) == rest, "\(said)") }
+  for said in ["Swoop", "Swoop should be faster", "swoop is great", "Swoop can’t hear me", "Swoop's icon is blue", "swoop in on it", "I like Swoop, send it", "Swooping, going down", "open Swoop"] { #expect(Ear.called(said) == nil, "\(said)") }
+  var ear = Ear()
+  _ = say(&ear, "open Notes")
+  #expect(say(&ear, "send it to him later") == [.ignored("send it to him later")])
+  #expect(say(&ear, "Swoop, send it") == [.yes(.send)] && say(&ear, "Swoop, delete the note about soup") == [.command("delete the note about soup", done: [])])
+}
+
+/// A dictated prompt goes when the person is done with it, and never in the middle.
+@Test func aDictatedPromptGoesAtTheEnd() {
+  func dictate(_ lead: String, _ more: [String] = []) -> (Ear, [Heard]) {
+    var ear = Ear { _ in true }
+    var events = say(&ear, lead)
+    for one in more { events += say(&ear, one) }
+    return (ear, events)
+  }
+  let lead = "write a prompt that says make the button blue"
+  // The mic goes off after two pauses.
+  var (ear, events) = dictate(lead, ["and add a footer to it"])
+  #expect(!events.contains(.goes) && ear.hasPrompt)
+  #expect(ear.close() == [.doneTyping, .goes])
+  #expect(ear.close() == [] && !ear.typing)
+  // They say that they are done, or move on.
+  for end in ["done", "that's it", "end prompt"] {
+    #expect(dictate(lead, [end]).1.suffix(2) == [.doneTyping, .goes], "\(end)")
+  }
+  #expect(dictate(lead, ["add a footer done typing"]).1.suffix(2) == [.doneTyping, .goes])
+  // “Send it” still sends once.
+  #expect(dictate(lead, ["send it"]).1.suffix(2) == [.doneTyping, .yes(.send)])
+  // “Stop” is a brake.
+  for end in ["stop", "stop typing", "add a footer stop typing"] {
+    let all = dictate(lead, [end]).1
+    #expect(all.contains(.doneTyping) && !all.contains(.goes), "\(end)")
+  }
+  // A draft stays, whenever they say so, and those words aren't typed.
+  for (first, more) in [
+    ("draft a prompt that says make the button blue", []), (lead + " but don't send it yet", []), (lead, ["don't send it yet"]),
+    (lead, ["let me see it first"]), (lead, ["leave it as a draft"]), (lead, ["draft it"]), (lead, ["and add a footer but let me see it first"]),
+  ] {
+    (ear, events) = dictate(first, more)
+    #expect(ear.typing && !ear.hasPrompt, "\(first) \(more)")
+    #expect(ear.close() == [.doneTyping], "\(first) \(more)")
+  }
+  let typed = dictate(lead, ["don't send it yet"]).1.reduce(into: "") {
+    if case .text(let new) = $1 { $0 += new } else if case .fix(let count, let new) = $1 { $0 = $0.dropLast(count) + new }
+  }
+  #expect(!typed.lowercased().contains("send"), "\(typed)")
+  // Nothing was said for it yet, and other texts wait for “send it” as before.
+  (ear, _) = dictate("write a prompt")
+  #expect(ear.typing && ear.close() == [.doneTyping])
+  (ear, _) = dictate("write a message that says dinner is ready")
+  #expect(ear.typing && ear.close() == [.doneTyping])
+  // The next one starts over.
+  (ear, _) = dictate("draft a prompt that says make the button blue", ["done", "write a prompt that says add a footer"])
+  #expect(ear.close() == [.doneTyping, .goes])
+  // A box that Swoop opened for a prompt.
+  ear = Ear()
+  ear.startTyping(prompt: true)
+  _ = say(&ear, "make the button blue")
+  #expect(ear.close() == [.doneTyping, .goes])
 }

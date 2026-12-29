@@ -62,6 +62,9 @@ let preparing = Task.detached(priority: .userInitiated) {
   try await listener.begin(names: [])
   better.withLockUnchecked { $0 = listener }
 }
+/// Reads each sentence a second time, with a more accurate model.
+let careful = Careful(models, isNeeded: !speaksOnly)
+let resampler = Resampler()
 /// True once the large model listens. Waits a moment for it when nobody is talking yet.
 @MainActor func upgrade(within limit: Double = 0) async {
   guard ears is Small else { return }
@@ -95,19 +98,22 @@ while let line = readLine() {
       expected = request.names ?? expected
       try await ears.begin(names: expected)
       active = request.op == "begin"
+      careful.clear()
+      resampler.reset()
       await speaker.next()
       if request.who == true, Speaker.ready(models) { Task.detached { try? await speaker.warm() } }
       try emit(Reply(text: "ready", large: !(ears is Small)))
     case "chunk":
       guard active else { throw Failure.badRequest }
       let sound = try pcm(request.samples, rate: request.rate)
+      careful.hear(try resampler.convert(sound))
       await speaker.hear(sound)
       let heard = try await ears.hear(sound, quick: request.quick == true)
       try emit(Reply(text: heard.text, ended: heard.ended))
     case "next":
       // Hand over this utterance and keep listening.
       guard active else { throw Failure.badRequest }
-      let text = try await ears.next()
+      let text = await careful.words(try await ears.next(), names: expected, more: true)
       await speaker.next()
       let small = ears is Small
       await upgrade()
@@ -115,12 +121,13 @@ while let line = readLine() {
       try emit(Reply(text: text))
     case "cancel":
       active = false
+      careful.clear()
       await ears.reset()
       try emit(Reply(text: "ready"))
     case "finish":
       guard active else { throw Failure.badRequest }
       active = false
-      try emit(Reply(text: try await ears.finish()))
+      try emit(Reply(text: await careful.words(try await ears.finish(), names: expected, more: false)))
     case "voice":
       // Whose voice the sentence is that the next “next” or “finish” hands over.
       let found = Speaker.ready(models) ? try await speaker.tell() : nil

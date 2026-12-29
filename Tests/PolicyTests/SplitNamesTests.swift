@@ -59,3 +59,41 @@ private func dictated(_ text: String) -> String { SplitNames.mend(text, names: n
   let apps = ["Notes", "Hammerspoon", "Noctal", "Visual Studio Code", "Google Chrome", "Piano Tiles 2", "Spotify", "zoom.us", "Todo List"]
   #expect(vault.expected(apps: apps) { dictionary.contains($0) } == ["OpenClaw", "Noctal", "Hammerspoon", "Spotify"])
 }
+
+private func noctal(_ text: String, commanding: Bool = true) -> String { SplitNames.mend(text, names: names + ["Noctal"], commanding: commanding) }
+
+/// Each of these is what the Mac wrote down when somebody said “Noctal”.
+@Test func noctalIsHeardAsAName() {
+  for (heard, meant) in [
+    ("turn on noctil for two hours", "turn on Noctal for two hours"), ("Is Noctilon?", "Is Noctal on?"), ("Turn off Noctile.", "Turn off Noctal."), ("open noctall settings", "open Noctal settings"),
+    ("Build all of Noctilux's features into Swoop.", "Build all of Noctal's features into Swoop."), ("I like Knoctal and noctle.", "I like Noctal and Noctal."), ("Noctal is on.", "Noctal is on."),
+  ] {
+    #expect(noctal(heard) == meant, "\(heard)")
+    #expect(noctal(heard, commanding: false) == meant, "\(heard)")
+  }
+  for (heard, meant) in [
+    ("Turn on not tall for two hours.", "Turn on Noctal for two hours."), ("Turn off not all.", "Turn off Noctal."), ("Turn on Not Tool until 6 pm.", "Turn on Noctal until 6 pm."), ("turn nocturne off", "turn Noctal off"),
+    ("Turn off Knox Hall.", "Turn off Noctal."), ("Keep knock pull on until Claude is done.", "Keep Noctal on until Claude is done."), ("Keep Knoxalon until Claude is done.", "Keep Noctal on until Claude is done."),
+    ("Is nocturne still on?", "Is Noctal still on?"), ("Swoop, is not all on?", "Swoop, is Noctal on?"), ("Is Nog Tall on?", "Is Noctal on?"), ("Is knocked all on?", "Is Noctal on?"), ("How long will not all stay on?", "How long will Noctal stay on?"), ("How long will knocks all stay on?", "How long will Noctal stay on?"),
+    ("Open nocturne settings.", "Open Noctal settings."), ("Open nocturnal's usage", "Open Noctal's usage"), ("Open not all settings", "Open Noctal settings"), ("Open noxle.", "Open Noctal."), ("Show me nocturne", "Show me Noctal"),
+    ("Turn on nocturnal and open Claude.", "Turn on Noctal and open Claude."), ("Stop nocturnal", "Stop Noctal"), ("Quit knock tall.", "Quit Noctal."),
+  ] {
+    #expect(noctal(heard) == meant, "\(heard)")
+    #expect(noctal(heard, commanding: false) == heard, "\(heard)")
+    #expect(AwakeWish.namesNoctal(in: heard), "\(heard)")
+  }
+}
+@Test func otherWordsAreNotNoctal() {
+  for said in [
+    "Write about nocturnal animals.", "Owls are nocturnal.", "Play Nocturne by Chopin.", "Open Nocturne on Spotify.", "Open the nocturne I recorded.", "Turn off not all of them.", "Turn on not all, just the first one.",
+    "Is not all on the list?", "It is not all on me.", "The light is not all on.", "He is not tall.", "Not all heroes wear capes.", "I knocked on the door.", "Knock on wood.", "Turn off the notch.", "Stop knocking.",
+    "Open Knox Hall.", "Turn off notifications.", "Turn on night shift.", "The noctule is a bat.", "Noctilucent clouds are rare.", "I want a Leica Noctilux.", "The Noctilux lens is fast.", "The Noctilux-M is heavy.",
+    "Close not all windows.", "Open nothing.", "Turn on the nozzle.", "Keep not all of it on.", "How long will it not all stay on?", "Show me not all of them.", "Open all settings.", "No.",
+  ] {
+    #expect(noctal(said) == said, "\(said)")
+    #expect(noctal(said, commanding: false) == said, "\(said)")
+    #expect(!AwakeWish.namesNoctal(in: said), "\(said)")
+  }
+  // Somebody without Noctal among their words keeps theirs.
+  #expect(command("Turn off noctil.") == "Turn off noctil.")
+}

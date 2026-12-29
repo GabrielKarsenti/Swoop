@@ -28,6 +28,8 @@ public enum SwoopAction: Equatable, Sendable {
   case key(Key)
   /// A spot found by looking, with its description.
   case click(String)
+  /// Anything else a mouse does. The names are the ones that count: what is clicked, or where a drag lets go.
+  case mouse(MouseStep.Kind, [String])
   case pick([String])
   /// A project folder or note from Swoop's memory.
   case reveal(URL)
@@ -49,6 +51,7 @@ public enum SwoopAction: Equatable, Sendable {
     case .bookmark(let name): return "Open bookmark " + name
     case .key(let key): return "Press " + key.title
     case .click(let name): return "Click “" + name + "”"
+    case .mouse(let kind, let names): return MouseStep(kind, []).words(names)
     case .pick(let path): return "Choose " + (path.last ?? "")
     case .reveal(let url): return "Open " + url.deletingPathExtension().lastPathComponent
     case .send: return "Send"
@@ -130,15 +133,19 @@ public enum Rules {
   }
   public static func isStop(_ text: String) -> Bool {
     var words = normal(text).split(separator: " ").map(String.init)
-    for polite in ["please", "swoop", "ok", "okay"] {
-      while words.count > 1, words.first == polite { words.removeFirst() }
-      while words.count > 1, words.last == polite { words.removeLast() }
-    }
+    // “No, stop”, “wait, stop” and “stop, stop, stop” too.
+    while let first = words.first, words.count > 1, ["please", "swoop", "ok", "okay", "no", "wait", "hey", "whoa", "oh", "now"].contains(first) || first == "stop" && words[1] == "stop" { words.removeFirst() }
+    while let last = words.last, words.count > 1, ["please", "swoop", "ok", "okay", "now", "immediately"].contains(last) { words.removeLast() }
     return [
-      "stop", "cancel", "stop now", "never mind", "nevermind", "stop stop", "stop it", "stop that",
-      "cancel that", "cancel it", "stop the chat", "stop chatting", "end the chat", "stop this chat",
-      "stop this", "stop everything", "stop working", "abort",
-    ].contains(words.joined(separator: " "))
+      "stop", "cancel", "never mind", "nevermind", "stop it", "stop that",
+      "cancel that", "cancel it", "cancel this", "stop the chat", "stop chatting", "end the chat", "stop this chat",
+      "stop this", "stop working", "abort", "stop right there", "stop right", "stop there", "stop for now", "stop doing that", "stop doing this", "stop what you re doing",
+      "stop the task", "cancel the task", "stop this task", "cancel this task", "stop the request", "cancel the request", "stop this request", "cancel this request", "cancel my request", "stop the whole thing", "cancel the whole thing",
+    ].contains(words.joined(separator: " ")) || stopsAll(text)
+  }
+  /// “Stop everything”: not only the request, but also what Swoop keeps doing next to it.
+  public static func stopsAll(_ text: String) -> Bool {
+    normal(text).range(of: #"^(?:(?:please|swoop|ok|okay|no|wait|hey|now) )*(?:stop|cancel) (?:everything|it all|all of (?:it|that|this))(?: (?:now|please|swoop))*$"#, options: .regularExpression) != nil
   }
   public static func exact(_ text: String, _ controls: [Control]) -> Int? {
     var phrase = normal(text)
@@ -205,7 +212,7 @@ public enum Rules {
       let matches = controls.filter { $0.id == id }
       return matches.count == 1 && canPress(matches[0], in: bundle)
     case .answer, .guide, .insert, .browse, .menu, .restore, .focus, .dictate,
-      .bookmark, .key, .click, .pick, .reveal, .send:
+      .bookmark, .key, .click, .mouse, .pick, .reveal, .send:
       return false
     }
   }

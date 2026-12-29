@@ -1,0 +1,70 @@
+#!/bin/zsh
+# Use Noctal in a test copy of Swoop: its moon, the menu, its windows and Swoop's own page, the way a person would.
+# Then quit it with something on, end it the way an update does, and see whether the next one goes on with it.
+# Its windows show for a few minutes. It never changes how this Mac sleeps, and the settings are its own, in lab/noctal.
+#   Tools/lab/moon [bar|panel|menu|settings|phone|chats|usage|page|swoop|quit] [--skip-build] [--debug]
+set -euo pipefail
+cd "${0:A:h:h:h}"
+lab="$HOME/Library/Application Support/Swoop/lab"
+app="$lab/Swoop.app"
+running() { pgrep -f "^$app/Contents/MacOS/Swoop" >/dev/null; }
+if running; then echo 'Another test copy is open.' >&2; exit 1; fi
+identity=-
+[[ -s .local/signing-identity ]] && identity="$(<.local/signing-identity)"
+kind=release part=
+[[ " $* " == *' --debug '* ]] && kind=debug
+[[ $# -gt 0 && $1 != --* ]] && part=$1
+if [[ " $* " != *' --skip-build '* ]]; then
+  swift build -c $kind --scratch-path .build-lab -Xswiftc -DLAB --disable-automatic-resolution --product Swoop -j 8 2>&1 | grep -E 'error|Build' | tail -3
+fi
+clean() {
+  pkill -f "^$app/Contents/MacOS/Swoop" || true
+  rm -rf "$app" "$lab/noctal" "$lab/usage"
+  defaults delete local.swoop.assistant 'NSStatusItem Preferred Position insomnia.status.test' 2>/dev/null || true
+}
+rm -rf "$app" "$lab/notes" "$lab/noctal" "$lab/usage" "$lab/moon" "$lab/heard.txt"
+mkdir -p "$lab/notes"
+trap clean EXIT
+cp -R Resources/Memory "$lab/notes/Swoop Memory"
+# The usage page reads and writes a copy.
+usage="$HOME/Library/Application Support/AI Usage"
+if [[ -d $usage ]]; then cp -Rc "$usage" "$lab/usage"; else mkdir "$lab/usage"; fi
+ditto "$HOME/Applications/Swoop.app" "$app"
+install -m 755 .build-lab/$kind/Swoop "$app/Contents/MacOS/Swoop"
+cp Resources/Info.plist "$app/Contents/"
+rm -rf "$app/Contents/Resources/Noctal"
+cp -R Resources/Noctal "$app/Contents/Resources/Noctal"
+codesign --force --sign "$identity" "$app" 2>/dev/null
+
+bad=0
+# Starts it for these checks, waits for them and says how they went.
+try() {
+  rm -f "$lab/moon.txt"
+  open -g -n --env AI_USAGE_DATA_DIR="$lab/usage" "$app" --args --lab --moon ${1:-} --alone
+  for i in {1..1200}; do
+    grep -qE '^(PASSED|FAILED)' "$lab/moon.txt" 2>/dev/null && break
+    (( i < 20 )) || running || { echo 'WRONG  It stopped before the end'; break }
+    sleep 0.5
+  done
+  cat "$lab/moon.txt" || true
+  grep -q '^PASSED' "$lab/moon.txt" 2>/dev/null || bad=1
+}
+gone() {
+  for i in {1..50}; do running || { echo "ok     $1 (within $((i * 100)) ms)"; return; }; sleep 0.1; done
+  echo "WRONG  $1: it is still open"; bad=1
+  pkill -9 -f "^$app/Contents/MacOS/Swoop"; sleep 1
+}
+try $part
+gone 'Quit Swoop in the moon’s menu quits'
+if [[ -z $part || $part == quit ]]; then
+  echo '— after Quit Swoop'
+  [[ ! -e $lab/noctal/pretend-never-sleeps ]] && echo 'ok     The Mac may sleep while Swoop is gone' || { echo 'WRONG  The Mac still can’t sleep'; bad=1; }
+  try again
+  echo '— like an update'
+  pkill -f "^$app/Contents/MacOS/Swoop"
+  gone 'It makes room for the new one'
+  [[ -e $lab/noctal/pretend-never-sleeps ]] && echo 'ok     The Mac stays awake in between' || { echo 'WRONG  The Mac could sleep in between'; bad=1; }
+  try adopt
+  gone 'It quits'
+fi
+exit $bad

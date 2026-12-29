@@ -24,7 +24,7 @@ import Testing
   #expect(Move.parse("send") == .send(nil) && Move.parse("delete 7") == .delete(7))
   #expect(Move.parse("remember Words: Claude · also: klod") == .keep("Words", "Claude · also: klod"))
   for bad in [
-    "", "run rm -rf", "go http://x.com", "go file:///etc", "point 5000 1 x", "press Send",
+    "", "run", "improve", "go http://x.com", "go file:///etc", "point 5000 1 x", "press Send",
     "type hello", "key cmd+foo", "menu File", "shell ls",
   ] { #expect(Move.parse(bad) == nil, "\(bad)") }
 }
@@ -120,7 +120,9 @@ import Testing
   var ear = Ear()
   #expect(ear.hear("Yeah.", at: 1, ended: true) == [.ignored("Yeah.")])
   #expect(ear.hear("Send it.", at: 2, ended: true) == [.yes(.send)])
+  ear.attend()
   #expect(ear.hear("Yes, delete it.", at: 3, ended: true) == [.yes(.delete)])
+  ear.attend()
   #expect(ear.hear("Go ahead.", at: 3.5, ended: true) == [.yes(.act)])
   // While typing, “send it” on its own finishes and asks to send.
   ear.startTyping()
@@ -250,4 +252,68 @@ import Testing
   #expect(Thinking.further(["One", "One", "Two"]) == "One\nTwo")
   #expect(Thinking.further([]) == "")
   #expect(Thinking.further((0..<500).map { "Sentence number \($0)" }).count <= 4000)
+}
+
+/// An hour after a request, these are for somebody in the room.
+@Test func aYesInTheRoomIsNone() {
+  var ear = Ear()
+  // The first sentence after the mic went on has time.
+  ear.rest()
+  #expect(ear.hear("Open Zoom.", at: 1, ended: true) == [.command("Open Zoom.", done: [])])
+  let yes = ["Send it.", "Send that.", "Submit.", "Press enter.", "Delete it.", "Go ahead."]
+  for said in yes { #expect(ear.hear(said, at: 3600, ended: true) == [.ignored(said)], "\(said)") }
+  // Right after a request they count, and no longer once nothing followed.
+  ear.attend()
+  ear.rest()
+  for said in yes + ["Delete the note about soup."] { #expect(ear.hear(said, at: 3700, ended: true) == [.ignored(said)], "\(said)") }
+  ear.attend()
+  #expect(ear.hear("Send it.", at: 3800, ended: true) == [.yes(.send)])
+  // What Swoop wrote and still waits, and what is running.
+  ear.hasDraft = true
+  #expect(ear.hear("Send it.", at: 3900, ended: true) == [.yes(.send)] && ear.hear("Delete it.", at: 3901, ended: true) == [.ignored("Delete it.")])
+  ear.hasDraft = false
+  ear.isWorking = true
+  #expect(ear.hear("Send it.", at: 4000, ended: true) == [.yes(.send)])
+  ear.isWorking = false
+  ear.rest()
+  #expect(ear.hear("Swoop, send it.", at: 4100, ended: true) != [.ignored("Swoop, send it.")])
+  for said in ["In Terminal, run git status.", "Chat with support here and get me a refund.", "My last name is spelled K-O-R-S-E-N-D-I.", "Ask me before each step.", "Only listen to my voice."] {
+    ear.rest()
+    #expect(ear.hear(said, at: 4200, ended: true) != [.ignored(said)], "\(said)")
+  }
+}
+
+@Test func shiftReturnStartsALineAndNeverSends() {
+  let key = Key("shift+return")
+  #expect(key?.care(inField: true, searching: false, lines: true) == .free)
+  // Where it isn't known to start a line, it still counts as Return.
+  #expect(key?.care(inField: true, searching: false) == .send && key?.care(inField: false, searching: false) == .send)
+  for other in ["return", "cmd+return", "cmd+shift+return", "ctrl+return"] {
+    #expect(Key(other)?.care(inField: true, searching: false, lines: true) == .send, "\(other)")
+  }
+}
+
+@Test func writtenLineBreaksBecomeRealOnes() {
+  #expect(ActionPolicy.broken(#"Do these:\n\n- One\n- Two"#) == "Do these:\n\n- One\n- Two")
+  // With real line breaks around it, or in quotes or code, it is meant as it is.
+  for same in ["One\n\\n is a line break", #"print("a\nb")"#, #"Split it at `\n` please"#, #"C:\new\notes"#, #"a\\nb"#, "plain"] {
+    #expect(ActionPolicy.broken(same) == same, "\(same)")
+  }
+  guard case .type(let text, _)? = Plan(#"{"do":["type here: A:\n\n- One\n- Two","send"]}"#)?.moves.first else { return #expect(Bool(false)) }
+  #expect(text == "A:\n\n- One\n- Two")
+}
+
+@Test func listsGoOnWithShiftReturn() {
+  func after(_ text: String, at place: Int? = nil) -> String {
+    let edit = ListLine.broken(text, at: NSRange(location: place ?? (text as NSString).length, length: 0))
+    return (text as NSString).replacingCharacters(in: edit.range, with: edit.text)
+  }
+  #expect(after("Buy milk") == "Buy milk\n")
+  #expect(after("To do:\n- Milk") == "To do:\n- Milk\n- ")
+  #expect(after("To do:\n- Milk\n- ") == "To do:\n- Milk\n")
+  #expect(after("9. Nine") == "9. Nine\n10. " && after("  2) Two") == "  2) Two\n  3) ")
+  #expect(after("- [x] Done") == "- [x] Done\n- [ ] ")
+  // In the middle of a line the rest moves down, and a number or a dash in a sentence is no list.
+  #expect(after("- Milk eggs", at: 6) == "- Milk\n-  eggs")
+  #expect(after("2026 was good") == "2026 was good\n" && after("-5 degrees") == "-5 degrees\n" && after("- Milk", at: 0) == "\n- Milk")
 }

@@ -68,7 +68,7 @@ public enum Sites {
     "google inbox": "gmail inbox", "gmail email": "gmail inbox", "gmail emails": "gmail inbox",
     "g mail inbox": "gmail inbox", "you tube": "youtube", "git hub": "github",
     "outlook mail": "outlook", "outlook email": "outlook", "outlook emails": "outlook",
-    "outlook inbox": "outlook", "one drive": "onedrive", "chat gpt": "chatgpt", "what s app": "whatsapp",
+    "outlook inbox": "outlook", "one drive": "onedrive", "chat gpt": "chatgpt", "claude dot ai": "claude", "chatgpt dot com": "chatgpt", "what s app": "whatsapp",
   ]
   private static let browsers = [
     "chrome": "com.google.Chrome", "google chrome": "com.google.Chrome",
@@ -97,8 +97,26 @@ public enum Sites {
     return words.joined(separator: " ")
   }
 
+  /// Claude, ChatGPT and Codex are apps on this Mac, however they are asked for: “Claude”, “the ChatGPT app
+  /// on my desktop”. Nil for anything else, and for their websites: “the Claude website”, “Claude in Chrome”.
+  public static func assistant(_ raw: String) -> String? {
+    let phrase = Rules.normal(raw)
+    guard let found = helper.firstMatch(in: phrase, range: NSRange(phrase.startIndex..., in: phrase)),
+      let name = Range(found.range(at: 1), in: phrase)
+    else { return nil }
+    return ["claude": "Claude", "codex": "Codex"][String(phrase[name])] ?? "ChatGPT"
+  }
+  private static let helper = try! NSRegularExpression(
+    pattern: "^(?:(?:my|the|up) )*(claude|codex|chatgpt|chat gpt)(?: (?:desktop|mac))?(?: (?:app|application|window))?"
+      + "(?: (?:on|in|from) (?:(?:my|the|this) )?(?:desktop|mac|macbook|computer|laptop))?(?: (?:for me|please|right now|now|again))*$")
+  /// “The Claude website” and “ChatGPT online” are pages, even with the app installed.
+  public static func isPage(_ raw: String) -> Bool {
+    Rules.normal(raw).range(of: online, options: .regularExpression) != nil && find(raw) != nil
+  }
+  private static let online = " (?:website|web ?site|site|web ?page|homepage|web app|web version|on the web|online)$"
+
   public static func find(_ raw: String) -> (url: URL, browser: String?)? {
-    var phrase = name(raw)
+    var phrase = name(Rules.normal(raw).replacingOccurrences(of: online, with: "", options: .regularExpression))
     var browser: String?
     // “Outlook in my Google Chrome”, “Gmail on the Chrome browser”.
     if let found = place.firstMatch(in: phrase, range: NSRange(phrase.startIndex..., in: phrase)),

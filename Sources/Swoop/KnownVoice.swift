@@ -39,9 +39,9 @@ final class KnownVoice {
   }
   /// Where it stands, for the settings.
   var story: String {
-    guard voice.learned > 0 else { return "Not learned yet. Hold Fn and talk as usual, and Swoop learns it." }
+    guard voice.learned > 0 else { return "Not learned yet. Hold Control and Option and talk to Swoop, and it learns it." }
     guard voice.isReady else {
-      return "Learning it: \(Int(voice.learned)) of \(Int(OwnVoice.enough)) seconds. Hold Fn and talk as usual."
+      return "Learning it: \(Int(voice.learned)) of \(Int(OwnVoice.enough)) seconds. Hold Control and Option and talk to Swoop."
     }
     return "Learned. It stays on this Mac, and Swoop keeps up as your voice changes."
   }

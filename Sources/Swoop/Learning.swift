@@ -80,10 +80,10 @@ struct Earlier {
 
 @MainActor
 extension Session {
-  /// Every model request carries the user's lessons.
+  /// Every model request carries the user's lessons, except those of another app.
   func think(_ request: Request) async throws -> Reply {
     var request = request
-    request.lessons = notebook.lessons.context
+    request.lessons = visit == nil ? notebook.lessons.context : nil
     return try await model.call(request)
   }
 
@@ -92,8 +92,7 @@ extension Session {
     let apps = await Task.detached { AppInventory.installed() }.value
     let vault = mind.vault
     return { name in
-      !AppChoice.matching(name, in: apps).isEmpty
-        || !AppChoice.matching(Sites.name(name), in: apps).isEmpty || Sites.find(name) != nil
+      !AppChoice.asked(name, in: apps).isEmpty || Sites.find(name) != nil
         || vault.note(named: name)?.bundle != nil || vault.project(name) != nil
     }
   }

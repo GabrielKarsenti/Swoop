@@ -26,7 +26,7 @@ extension AppDelegate {
       "hotkeys": hotkeys.available, "hidden": !panel.isVisible,
       "autoApprove": session.autoApprove, "access": Access.switches.filter { session.reach.contains($0.access) }.map(\.title),
       "menu": item.isVisible, "tooltip": item.button?.toolTip != nil,
-      "claude": Brain.tool != nil, "memoryNotes": session.mind.vault.notes.count,
+      "claude": ClaudeEngine.tool != nil, "memoryNotes": session.mind.vault.notes.count,
       "memoryFolder": session.mind.folder.path,
     ]
     try? JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .sortedKeys])
@@ -40,6 +40,8 @@ extension AppDelegate {
       "hidden=\(!panel.isVisible) menu=\(item.isVisible) tooltip=\(item.button?.toolTip ?? "none")")
     guard hidden else { return false }
     panel.alphaValue = 0
+    if CommandLine.arguments.contains("--closing") { return await checkClosing() }
+    if CommandLine.arguments.contains("--asking") { return await checkAsking() }
     panel.animationBehavior = .none
     // The same for everyone, whatever this person chose. Nothing is saved.
     Access.use([])
@@ -133,7 +135,7 @@ extension AppDelegate {
     pill.microphone.performClick(nil)
     guard micClicks == 1 else { return false }
     print("menu=pass microphoneButton=pass")
-    // Put somewhere else, it opens there next time, for typing and for dictation.
+    // Put somewhere else, it opens there next time, also for what it says by itself.
     let initial = panel.frame.origin
     let moved = NSPoint(x: area.minX + 90, y: area.maxY - 200)
     pull(CGSize(width: moved.x - initial.x, height: moved.y - initial.y))
@@ -148,27 +150,15 @@ extension AppDelegate {
     }
     let middle = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
     hide()
-    pill.forcedWords = false
-    session.flow = FlowState()
-    showFlow(true)
+    present()
     await settle()
-    guard panel.frame.size == PillLayout.wave, hypot(panel.frame.midX - middle.x, panel.frame.midY - middle.y) < 2 else {
-      print("The wave is at \(panel.frame), not around \(middle)")
+    guard hypot(panel.frame.midX - middle.x, panel.frame.midY - middle.y) < 2, !panel.isKeyWindow else {
+      print("It came up at \(panel.frame), not around \(middle)")
       return false
     }
-    // The wave can be moved too.
-    pull(CGSize(width: area.maxX - 300 - panel.frame.minX, height: area.midY + 60 - panel.frame.minY))
-    let wave = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
-    try? await Task.sleep(for: .milliseconds(260))
-    session.flow = nil
-    showFlow(false)
-    pill.forcedWords = nil
+    hide()
     guard press(kVK_ANSI_S, flags: right) else { return false }
     await settle()
-    guard panel.frame.size == PillLayout.size, hypot(panel.frame.midX - wave.x, panel.frame.midY - wave.y) < 2 else {
-      print("The box is at \(panel.frame), not where the wave was, \(wave)")
-      return false
-    }
     resetSpot()
     guard abs(panel.frame.minX - initial.x) < 1, abs(panel.frame.minY - initial.y) < 1 else { return false }
     voice = 0
@@ -178,6 +168,11 @@ extension AppDelegate {
       return false
     }
     print("dragAnywhere=pass clicksStayClicks=pass answerComesAlong=pass")
+    guard await checkClosing() else {
+      print("Pressing the buttons failed")
+      return false
+    }
+    print("realPresses=pass topClosesAnswer=pass bottomHidesAll=pass")
     show()
     await settle()
     voice = 0
@@ -257,21 +252,26 @@ extension AppDelegate {
       return false
     }
     print("answerBox=pass")
+    guard await checkAsking() else {
+      print("The buttons for a step that waits failed")
+      return false
+    }
+    print("asking=pass")
     guard await checkNotices() else {
       print("Notices failed")
       return false
     }
     print("noticesLeave=pass answersStay=pass closeButton=pass ownSettings=pass")
-    guard await checkFn() else {
-      print("Fn dictation failed")
+    guard await checkControl() else {
+      print("Control failed")
       return false
     }
-    print("fnHold=pass fnTwice=pass fnShortcuts=pass typeAndTalk=pass bottomBar=pass")
+    print("controlTwice=pass controlHold=pass controlShortcuts=pass fnLeftAlone=pass leavesWhileWorking=pass")
     guard await checkKeys() else {
       print("Keystroke learning failed")
       return false
     }
-    print("fnControl=pass typedKeys=pass passwordPrompts=pass")
+    print("typedKeys=pass passwordPrompts=pass")
     guard await checkTyping() else {
       print("Typing while working failed")
       return false
@@ -370,6 +370,114 @@ extension AppDelegate {
     await settle()
     return panel.frame.origin == still
   }
+  /// Presses the buttons the way a hand does: through the window's own events, while the mouse may
+  /// slip a little before it lets go. `performClick` alone once hid that no press arrived.
+  /// `byHand` makes it look like the person's own, which carries no process ID.
+  private func click(_ button: NSButton, slip: CGFloat, byHand: Bool = false) async {
+    guard let window = button.window else { return }
+    let spot = window.convertPoint(toScreen: button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil))
+    func post(_ kind: NSEvent.EventType, _ share: CGFloat) {
+      let place = window.convertPoint(fromScreen: NSPoint(x: spot.x + slip * share, y: spot.y))
+      var event = NSEvent.mouseEvent(
+        with: kind, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+      if byHand, let copy = event?.cgEvent?.copy() {
+        copy.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+        event = NSEvent(cgEvent: copy)
+      }
+      if let event { NSApp.postEvent(event, atStart: false) }
+    }
+    post(.leftMouseDown, 0)
+    for i in 1...3 {
+      try? await Task.sleep(for: .milliseconds(10))
+      post(.leftMouseDragged, CGFloat(i) / 3)
+    }
+    try? await Task.sleep(for: .milliseconds(10))
+    post(.leftMouseUp, 1)
+    try? await Task.sleep(for: .milliseconds(260))
+  }
+  /// The buttons that close things, in every state.
+  private func checkClosing() async -> Bool {
+    func settle(_ ms: Int = 80) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    let normal = noticeTime
+    noticeTime = 60
+    defer {
+      noticeTime = normal
+      hide()
+      resetSpot()
+    }
+    enum State: CaseIterable { case answered, typing, key, asking, failed, busy, hosted }
+    let request = "Open my other profile and go to the site I had open there, then put on the game I was watching before"
+    let answer = String(repeating: "A fixture sentence for the box that needs a few lines. ", count: 5)
+    func open(_ state: State) async {
+      hide()
+      if state == .hosted {
+        host()
+        showHosted()
+      } else {
+        show()
+      }
+      pill.endEditing()
+      if state == .answered {
+        // As after a click somewhere else: the keyboard is with another app.
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+      }
+      session.prompt = request
+      session.answered = state != .failed
+      session.failed = state == .failed
+      session.status = answer
+      // A new request has cleared the last answer by the time a step waits.
+      if state != .failed, state != .asking { session.result = answer }
+      if state == .busy { session.busy = true }
+      if state == .asking { session.proposal = Proposal(action: .open("com.apple.finder"), state: nil, title: "Open Finder") }
+      if state == .typing { pill.beginEditing() }
+      pill.sync()
+      await settle()
+    }
+    for state in State.allCases {
+      for slip in [0.0, 7] {
+        await open(state)
+        guard panel.isVisible else { return false }
+        if answerBox.panel.isVisible {
+          await click(answerBox.closeButton, slip: slip)
+          guard !answerBox.panel.isVisible, panel.isVisible, session.result.isEmpty, session.proposal == nil else {
+            print("\(state), \(Int(slip)) points: the answer’s button left box \(panel.isVisible), answer \(answerBox.panel.isVisible)")
+            return false
+          }
+          await open(state)
+        } else if state != .failed {
+          print("\(state): there was no answer to close")
+          return false
+        }
+        await click(pill.closeButton, slip: slip)
+        guard !panel.isVisible, !answerBox.panel.isVisible, session.result.isEmpty, !session.busy, session.proposal == nil else {
+          print("\(state), \(Int(slip)) points: the box’s button left box \(panel.isVisible), answer \(answerBox.panel.isVisible)")
+          return false
+        }
+      }
+    }
+    // The other buttons work the same way.
+    show()
+    let voice = pill.onVoice
+    var presses = 0
+    pill.onVoice = { presses += 1 }
+    await click(pill.microphone, slip: 4)
+    pill.onVoice = voice
+    guard presses == 1 else {
+      print("The microphone’s button was pressed \(presses) times")
+      return false
+    }
+    // Farther than a slip, and the box moves instead.
+    await open(.answered)
+    let before = panel.frame.minX
+    await click(pill.closeButton, slip: 60)
+    guard panel.isVisible, abs(panel.frame.minX - before - 60) < 2 else {
+      print("Dragged by its button, the box went from \(before) to \(panel.frame.minX)")
+      return false
+    }
+    return true
+  }
   /// Reports leave by themselves, and what is for reading stays until it is closed.
   private func checkNotices() async -> Bool {
     func settle(_ ms: Int = 60) async { try? await Task.sleep(for: .milliseconds(ms)) }
@@ -412,13 +520,13 @@ extension AppDelegate {
         return false
       }
     }
-    // The close button sits in the top left corner. It takes the box along, unless that is in use.
+    // The close button sits in the top left corner. The box stays, with a button of its own.
     let button = answerBox.closeButton
     guard button.frame.maxX < 34, button.frame.midY > answerBox.surface.bounds.height - 30, !button.isHidden else { return false }
     button.performClick(nil)
     await settle()
-    guard !answerBox.panel.isVisible, !panel.isVisible, session.result.isEmpty else {
-      print("The answer didn’t close")
+    guard !answerBox.panel.isVisible, panel.isVisible, session.result.isEmpty else {
+      print("The answer didn’t close by itself")
       return false
     }
     await open("- Milk\n- Eggs", answered: true, typing: true)
@@ -432,27 +540,28 @@ extension AppDelegate {
     }
     // An alarm waits for the person.
     hide()
-    explainFlow()
+    present()
     session.announce("Done with the oven.")
     await settle(500)
     guard panel.isVisible, session.result == "Done with the oven." else { return false }
     // Every name Claude may use belongs to a real switch, and asking flips it.
-    let ids = Set(settings.map(\.id))
+    // Unlocking and other apps' requests have no name on purpose, so only the person can turn them on. Two more are only in the window.
+    let ids = Set(settings.map(\.id)).subtracting(["unlock", "ask", "trust", "shared", "barWords"])
     guard ids == Set(OwnSetting.allCases.map(\.rawValue)) else {
       print("Switches without a name: \(ids.symmetricDifference(OwnSetting.allCases.map(\.rawValue)))")
       return false
     }
-    let words = session.showsWords
-    defer { session.showsWords = words }
+    let words = session.polishes
+    defer { session.polishes = words }
     hide()
     show()
-    session.enter("turn \(words ? "off" : "on") show my words while I dictate")
-    for _ in 0..<40 where session.showsWords == words { await settle(50) }
-    guard session.showsWords != words, session.result.contains("Show my words") else {
+    session.enter("turn \(words ? "off" : "on") clean up what I say to type")
+    for _ in 0..<40 where session.polishes == words { await settle(50) }
+    guard session.polishes != words, session.result.contains("Clean up what I say") else {
       print("Asking didn’t change the switch · \(session.status) · \(session.result)")
       return false
     }
-    return change(.words, to: !words).contains("already")
+    return change(.polish, to: !words).contains("already")
   }
 
   /// Drive the real pill and box with fixture text. No model runs.
@@ -529,6 +638,114 @@ extension AppDelegate {
     return shown && !box.panel.isVisible && box.message.isEmpty
   }
 
+  /// The buttons under a step that waits for a yes. Nothing is ever approved for real.
+  private func checkAsking() async -> Bool {
+    let box = answerBox
+    let answer = box.onAnswer
+    box.panel.alphaValue = 0
+    defer {
+      box.panel.alphaValue = 1
+      box.onAnswer = answer
+      session.visit = nil
+      hide()
+    }
+    func settle(_ time: Int = 60) async { try? await Task.sleep(for: .milliseconds(time)) }
+    func ask(_ yes: Assent?, _ details: String) async -> Proposal {
+      let request = Proposal(action: .open("com.apple.finder"), state: nil, title: "Open Finder", details: details, yes: yes)
+      session.proposal = request
+      pill.sync()
+      await settle()
+      return request
+    }
+    var pressed = [String]()
+    box.onAnswer = { pressed.append($0.id.uuidString + " \($1)") }
+    let long = String(repeating: "A line of a message that waits to be sent.\n", count: 60)
+    show()
+    pill.endEditing()
+    for (yes, label) in [(nil, "Do It"), (.act, "Do It"), (.send, "Send"), (.delete, "Delete"), (.pay, "Pay")] as [(Assent?, String)] {
+      for details in ["", "Made-up details.", long] {
+        pressed = []
+        let request = await ask(yes, details)
+        let scroll = box.surface.subviews.compactMap { $0 as? NSScrollView }.first
+        let words = scroll?.frame ?? .infinite
+        let buttons = [box.yesButton, box.noButton]
+        guard box.panel.isVisible, box.request?.id == request.id, box.yesButton.title == label, box.noButton.title == "Cancel",
+          box.message.hasPrefix("Open Finder"), details.isEmpty || box.message.contains(details),
+          buttons.allSatisfy({ !$0.isHidden && box.surface.bounds.contains($0.frame) && !$0.frame.intersects(words) }),
+          !box.yesButton.frame.intersects(box.noButton.frame), words.height > 24,
+          let scroll, let text = scroll.documentView, abs(text.frame.width - scroll.contentSize.width) < 1,
+          box.panel.frame.height <= PillLayout.answerLimit
+        else {
+          print("\(label): the box is \(box.panel.frame.size) with words \(words) and buttons \(buttons.map(\.frame))")
+          return false
+        }
+        // The same step again in a moment, and then a click that was already on its way.
+        let next = await ask(yes, details)
+        box.yesButton.performClick(nil)
+        guard pressed.isEmpty else {
+          print("\(label) was pressed before it could be read")
+          return false
+        }
+        await settle(450)
+        box.yesButton.performClick(nil)
+        box.noButton.performClick(nil)
+        guard pressed == [next.id.uuidString + " true", next.id.uuidString + " false"] else {
+          print("\(label) gave \(pressed)")
+          return false
+        }
+      }
+    }
+    // The person's own click is known as one after it went through the window, and an app's isn't.
+    box.onAnswer = { pressed.append("\($1) \(Self.isByHand(NSApp.currentEvent))") }
+    for (slip, byHand) in [(0.0, true), (7, true), (0, false), (7, false)] {
+      _ = await ask(.act, "")
+      await settle(450)
+      pressed = []
+      await click(box.yesButton, slip: slip, byHand: byHand)
+      await click(box.noButton, slip: slip, byHand: byHand)
+      guard pressed == ["true \(byHand)", "false \(byHand)"] else {
+        print("Clicked with \(Int(slip)) points of slip, by hand \(byHand), the buttons gave \(pressed)")
+        return false
+      }
+    }
+    // No means no, and an old button does nothing to a new step.
+    box.onAnswer = answer
+    let old = await ask(.act, "")
+    let new = await ask(.act, "")
+    decide(old, true)
+    guard session.proposal?.id == new.id else { return false }
+    box.noButton.performClick(nil)
+    await settle()
+    guard session.proposal == nil, !session.busy, box.yesButton.isHidden || !box.panel.isVisible else {
+      print("Cancel didn’t end the step")
+      return false
+    }
+    // Another app asked for it, and then its click comes.
+    func made(_ sender: Int64, after wait: Double = 0) -> NSEvent? {
+      let event = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: .zero, mouseButton: .left)
+      event?.setIntegerValueField(.eventSourceUnixProcessID, value: sender)
+      event?.timestamp = UInt64((ProcessInfo.processInfo.systemUptime - wait) * 1e9)
+      return event.flatMap { NSEvent(cgEvent: $0) }
+    }
+    guard Self.isByHand(made(0)), !Self.isByHand(made(4321)), !Self.isByHand(made(0, after: 5)), !Self.isByHand(nil) else {
+      print("A person’s click and an app’s click look the same: \(Self.isByHand(made(0))) \(Self.isByHand(made(4321))) \(Self.isByHand(made(0, after: 5)))")
+      return false
+    }
+    session.visit = Visit(name: "Claude")
+    let asked = await ask(.act, "")
+    await settle(450)
+    guard box.message.hasPrefix("Claude asked for this: Open Finder") else { return false }
+    box.yesButton.performClick(nil)
+    await settle()
+    guard session.proposal?.id == asked.id, !session.busy else {
+      print("An app could say yes to its own step")
+      return false
+    }
+    session.visit = nil
+    session.stop()
+    return session.proposal == nil
+  }
+
   /// Pictures on a clipboard of its own, so the user's stays as it is.
   private func checkPaste() async -> Bool {
     func settle() async { try? await Task.sleep(for: .milliseconds(60)) }
@@ -578,16 +795,13 @@ extension AppDelegate {
     return true
   }
 
-  /// Fn with Control, and which keys reach the part that learns from typing.
+  /// Which keys reach the part that learns from typing.
   private func checkKeys() async -> Bool {
     func settle() async { try? await Task.sleep(for: .milliseconds(60)) }
-    let saved = (hotkeys.onFlow, hotkeys.usesFn, hotkeys.onKey, hotkeys.learnsKeys)
-    defer { (hotkeys.onFlow, hotkeys.usesFn, hotkeys.onKey, hotkeys.learnsKeys) = saved }
-    var actions = [TalkKeys.Action]()
+    let saved = (hotkeys.onKey, hotkeys.learnsKeys)
+    defer { (hotkeys.onKey, hotkeys.learnsKeys) = saved }
     var heard = [String]()
     var learns = false
-    hotkeys.onFlow = { actions.append($0) }
-    hotkeys.usesFn = { true }
     hotkeys.onKey = { heard.append($0.characters ?? "") }
     hotkeys.learnsKeys = { learns }
     func send(_ type: CGEventType, _ code: Int, _ flags: CGEventFlags = [], from app: Int64 = 0, again: Int64 = 0) {
@@ -597,14 +811,6 @@ extension AppDelegate {
       event.setIntegerValueField(.eventSourceUnixProcessID, value: app)
       event.setIntegerValueField(.keyboardEventAutorepeat, value: again)
       _ = hotkeys.handleGlobal(type, event)
-    }
-    send(.flagsChanged, kVK_Function, [.maskSecondaryFn, .maskControl])
-    try? await Task.sleep(for: .milliseconds(450))
-    send(.flagsChanged, kVK_Function)
-    await settle()
-    guard actions.contains(.command), actions.last == .finish else {
-      print("Fn with Control gave \(actions)")
-      return false
     }
     // Off means off. On, only real presses count: no releases, repeats or text from another app.
     send(.keyDown, kVK_ANSI_K)
@@ -626,265 +832,217 @@ extension AppDelegate {
     return asks.allSatisfy(Desktop.asksPassword) && !fine.contains(where: Desktop.asksPassword)
   }
 
-  /// Fn through the real key handler, without the mic.
-  private func checkFn() async -> Bool {
+  /// A call's microphone, with the echo cancellation. Nothing is kept, understood or played.
+  func checkCall() async -> Bool {
+    let lock = NSLock()
+    nonisolated(unsafe) var pieces = 0, samples = 0, peak: Float = 0, trouble = "", first: Double?
+    let start = ProcessInfo.processInfo.systemUptime
+    let sound = CallSound(prefersMac: session.macMic) { part in
+      lock.withLock {
+        if first == nil { first = ProcessInfo.processInfo.systemUptime - start }
+        (pieces, samples) = (pieces + 1, samples + part.count)
+        peak = max(peak, part.map(abs).max() ?? 0)
+      }
+    } onTrouble: { text in lock.withLock { trouble = text } }
+    sound.start()
+    try? await Task.sleep(for: .seconds(5))
+    sound.stop()
+    try? await Task.sleep(for: .milliseconds(500))
+    let after = lock.withLock { pieces }
+    try? await Task.sleep(for: .milliseconds(500))
+    print("Headphones: \(Microphone.hasHeadphones), own microphone: \(Microphone.macMic != nil)")
+    return lock.withLock {
+      let ended = pieces == after
+      print(
+        String(format: "Call: first sound after %.0f ms, %.1f s of sound, peak %.4f, ", (first ?? 0) * 1000, Double(samples) / Sound.microphoneRate, peak)
+          + (ended ? "silent once stopped" : "STILL ON") + (trouble.isEmpty ? "" : ". " + trouble))
+      return ended && trouble.isEmpty && Double(samples) / Sound.microphoneRate > 2.5 && peak > 0
+    }
+  }
+
+  /// How long the real microphone takes from the key to the first sound. Nothing is kept or understood.
+  func checkMicrophone() async -> Bool {
+    let microphone = Microphone()
+    var ok = true
+    for round in 1...5 {
+      let start = ProcessInfo.processInfo.systemUptime
+      func ms() -> Double { (ProcessInfo.processInfo.systemUptime - start) * 1000 }
+      guard let stream = try? microphone.start() else { print("Allow Microphone for Swoop."); return false }
+      let returned = ms()
+      let guardian = Task {
+        try? await Task.sleep(for: .seconds(3))
+        if !Task.isCancelled { microphone.stop() }
+      }
+      var first: Double?
+      for await _ in stream {
+        first = ms()
+        break
+      }
+      guardian.cancel()
+      microphone.stop()
+      print(String(format: "Round %d: the key waited %.0f ms, first piece of sound after ", round, returned) + (first.map { String(format: "%.0f ms", $0) } ?? "nothing"))
+      ok = ok && returned < 50 && (first ?? 9999) < 600
+      try? await Task.sleep(for: .milliseconds(300))
+    }
+    return ok
+  }
+
+  /// Control through the real key handler, with the app's own clock and without the mic.
+  private func checkControl() async -> Bool {
     func settle(_ ms: Int = 60) async { try? await Task.sleep(for: .milliseconds(ms)) }
-    let act = hotkeys.onFlow
-    let allowed = hotkeys.usesFn
+    let (act, pressed) = (hotkeys.onControl, hotkeys.isPressed)
+    var isHeld = true
+    hotkeys.isPressed = { isHeld }
     defer {
-      hotkeys.onFlow = act
-      hotkeys.usesFn = allowed
+      (hotkeys.onControl, hotkeys.isPressed) = (act, pressed)
+      hotkeys.forgetControl()
       hide()
     }
     var actions = [TalkKeys.Action]()
-    hotkeys.onFlow = { actions.append($0) }
-    func fn(_ down: Bool, _ more: CGEventFlags = []) -> Bool {
-      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Function), keyDown: down) else { return false }
-      event.type = .flagsChanged
-      event.flags = down ? more.union(.maskSecondaryFn) : more
-      return hotkeys.handleGlobal(.flagsChanged, event)
+    var passed = true
+    hotkeys.onControl = { [weak self] action in
+      actions.append(action)
+      self?.act(action)
     }
-    func key(_ code: Int, _ down: Bool = true) -> Bool {
-      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down) else { return false }
-      event.flags = []
-      event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
-      return hotkeys.handleGlobal(down ? .keyDown : .keyUp, event)
+    func send(_ type: CGEventType, _ code: Int, _ flags: CGEventFlags = [], from app: Int64 = 0) -> Bool {
+      guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: type != .keyUp) else { return false }
+      event.type = type
+      event.flags = flags
+      event.setIntegerValueField(.eventSourceUnixProcessID, value: app)
+      return hotkeys.handleGlobal(type, event)
     }
-    // While another app owns the key, Swoop leaves it alone.
-    hotkeys.usesFn = { false }
-    guard !fn(true), !fn(false), !key(179) else {
-      print("Fn step 1")
-      return false
+    // The app in front always gets its Control key.
+    func control(_ down: Bool, _ more: CGEventFlags = []) {
+      if send(.flagsChanged, kVK_Control, down ? more.union(.maskControl) : more) { passed = false }
     }
-    await settle()
-    guard actions.isEmpty else {
-      print("Fn step 2")
-      return false
+    func option(_ down: Bool, _ more: CGEventFlags = .maskControl) {
+      if send(.flagsChanged, kVK_Option, down ? more.union(.maskAlternate) : more) { passed = false }
     }
-    hotkeys.usesFn = { true }
-    // Hold.
-    guard fn(true) else {
-      print("Fn step 3")
-      return false
-    }
-    await settle(450)
-    guard fn(false) else {
-      print("Fn step 4")
-      return false
-    }
-    await settle()
-    guard actions == [.start, .finish] else {
-      print("Hold gave \(actions)")
-      return false
-    }
-    // Tap twice, other keys in between, then once more.
-    actions = []
-    guard fn(true), fn(false), fn(true), fn(false), !key(kVK_ANSI_A), key(179) else {
-      print("Fn step 5")
-      return false
-    }
-    await settle(600)
-    guard actions == [.start, .lock], fn(true), fn(false) else {
-      print("Two taps gave \(actions)")
-      return false
-    }
-    await settle()
-    guard actions == [.start, .lock, .finish] else {
-      print("The last tap gave \(actions)")
-      return false
-    }
-    // A third quick tap throws it away, and Space while Fn is held goes on without the key.
-    actions = []
-    guard fn(true), fn(false), fn(true), fn(false), fn(true), fn(false) else { return false }
-    await settle()
-    guard actions == [.start, .lock, .cancel] else {
-      print("Three quick taps gave \(actions)")
-      return false
-    }
-    actions = []
-    guard fn(true), key(kVK_Space), key(kVK_Space), key(kVK_Space, false), fn(false) else {
-      print("Fn with Space was typed")
-      return false
-    }
-    await settle(600)
-    guard actions == [.start, .lock], fn(true), key(kVK_Space), key(kVK_Space, false), fn(false) else {
-      print("Fn with Space gave \(actions)")
-      return false
-    }
-    await settle()
-    guard actions == [.start, .lock, .finish], !key(kVK_Space), !key(kVK_Space, false) else {
-      print("Fn with Space didn’t end it: \(actions)")
-      return false
-    }
-    // One tap does nothing. The clock runs in the app here, not in the test.
-    actions = []
-    guard fn(true), fn(false) else {
-      print("Fn step 6")
-      return false
-    }
-    await settle(650)
-    guard actions == [.start, .cancel] else {
-      print("One tap gave \(actions)")
-      return false
-    }
-    // Control after two taps opens Swoop: once to type, twice to talk.
-    func control() {
-      for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Control), keyDown: down) else { return }
-        event.type = .flagsChanged
-        event.flags = down ? .maskControl : []
-        _ = hotkeys.handleGlobal(.flagsChanged, event)
+    func twice() async {
+      for _ in 0..<2 {
+        control(true)
+        await settle(50)
+        control(false)
+        await settle(80)
       }
+      await settle()
     }
-    actions = []
-    guard fn(true), fn(false), fn(true), fn(false) else {
-      print("Fn step 7")
+    func fails(_ step: String) -> Bool {
+      print("Control: \(step). \(actions) · \(place) · “\(pill.typed)” · \(pill.accessibilityLabel() ?? "")")
       return false
     }
-    control()
-    await settle(520)
-    guard actions == [.start, .lock, .type] else {
-      print("One Control gave \(actions)")
-      return false
-    }
-    actions = []
-    guard fn(true), fn(false), fn(true), fn(false) else {
-      print("Fn step 8")
-      return false
-    }
-    control()
-    control()
-    await settle(520)
-    guard actions == [.start, .lock, .talk] else {
-      print("Two Controls gave \(actions)")
-      return false
-    }
-    // Words already said aren’t lost on the way to typing, and a typed draft isn’t on the way back.
-    session.flow = FlowState()
-    showFlow(true)
-    session.flow?.words = "Ask Maya about the keys"
-    self.act(.type)
-    await settle()
-    guard session.flow == nil, place == .typing, pill.hasTypingFocus, pill.typed == "Ask Maya about the keys" else {
-      print("Typing began with “\(pill.typed)” as \(place)")
-      return false
-    }
-    self.act(.talk)
-    await settle()
-    session.recording = true
-    guard place == .talking, !pill.hasTypingFocus, !panel.isKeyWindow else {
-      print("Fn step 9")
-      return false
-    }
-    actions = []
-    guard key(kVK_Escape), key(kVK_Escape, false) else {
-      print("Fn step 10")
-      return false
-    }
-    await settle()
-    guard actions == [.type] else {
-      print("Escape while talking gave \(actions)")
-      return false
-    }
-    self.act(.type)
-    await settle()
-    guard place == .typing, !session.recording, pill.typed == "Ask Maya about the keys" else {
-      print("Back to typing with “\(pill.typed)” as \(place)")
-      return false
-    }
-    // Fn leaves. Held, it goes on as a dictation.
-    actions = []
-    guard fn(true), fn(false) else {
-      print("Fn step 11")
-      return false
-    }
-    await settle()
-    guard actions == [.start, .leave] else {
-      print("Fn in Swoop gave \(actions)")
-      return false
-    }
-    await settle(450)
-    session.flow = FlowState()
-    self.act(.alone)
-    await settle()
-    guard session.flow != nil, panel.isVisible, place == .away, !panel.isKeyWindow, session.prompt.isEmpty else {
-      print("Holding Fn in Swoop left \(place)")
-      return false
-    }
-    session.flow = nil
-    showFlow(false)
-    guard !panel.isVisible else {
-      print("Fn step 12")
-      return false
-    }
-    // Fn with another key or modifier is a shortcut. Escape throws the dictation away.
-    actions = []
-    guard fn(true), !key(kVK_ForwardDelete), fn(false), !fn(true, .maskCommand), !fn(false) else {
-      print("Fn step 13")
-      return false
-    }
-    guard fn(true), fn(false), fn(true), fn(false), key(kVK_Escape), key(kVK_Escape, false), !key(kVK_Escape) else {
-      print("Fn step 14")
-      return false
-    }
-    _ = key(kVK_Escape, false)
-    await settle()
-    guard actions == [.start, .cancel, .start, .lock, .cancel] else {
-      print("Shortcuts gave \(actions)")
-      return false
-    }
-    // Without the words there is only a small wave, and only the countdown brings the bar.
     hide()
-    panel.alphaValue = 0
-    pill.forcedWords = false
-    defer { pill.forcedWords = nil }
-    session.flow = FlowState()
-    showFlow(true)
-    await settle()
-    let area = panel.screen?.visibleFrame ?? .zero
-    let secret = "I sent the report and I will bring the red folder tomorrow because the blue one is empty."
-    session.flow?.words = secret
-    await settle()
-    guard panel.isVisible, !panel.canBecomeKey, panel.frame.size == PillLayout.wave, abs(panel.frame.midX - area.midX) < 2,
-      panel.frame.minY < area.minY + 40, !pill.wave.isHidden, pill.wave.frame == pill.bounds, pill.microphone.isHidden, pill.closeButton.isHidden,
-      pill.accessibilityLabel()?.contains("red folder") == false
-    else {
-      print("Wave at \(panel.frame) in \(area) says \(pill.accessibilityLabel() ?? "nothing")")
-      return false
+    // Fn and its emoji key belong to other apps now.
+    guard !send(.flagsChanged, kVK_Function, .maskSecondaryFn), !send(.flagsChanged, kVK_Function), !send(.keyDown, 179), actions.isEmpty else { return fails("Fn was taken") }
+    // Holding it or pressing it with something else does nothing while Swoop is away.
+    for _ in 0..<2 {
+      control(true)
+      _ = send(.keyDown, kVK_ANSI_C, .maskControl)
+      control(false)
+      control(true, .maskSecondaryFn)
+      control(false)
     }
-    session.flow?.sending = 3
+    await settle(500)
+    guard actions.isEmpty, !panel.isVisible else { return fails("A shortcut counted") }
+    await twice()
+    guard actions == [.type], place == .typing, pill.hasTypingFocus else { return fails("Two taps didn’t open it") }
+    await settle(450)
+    // Control alone never talks. With Option it does at once, with words in the box.
+    pill.write("Ask Maya about the keys")
+    actions = []
+    control(true)
+    await settle(700)
+    guard actions.isEmpty else { return fails("Control alone did something") }
+    option(true)
     await settle()
-    guard panel.frame.height >= 36, abs(panel.frame.midX - area.midX) < 80, pill.wave.isHidden, !pill.closeButton.isHidden,
-      pill.accessibilityLabel()?.contains("Esc to stop") == true
-    else {
-      print("Countdown at \(panel.frame) says \(pill.accessibilityLabel() ?? "nothing")")
-      return false
+    guard actions == [.talk], !pill.hasTypingFocus, !panel.isKeyWindow else { return fails("Holding didn’t talk") }
+    session.recording = true
+    // Swoop's own keys and other apps' don't end it.
+    _ = send(.keyDown, kVK_ANSI_L, .maskCommand, from: Int64(ProcessInfo.processInfo.processIdentifier))
+    _ = send(.flagsChanged, kVK_Command, [], from: Int64(ProcessInfo.processInfo.processIdentifier))
+    await settle(900)
+    _ = send(.keyDown, kVK_ANSI_L, [.maskControl, .maskAlternate])
+    await settle()
+    guard place == .talking, actions == [.talk] else { return fails("A key ended it") }
+    // Letting go: the mic goes off, and the box takes typing again, with what was in it.
+    option(false, .maskControl)
+    control(false)
+    await settle(900)
+    guard actions == [.talk, .rest], !session.recording, place == .typing else { return fails("Letting go") }
+    session.settling = false
+    session.status = "Ready on this Mac"
+    pill.sync()
+    await settle(400)
+    guard pill.hasTypingFocus, panel.isKeyWindow, pill.typed == "Ask Maya about the keys" else { return fails("The box didn’t come back") }
+    // Escape while talking.
+    pill.write("")
+    self.act(.talk)
+    session.recording = true
+    session.heard = "Open my"
+    guard send(.keyDown, kVK_Escape), send(.keyUp, kVK_Escape) else { return fails("Escape was passed on") }
+    await settle()
+    guard place == .typing, !session.recording, pill.typed == "Open my" else { return fails("Escape") }
+    // The key comes up at a password prompt, where nobody sees it. The mic still goes off.
+    actions = []
+    control(true)
+    option(true)
+    await settle(500)
+    guard actions == [.talk] else { return fails("Holding again") }
+    session.recording = true
+    isHeld = false
+    await settle(1500)
+    guard actions == [.talk, .rest], !session.recording else { return fails("A lost key") }
+    isHeld = true
+    session.settling = false
+    pill.write("")
+    // Two taps leave.
+    actions = []
+    await settle(450)
+    await twice()
+    guard actions == [.leave], !panel.isVisible, place == .away, !session.busy else { return fails("Two taps didn’t close it") }
+    // From another app: the box comes up without the keyboard. A shortcut with both keys puts it away again.
+    actions = []
+    await settle(450)
+    control(true); option(true)
+    await settle()
+    guard actions == [.talk], panel.isVisible, !panel.isKeyWindow else { return fails("Talking from another app") }
+    session.recording = true
+    if send(.keyDown, kVK_LeftArrow, [.maskControl, .maskAlternate]) { passed = false }
+    await settle()
+    guard actions == [.talk, .drop], !panel.isVisible, !session.recording else { return fails("A shortcut with both keys") }
+    option(false); control(false)
+    await settle(450)
+    actions = []
+    // Both twice: a call, or hanging up. The box stays between the two, and goes after only one.
+    func both() async {
+      control(true); option(true)
+      await settle(90)
+      session.recording = actions.last == .talk
+      option(false, .maskControl); control(false)
+      await settle(90)
     }
-    session.flow = nil
-    showFlow(false)
-    await settle()
-    guard !panel.isVisible, pill.wave.isHidden else {
-      print("Fn step 15")
-      return false
-    }
-    // With the words, the bar comes up at the bottom without taking the keyboard, and leaves again.
-    pill.forcedWords = true
-    session.flow = FlowState()
-    showFlow(true)
-    await settle()
-    guard panel.isVisible, !panel.isKeyWindow, abs(panel.frame.midX - area.midX) < 2, panel.frame.minY < area.minY + 40,
-      pill.accessibilityLabel()?.contains("let go to finish") == true, pill.microphone.activity == .recording
-    else {
-      print("Bar at \(panel.frame) in \(area) says \(pill.accessibilityLabel() ?? "nothing")")
-      return false
-    }
-    session.flow?.words = secret
-    await settle()
-    let grew = panel.frame.width == PillLayout.wide && panel.frame.height > 36 && area.contains(panel.frame)
-    session.flow = nil
-    showFlow(false)
-    await settle()
-    return grew && !panel.isVisible
+    await both()
+    guard actions == [.talk, .slip], panel.isVisible, !session.recording else { return fails("One tap of both") }
+    await both()
+    guard actions == [.talk, .slip, .talk, .call], panel.isVisible, !panel.isKeyWindow else { return fails("Two taps of both") }
+    hide()
+    await settle(700)
+    actions = []
+    await both()
+    await settle(900)
+    guard actions == [.talk, .slip], !panel.isVisible, place == .away else { return fails("One tap of both left the box") }
+    actions = []
+    // In the middle of a request, only the box leaves, and it is back with the result.
+    show()
+    let id = session.begin("Opening Notes…")
+    await settle(450)
+    await twice()
+    guard !panel.isVisible, session.busy, session.run == id, tucked else { return fails("Leaving ended the request") }
+    session.result = "Opened Notes."
+    session.end("Opened Notes.")
+    await settle(300)
+    guard panel.isVisible, !panel.isKeyWindow, !tucked, session.message == "Opened Notes." else { return fails("The result didn’t show") }
+    return passed
   }
 
   /// The bar takes typing in the middle of an action, grows with it and stays put.
@@ -1138,8 +1296,10 @@ extension AppDelegate {
     }
     defer { sample.clear() }
     sample.autoApprove = true
-    // Learning has to work on this Mac alone.
-    sample.thinks = false
+    // The built-in rules have to do this by themselves.
+    let plans = Engine.plans
+    Engine.use { $0 = .init(claude: false, chatGPT: false, local: false) }
+    defer { Engine.use { $0 = plans } }
     func lost(_ step: Int) -> Bool {
       print("learning step \(step): hits=\(hits) failed=\(sample.failed) · " + sample.status + " · " + sample.result)
       return false

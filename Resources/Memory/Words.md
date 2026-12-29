@@ -11,6 +11,7 @@ Names Swoop should recognize, and how they get misheard. The bold name is the ri
 - **Claude** · also: clod, clot, clyde, claw, clawed, claude ai
 - **ChatGPT** · also: chat gpt, chat g p t, chat jeopardy
 - **Codex** · also: codecs, code x
+- **Noctal** · also: noctil, nocturnal app
 - **Obsidian** · also: obsidean
 - **Swoop** · also: swoup, swoope, slu, sloo, slew, slue, sloop
 - **OpenClaw** · also: openclau, openclu, openclew

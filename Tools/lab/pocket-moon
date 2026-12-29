@@ -1,0 +1,12 @@
+#!/bin/zsh
+# Use Noctal the way the iPhone app does, over its real connection, with a test copy of Swoop. No device is needed.
+# It never changes how this Mac sleeps, and the settings are its own, in lab/noctal.
+#   Tools/lab/pocket-moon [--skip-build] [--debug]
+set -euo pipefail
+cd "${0:A:h:h:h}"
+lab="$HOME/Library/Application Support/Swoop/lab"
+work="$(mktemp -d)"
+trap 'Tools/lab/phone stop; rm -rf "$work"' EXIT
+swiftc -swift-version 5 -parse-as-library -o "$work/pocket-moon" Sources/Policy/Link/*.swift iPhone/App/MacWire.swift Tools/lab/PocketMoon.swift
+Tools/lab/phone --alone $@
+"$work/pocket-moon" "$lab"

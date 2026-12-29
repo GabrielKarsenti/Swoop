@@ -3,8 +3,9 @@ import AppKit
 /// Fixed contrast keeps the review legible in both inactive menu-bar panels
 /// and active popovers, independent of the user's system accent color.
 @MainActor
-private final class ReviewButton: NSButton {
+final class ReviewButton: NSButton {
   var primary = false
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func draw(_ dirtyRect: NSRect) {
     let color =
       primary
@@ -104,17 +105,30 @@ extension AppDelegate {
       guard let self else { return }
       self.reviewPanel.close()
       self.reviewPanel.contentViewController = nil
-      guard self.session.proposal?.id == request.id else { return }
-      if approved {
-        self.session.approve()
-      } else if self.session.recording {
-        self.session.cancelAction("Cancelled. Still listening.")
-      } else {
-        self.session.stop()
-      }
+      self.decide(request, approved)
     }
     reviewPanel.behavior = .semitransient
     reviewPanel.animates = false
     reviewPanel.show(relativeTo: pill.bounds, of: pill, preferredEdge: .minY)
+  }
+  /// What the person pressed for a step that waits, in the box or in the review.
+  func decide(_ request: Proposal, _ yes: Bool) {
+    guard session.proposal?.id == request.id else { return }
+    if yes {
+      // An app that asked for the step can also move the mouse. Its click is no yes.
+      guard session.visit == nil || Self.isByHand(NSApp.currentEvent) else { return NSSound.beep() }
+      session.approve()
+    } else if session.recording {
+      session.cancelAction("Cancelled. Still listening.")
+    } else {
+      session.stop()
+    }
+  }
+  /// The person's own click or key, just now. What an app makes carries its process ID.
+  static func isByHand(_ event: NSEvent?) -> Bool {
+    guard let event, [.leftMouseDown, .leftMouseUp, .keyDown, .keyUp].contains(event.type),
+      ProcessInfo.processInfo.systemUptime - event.timestamp < 1
+    else { return false }
+    return event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == 0
   }
 }

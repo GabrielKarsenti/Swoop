@@ -24,6 +24,12 @@
 			path = ../Sources/Policy/Link;
 			sourceTree = "<group>";
 		};
+		5A0000000000000000000012 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = Shared;
+			path = ../Sources/Swoop/Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -42,6 +48,7 @@
 			children = (
 				5A0000000000000000000010 /* App */,
 				5A0000000000000000000011 /* Link */,
+				5A0000000000000000000012 /* Shared */,
 				5A0000000000000000000002 /* Swoop.xcconfig */,
 				5A0000000000000000000003 /* Info.plist */,
 				5A0000000000000000000021 /* Products */,
@@ -74,6 +81,7 @@
 			fileSystemSynchronizedGroups = (
 				5A0000000000000000000010 /* App */,
 				5A0000000000000000000011 /* Link */,
+				5A0000000000000000000012 /* Shared */,
 			);
 			name = Swoop;
 			productName = Swoop;
@@ -167,14 +175,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 14;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.9.3;
 				PRODUCT_NAME = Swoop;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -189,14 +197,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 14;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.9.3;
 				PRODUCT_NAME = Swoop;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;

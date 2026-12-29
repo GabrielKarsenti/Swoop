@@ -1,206 +1,147 @@
 import Foundation
 import Policy
 
-/// Claude, through the user's own signed-in Claude command-line tool. Swoop never sees or
-/// stores the sign-in. The tool runs with every one of its abilities off, so it can only
-/// send words back, and Swoop decides what to do with them.
-final class Brain: @unchecked Sendable {
-  static let model = "claude-sonnet-5-6"
-  private let queue = DispatchQueue(label: "local.swoop.brain", qos: .userInitiated)
-  private let lock = NSLock()
-  private var child: Process?
-  private var input: FileHandle?
-  private var output: FileHandle?
-  private var buffered = Data()
-  private var used = false
-  private var epoch = 0
-  /// The request that got no answer in time, and the one whose answer has begun.
-  private var late = -1
-  private var speaking = -1
-  private var asks = 0
-  /// Until then the plan's limit is used up, so Swoop works on this Mac alone.
-  private var resting = 0.0
-
-  #if LAB
-    nonisolated(unsafe) static var tool = installed
-  #else
-    static let tool = installed
-  #endif
-  private static let installed: URL? = [
-    "/.local/bin/claude", "/.claude/local/claude",
-  ].map { NSHomeDirectory() + $0 }.appending(["/opt/homebrew/bin/claude", "/usr/local/bin/claude"])
-    .first { FileManager.default.isExecutableFile(atPath: $0) }.map { URL(fileURLWithPath: $0) }
-
-  var available: Bool {
-    Self.tool != nil && lock.withLock { resting < ProcessInfo.processInfo.systemUptime }
-  }
-  func rest(_ seconds: Double) {
-    lock.withLock { resting = ProcessInfo.processInfo.systemUptime + seconds }
-  }
-
-  private func start() throws {
-    lock.lock()
-    defer { lock.unlock() }
-    if let child, child.isRunning { return }
-    guard let tool = Self.tool else { throw Problem("Install the Claude command-line tool first.") }
-    let folder = Worker.root.appendingPathComponent("brain", isDirectory: true)
-    try FileManager.default.createDirectory(
-      at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    let p = Process()
-    p.executableURL = tool
-    p.currentDirectoryURL = folder
-    p.environment = [
-      "HOME": NSHomeDirectory(), "USER": NSUserName(), "TMPDIR": NSTemporaryDirectory(),
-      "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8",
-    ]
-    p.arguments = [
-      "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-      "--include-partial-messages", "--model", Self.model, "--effort", "low", "--tools", "",
-      "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
-      "--no-session-persistence", "--system-prompt", Thinking.rules(Access.now),
-    ]
-    let incoming = Pipe()
-    let outgoing = Pipe()
-    p.standardInput = incoming
-    p.standardOutput = outgoing
-    p.standardError = FileHandle.nullDevice
-    try p.run()
-    input = incoming.fileHandleForWriting
-    output = outgoing.fileHandleForReading
-    buffered.removeAll()
-    child = p
-  }
-  /// Start the tool ahead of time, so the first answer comes a second sooner.
-  func warm() {
-    guard available else { return }
-    queue.async { try? self.start() }
-  }
+/// Something that can answer: a plan the person already pays for, or the model on this Mac.
+/// It only ever sends words back, and Swoop decides what to do with them.
+protocol Thinker: AnyObject, Sendable {
+  /// It is installed, and isn't resting after a problem.
+  var available: Bool { get }
+  func rest(_ seconds: Double)
+  /// Get ready ahead of time, so the first answer comes sooner.
+  func warm()
   /// Forget this conversation and get ready for the next one.
-  func fresh() {
-    guard lock.withLock({ used }) else { return }
-    cancel()
-    warm()
+  func fresh()
+  /// What it was told isn't true any more, so the next conversation gets a new one.
+  func outdate()
+  func cancel()
+  /// `arriving` gets the reply so far each time more of it comes in.
+  func ask(_ text: String, image: Data?, others: [(name: String, jpeg: Data)], arriving: @escaping @Sendable (String) -> Void) async throws -> String
+}
+
+/// Picks who answers, by what kind of thinking a request takes. A conversation stays with one of them.
+final class Brain: @unchecked Sendable {
+  private let lock = NSLock()
+  private var made = [Engine: Thinker]()
+  private var current: Engine?
+  /// What it does when nothing else is said, and what it is doing now.
+  private let usual: Job
+  private var job: Job
+  private let role: Role
+  /// What it is there for: what it is told, and the form of its answers.
+  struct Role: Sendable {
+    /// What the local helper calls it, which also sets the form of an answer there.
+    let op: String
+    let rules: @Sendable () -> String
+    /// The fields of an answer, for the tools that can hold a model to them.
+    let shape: @Sendable () -> [String: Any]
+    static func form(_ fields: [String: Any]) -> [String: Any] {
+      ["type": "object", "additionalProperties": false, "required": fields.keys.sorted(), "properties": fields]
+    }
+    /// Works on a request, step by step.
+    static let steps = Role(
+      op: "think", rules: { Thinking.rules(Access.now) },
+      shape: { form(["do": ["type": "array", "items": ["type": "string"]], "say": ["type": "string"], "more": ["type": "boolean"]]) })
+    /// Tells what a message in the middle of a request is.
+    static let sorting = Role(
+      op: "sort", rules: { Interjection.rules },
+      shape: { form(["kind": ["type": "string", "enum": ["question", "cancel", "queue", "change", "add"]], "request": ["type": "string"], "answer": ["type": "string"]]) })
   }
+  /// Only this one, whatever is turned on. For checks.
+  private let only: Engine?
+  init(_ role: Role = .steps, for job: Job = .everyday, only: Engine? = nil) { (self.role, self.usual, self.job, self.only) = (role, job, job, only) }
+
+  private func thinker(_ engine: Engine) -> Thinker {
+    lock.withLock {
+      if let one = made[engine] { return one }
+      let one: Thinker =
+        switch engine {
+        case .haiku: ClaudeEngine("claude-haiku-5-5", effort: role.op == "sort" ? "low" : "high", role)
+        case .sonnet: ClaudeEngine("claude-sonnet-5-6", effort: "low", role)
+        // It thinks no longer than the others here, and was both the fastest and the most often right.
+        case .opus: ClaudeEngine("claude-opus-5-6", effort: "low", role)
+        case .luna: ChatGPTEngine("gpt-6-luna", effort: "low", role)
+        case .sol: ChatGPTEngine("gpt-6.2-sol", effort: "low", role)
+        case .local: LocalEngine(role)
+        }
+      made[engine] = one
+      return one
+    }
+  }
+  /// Who would answer now.
+  var choice: Engine? {
+    if let only { return thinker(only).available ? only : nil }
+    let (now, job) = lock.withLock { (current, self.job) }
+    // A plan that was turned off meanwhile hears nothing more.
+    if let now, Engine.plans.allows(now) { return now }
+    return first(for: job)
+  }
+  private func first(for job: Job) -> Engine? { Engine.order(Engine.plans, for: job).first { thinker($0).available } }
+  var available: Bool {
+    if only == nil, let now = lock.withLock({ current }), !thinker(now).available { return first(for: .everyday) != nil }
+    return choice != nil
+  }
+  var isLocal: Bool { choice == .local }
+  /// The stronger model is there and isn't the one that is working.
+  var canTryHarder: Bool {
+    guard let now = choice, !now.isStrong else { return false }
+    return Engine.order(Engine.plans, for: .deep).contains { $0.isStrong && thinker($0).available }
+  }
+  /// A new request, and what kind of thinking it takes.
+  func begin(_ job: Job) {
+    guard lock.withLock({ () -> Bool in defer { self.job = job }; return self.job != job }) else { return }
+    if let next = choice { thinker(next).warm() }
+  }
+  /// The model is stuck. The stronger one takes over until this request ends.
+  func tryHarder() {
+    lock.withLock { job = .deep }
+    fresh()
+  }
+
+  /// The request is over. The next one starts with the usual model again.
+  func end() {
+    lock.withLock { job = usual }
+    fresh()
+  }
+
+  func rest(_ seconds: Double) { for engine in Engine.allCases { thinker(engine).rest(seconds) } }
+  /// Who would answer the next request. Which kind it is only shows once it is said, so for requests both get ready.
+  private var next: Set<Engine> {
+    let likely = usual == .everyday && only == nil ? [choice, first(for: .deep)] : [choice]
+    // The model on this Mac is large, so it only loads when it is the one.
+    return Set(likely.compactMap { $0 }.filter { $0 != .local || $0 == choice })
+  }
+  func warm() { for engine in next { thinker(engine).warm() } }
+  func fresh() {
+    let old = lock.withLock { () -> Engine? in defer { current = nil }; return current }
+    let next = next
+    if let old, !next.contains(old) { thinker(old).cancel() }
+    for engine in next { engine == old ? thinker(engine).fresh() : thinker(engine).warm() }
+  }
+  func outdate() { for one in lock.withLock({ Array(made.values) }) { one.outdate() } }
   func cancel() {
-    lock.lock()
-    epoch += 1
-    let p = child
-    child = nil
-    used = false
-    lock.unlock()
-    if let p, p.isRunning { p.terminate() }
+    let all = lock.withLock { () -> [Thinker] in
+      current = nil
+      return Array(made.values)
+    }
+    for one in all { one.cancel() }
   }
   deinit { cancel() }
 
-  private struct Event: Decodable {
-    struct Stream: Decodable {
-      struct Delta: Decodable {
-        let type: String?
-        let text: String?
-      }
-      let type: String?
-      let delta: Delta?
+  func ask(_ text: String, image: Data? = nil, others: [(name: String, jpeg: Data)] = [], arriving: @escaping @Sendable (String) -> Void) async throws -> String {
+    guard let engine = choice else { throw Problem("Nothing I can think with is available. Turn on a plan, or run Tools/setup for the model on this Mac.") }
+    lock.withLock { current = engine }
+    do {
+      return try await thinker(engine).ask(text, image: image, others: others, arriving: arriving)
+    } catch {
+      // The next request may go to another one, which hasn't heard any of this.
+      lock.withLock { if current == engine { current = nil } }
+      if error is CancellationError { throw error }
+      // Whatever it still knows of this conversation must not turn up in a later one.
+      thinker(engine).cancel()
+      if error is Problem { throw error }
+      // Its tool crashed or is broken. That is no reason to end a request another one can go on with.
+      thinker(engine).rest(60)
+      throw Problem(engine.title + " stopped working. I’ll do without it for a minute.")
     }
-    let type: String
-    let event: Stream?
-    let result: String?
-    let is_error: Bool?
   }
-  /// `arriving` gets the reply so far each time more of it comes in.
-  func ask(_ text: String, image: Data? = nil, others: [(name: String, jpeg: Data)] = [], arriving: @escaping @Sendable (String) -> Void)
-    async throws -> String
-  {
-    let (version, ticket) = lock.withLock {
-      used = true
-      asks += 1
-      return (epoch, asks)
-    }
-    func words(_ text: String) -> [String: Any] { ["type": "text", "text": text] }
-    func picture(_ data: Data) -> [String: Any] {
-      ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": data.base64EncodedString()]]
-    }
-    var content = [[String: Any]]()
-    for other in others { content += [words(other.name + ":"), picture(other.jpeg)] }
-    if let image { content += [words("THE PICTURE, of the window in front:"), picture(image)] }
-    content.append(words(text))
-    var data = try JSONSerialization.data(withJSONObject: [
-      "type": "user", "message": ["role": "user", "content": content],
-    ])
-    data.append(10)
-    let message = data
-    // Without a connection the tool keeps retrying for minutes. The first words normally
-    // take one second, so stop waiting early and let this Mac carry on alone.
-    let limit = Task {
-      try await Task.sleep(for: .seconds(!others.isEmpty ? 25 : image == nil ? 10 : 15))
-      if !self.lock.withLock({ self.speaking == ticket }) { return self.giveUp(version, ticket) }
-      try await Task.sleep(for: .seconds(30))
-      self.giveUp(version, ticket)
-    }
-    defer { limit.cancel() }
-    return try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
-        queue.async { [self] in
-          do {
-            guard lock.withLock({ epoch == version }) else { throw stopped(ticket) }
-            try start()
-            guard let input, let output else { throw Problem("Claude isn’t available.") }
-            try input.write(contentsOf: message)
-            var reply = ""
-            while true {
-              while let i = buffered.firstIndex(of: 10) {
-                let line = Data(buffered[..<i])
-                buffered.removeSubrange(...i)
-                guard let event = try? JSONDecoder().decode(Event.self, from: line) else { continue }
-                if event.type == "stream_event", let part = event.event?.delta?.text {
-                  if reply.isEmpty { lock.withLock { speaking = ticket } }
-                  reply += part
-                  arriving(reply)
-                } else if event.type == "result" {
-                  if event.is_error == true { throw trouble(event.result ?? "") }
-                  continuation.resume(returning: event.result ?? reply)
-                  return
-                }
-              }
-              let bytes = output.availableData
-              guard !bytes.isEmpty, buffered.count < 32_000_000 else {
-                guard lock.withLock({ epoch == version }) else { throw stopped(ticket) }
-                rest(60)
-                throw Problem("Claude stopped answering. I’ll work on this Mac for a minute.")
-              }
-              buffered.append(bytes)
-            }
-          } catch { continuation.resume(throwing: error) }
-        }
-      }
-    } onCancel: { cancel() }
-  }
-  private func giveUp(_ version: Int, _ ticket: Int) {
-    guard lock.withLock({ epoch == version }) else { return }
-    lock.withLock { late = ticket }
-    rest(60)
-    cancel()
-  }
-  private func stopped(_ ticket: Int) -> Error {
-    guard lock.withLock({ late == ticket }) else { return CancellationError() }
-    return Problem("Claude is taking too long to answer. I’ll work on this Mac alone for a minute.")
-  }
-  private func trouble(_ text: String) -> Problem {
-    let said = text.lowercased()
-    if said.contains("limit") {
-      rest(900)
-      return Problem("Your Claude limit is used up for now, so I’m working on this Mac alone.")
-    }
-    if said.contains("login") || said.contains("log in") || said.contains("authenticat")
-      || said.contains("401")
-    {
-      rest(600)
-      return Problem("Claude is signed out. Open Terminal, run claude and type /login.")
-    }
-    rest(30)
-    return Problem("Claude couldn’t answer: " + text.prefix(120))
-  }
-}
-
-extension Array {
-  fileprivate func appending(_ more: [Element]) -> [Element] { self + more }
 }

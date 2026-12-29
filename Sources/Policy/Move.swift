@@ -6,7 +6,8 @@ public enum Move: Equatable, Sendable {
   case open(String)
   case go(URL)
   case project(String, Insight.Want)
-  case press(Int)
+  /// An item by its number, with the first words of its name to be sure.
+  case press(Int, String? = nil)
   /// A place in the picture, from 0 to 1000, and what is there.
   case point(Double, Double, String)
   case type(String, into: Int?)
@@ -18,12 +19,15 @@ public enum Move: Equatable, Sendable {
   case listen(Int?)
   case key(Key)
   case menu([String])
+  /// Screens to the side, which is always 0 here, and up or down.
   case scroll(Int, Int)
+  /// Everything else a mouse can do, such as a drag or a right click.
+  case mouse(MouseStep)
   case look
   case wait
   /// Show what would be sent or deleted and wait for the user's “send it” or “delete it”.
   case send(Int?)
-  case delete(Int?)
+  case delete(Int?, String? = nil)
   /// Add a line to Swoop's memory.
   case keep(String, String)
   /// Send a message in the live chat the user asked for, then wait for the answer.
@@ -41,11 +45,21 @@ public enum Move: Equatable, Sendable {
   /// Mark one spot, say what to do there and wait until the user has done it.
   case teach(Area, String)
   /// Keep an eye on the front window and speak up when this is true. Then maybe carry on.
-  case watch(String, then: String?)
+  case watch(String, then: String?, always: Bool)
   case later(Later)
   /// Flip one of Swoop's own switches, or change how much it does without asking.
   case set(OwnSetting, Bool)
   case reach(OwnReach)
+  /// Say yes for nobody any more. There is no move for the opposite: only the person's own words turn that on.
+  case unapprove
+  /// Run a shell command and read what it prints. Only with full access.
+  case run(String)
+  /// Have Swoop's own code changed. Only with full access.
+  case improve(String)
+  /// Add a to-do to Planner without opening it.
+  case toDo(ToDo)
+  /// Keep the Mac awake, or let it sleep again.
+  case awake(AwakeWish)
 
   /// A numbered item, or a part of the picture: left, top, width and height from 0 to 1000.
   public enum Area: Equatable, Sendable {
@@ -66,6 +80,13 @@ public enum Move: Equatable, Sendable {
     guard numbers.count == parts.count, !numbers.isEmpty, text.count <= 160 else { return nil }
     return (numbers, text)
   }
+  /// “11 Lab Safety” or just “11”.
+  private static func numbered(_ rest: String) -> (Int, String?)? {
+    let parts = rest.split(separator: " ", maxSplits: 1).map(String.init)
+    guard let first = parts.first, let number = Int(first.trimmingCharacters(in: CharacterSet(charactersIn: ":,."))) else { return nil }
+    let name = parts.count > 1 ? parts[1].trimmingCharacters(in: CharacterSet(charactersIn: " \"“”:")) : ""
+    return (number, name.isEmpty ? nil : String(name.prefix(160)))
+  }
   private static func area(_ numbers: [Double]) -> Area? {
     if numbers.count == 1 { return Int(exactly: numbers[0]).map { .item($0) } }
     guard numbers.count == 4, numbers.allSatisfy((0...1000).contains), numbers[2] > 0, numbers[3] > 0 else { return nil }
@@ -74,17 +95,16 @@ public enum Move: Equatable, Sendable {
 
   public static func parse(_ raw: String) -> Move? {
     let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard line.count <= 6000, let verb = line.split(separator: " ").first?.lowercased() else {
+    guard line.count <= 14_000, let verb = line.split(separator: " ").first?.lowercased() else {
       return nil
     }
+    if let step = MouseStep.parse(line) { return .mouse(step) }
     let rest = line.dropFirst(verb.count).trimmingCharacters(in: .whitespaces)
     switch verb {
     case "open": return rest.isEmpty || rest.count > 80 ? nil : .open(rest)
     case "go":
-      let place = rest.hasPrefix("to ") ? String(rest.dropFirst(3)) : rest
-      guard let url = URL(string: place.hasPrefix("https://") ? place : "https://" + place),
-        ActionPolicy.safeWebsite(url)
-      else { return nil }
+      let place = rest.replacingOccurrences(of: #"^(?i:to|url)(?: |: ?)"#, with: "", options: .regularExpression)
+      guard let url = ActionPolicy.address(place), ActionPolicy.safeWebsite(url) else { return nil }
       return .go(url)
     case "project":
       var words = rest.split(separator: " ").map(String.init)
@@ -94,9 +114,11 @@ public enum Move: Equatable, Sendable {
         words.removeLast()
       }
       return words.isEmpty ? nil : .project(words.joined(separator: " "), want)
-    case "press", "click": return Int(rest).map { .press($0) }
+    case "press", "click": return numbered(rest).map { .press($0, $1) }
     case "point":
       let parts = rest.split(separator: " ", maxSplits: 2).map(String.init)
+      // “point 9 Compose” has a number from the list where a place should be. It is clear what is meant.
+      if parts.count > 1, Double(parts[1]) == nil, let (number, name) = numbered(rest) { return .press(number, name) }
       guard parts.count == 3, let x = Double(parts[0]), let y = Double(parts[1]),
         (0...1000).contains(x), (0...1000).contains(y), parts[2].count <= 120
       else { return nil }
@@ -126,8 +148,8 @@ public enum Move: Equatable, Sendable {
       switch words.first {
       case "up": return .scroll(0, amount)
       case "down": return .scroll(0, -amount)
-      case "left": return .scroll(amount, 0)
-      case "right": return .scroll(-amount, 0)
+      case "left": return .mouse(MouseStep(.wheel(amount, 0), []))
+      case "right": return .mouse(MouseStep(.wheel(-amount, 0), []))
       default: return nil
       }
     case "look": return ["all", "desktop", "everywhere"].contains(rest.lowercased()) ? .survey : .look
@@ -145,9 +167,11 @@ public enum Move: Equatable, Sendable {
       return .teach(area, text)
     case "watch", "watch:":
       let parts = rest.components(separatedBy: " THEN: ")
-      let wish = parts[0].trimmingCharacters(in: .whitespaces)
+      var wish = parts[0].trimmingCharacters(in: .whitespaces)
+      let always = wish.lowercased().hasPrefix("always: ")
+      if always { wish = wish.dropFirst(8).trimmingCharacters(in: .whitespaces) }
       let next = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
-      return wish.isEmpty || wish.count > 300 || parts.count > 2 || next.count > 400 ? nil : .watch(wish, then: next.isEmpty ? nil : next)
+      return wish.isEmpty || wish.count > 300 || parts.count > 2 || next.count > 400 ? nil : .watch(wish, then: next.isEmpty ? nil : next, always: always)
     case "later":
       guard let gap = rest.range(of: ": "), let when = Later.moment(String(rest[..<gap.lowerBound])) else { return nil }
       let text = rest[gap.upperBound...].trimmingCharacters(in: .whitespaces)
@@ -155,14 +179,33 @@ public enum Move: Equatable, Sendable {
       let words = says ? text.dropFirst(4).trimmingCharacters(in: .whitespaces) : text
       return words.isEmpty || words.count > 400 ? nil : .later(Later(when, words, says: says))
     case "set":
-      let words = rest.lowercased().split(separator: " ").map(String.init)
+      var words = rest.lowercased().split(separator: " ").map(String.init)
+      // “set full” and “set access full on” mean the same as “set access full”.
+      if words.count > 1, words.last == "on", OwnReach(rawValue: words[words.count - 2]) != nil { words.removeLast() }
+      if words.count == 1, OwnReach(rawValue: words[0]) != nil { words.insert("access", at: 0) }
       guard words.count == 2 else { return nil }
       if words[0] == "access" { return OwnReach(rawValue: words[1]).map { .reach($0) } }
+      if words[0] == "approvals" { return words[1] == "off" ? .unapprove : nil }
       guard let setting = OwnSetting(name: words[0]), ["on", "off"].contains(words[1]) else { return nil }
       return .set(setting, words[1] == "on")
     case "wait": return .wait
-    case "send": return .send(Int(rest))
-    case "delete": return .delete(Int(rest))
+    case "send": return .send(numbered(rest)?.0)
+    case "delete":
+      if rest.isEmpty { return .delete(nil) }
+      return numbered(rest).map { .delete($0, $1) }
+    case "run", "run:", "improve", "improve:":
+      // Small models copy the word that stands for it in the list of steps, too.
+      let text = rest.replacingOccurrences(of: #"^(?:COMMAND|TEXT)\b:?\s*"#, with: "", options: .regularExpression)
+      guard !text.isEmpty, text.count <= 4000 else { return nil }
+      return verb.hasPrefix("run") ? .run(text) : .improve(text)
+    case "awake", "awake:":
+      let how = rest.lowercased()
+      if ["off", "no", "stop"].contains(how) { return .awake(.allow) }
+      let wish = AwakeWish.parse("keep my mac awake" + (["", "on", "now"].contains(how) ? "" : " " + how))
+      // Sleeping now, locking and Noctal are the person's own words only.
+      if case .keep(let rule) = wish, !rule.thenSleep { return .awake(.keep(rule)) }
+      return nil
+    case "todo", "todo:", "to-do", "to-do:": return ToDo(line: rest).map { .toDo($0) }
     case "remember":
       guard let colon = rest.firstIndex(of: ":") else { return nil }
       let note = rest[..<colon].trimmingCharacters(in: .whitespaces)
@@ -180,6 +223,14 @@ public enum Move: Equatable, Sendable {
     else { return false }
     if Places.trusts(url) || Places.popular(host) || known.contains(host) { return true }
     let plain = Rules.normal(said).replacingOccurrences(of: " ", with: "")
+    if Access.allows(.freely) {
+      // Any site the user named, wherever on it, and this Mac's own pages. An address on a site nobody
+      // named could carry something away, so that one still takes a link or a search.
+      let whole = Rules.normal(host).replacingOccurrences(of: " ", with: "")
+      let name = host.split(separator: ".").dropLast().last.map { Rules.normal(String($0)).replacingOccurrences(of: " ", with: "") } ?? ""
+      if plain.contains(whole) || name.count > 2 && plain.contains(name) { return true }
+      if ["localhost", "127.0.0.1", "::1"].contains(host) || host.hasSuffix(".localhost") { return true }
+    }
     let parts = host.split(separator: ".").map(String.init)
     guard parts.count > 1, url.query == nil else { return false }
     let name = parts[parts.count - 2].filter { $0.isLetter || $0.isNumber }
@@ -195,13 +246,13 @@ public struct Key: Equatable, Sendable {
     "abcdefghijklmnopqrstuvwxyz0123456789[]-=,./;'\\`".map(String.init)
       + [
         "return", "escape", "tab", "space", "delete", "up", "down", "left", "right", "pageup",
-        "pagedown", "home", "end",
-      ])
+        "pagedown", "home", "end", "forwarddelete",
+      ] + (1...19).map { "f\($0)" })
   public init?(_ raw: String) {
     let parts = raw.lowercased().replacingOccurrences(of: " ", with: "").split(separator: "+")
       .map(String.init)
     guard var last = parts.last else { return nil }
-    last = ["enter": "return", "esc": "escape", "backspace": "delete", "plus": "="][last] ?? last
+    last = ["enter": "return", "esc": "escape", "backspace": "delete", "plus": "=", "del": "forwarddelete"][last] ?? last
     guard Self.names.contains(last) else { return nil }
     var flags = Set<String>()
     for part in parts.dropLast() {
@@ -247,13 +298,16 @@ public struct Key: Equatable, Sendable {
   }
   private static let erasing = ["delete", "erase", "clear", "remove", "scratch", "backspace", "fix", "replace", "rewrite"]
   private static let byName = ["press", "hit", "key", "shortcut", "control", "ctrl", "command", "option"]
-  /// `field` is the box with the cursor: nil when there is none.
-  public func care(inField field: Bool, searching: Bool) -> Care {
+  /// Shift Return, which starts a new line in a chat box on a page and sends nothing.
+  public var breaksLine: Bool { name == "return" && shift && !command && !option && !control }
+  /// `field` is whether a box has the cursor. `lines` is whether Shift Return starts a new line in it.
+  public func care(inField field: Bool, searching: Bool, lines: Bool = false) -> Care {
     if name == "return" {
+      if lines, breaksLine { return .free }
       // In a search or address box Return only looks something up. Elsewhere it may send.
       return !command && !option && !control && searching ? .free : .send
     }
-    if name == "delete" { return field ? .asked(Self.erasing) : .delete }
+    if name == "delete" || name == "forwarddelete" { return field ? .asked(Self.erasing) : .delete }
     if name == "escape", command, option { return .act(.power) }
     if name == "q", command {
       return control ? .act(.power) : shift ? .act(.sign) : .asked(["quit", "close"])
@@ -310,8 +364,11 @@ public struct Plan: Equatable, Sendable {
     }
     let looks = moves.contains {
       if case .teach = $0 { return true }
+      if case .run = $0 { return true }
       return $0 == .look || $0 == .survey
     }
+    // What a command prints isn't known yet, so an answer that comes with it is a guess.
+    if !more, moves.contains(where: { if case .run = $0 { true } else { false } }) { say = "" }
     if looks { more = true }
   }
   /// Moves that are already complete while the reply is still arriving.

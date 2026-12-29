@@ -54,6 +54,7 @@ enum Spotlight {
       event?.flags = flags
       if let pid { event?.postToPid(pid) } else { event?.post(tap: .cghidEventTap) }
     }
+    if pid == nil { LettingGo.event(after: flags)?.post(tap: .cghidEventTap) }
   }
   private static func field(_ app: AXUIElement) -> AXUIElement? {
     guard let focus = app.element("AXFocusedUIElement"),

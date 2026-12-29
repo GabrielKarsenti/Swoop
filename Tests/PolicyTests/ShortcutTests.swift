@@ -136,8 +136,8 @@ private let left = chord.union(ShortcutFilter.leftCommand)
         let spot = PillLayout.spot(home: PillLayout.home(dragged: put, in: bounds), in: bounds, screen: "Desk")
         let back = pill(spot)
         #expect(abs(back.minX - put.minX) <= 0.5 && abs(back.minY - put.minY) <= 0.5)
-        // It can be dragged while it is wide or only a wave, and the small one is where it belongs.
-        for size in [PillLayout.wave, CGSize(width: 380, height: 84)] {
+        // It can be dragged while it is wide, and the small one is where it belongs.
+        for size in [CGSize(width: 380, height: 84)] {
           let home = PillLayout.home(spot, in: bounds)
           let big = PillLayout.frame(size, home: home, in: bounds)
           let small = PillLayout.home(dragged: big, in: bounds)
@@ -254,16 +254,6 @@ private let left = chord.union(ShortcutFilter.leftCommand)
     let two = PillLayout.answer(height: 90, by: PillLayout.frame(CGSize(width: 380, height: 36), home: home, in: screen), side: side, in: screen)
     #expect(one == two)
   }
-}
-
-@Test func dictationCanBeJustAWave() {
-  let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
-  let home = CGPoint(x: 600, y: 64)
-  let small = PillLayout.frame(PillLayout.size, home: home, in: screen)
-  let wave = PillLayout.frame(PillLayout.wave, home: home, in: screen)
-  // It sits in the middle of where the bar would be, so the bar can take over in place.
-  #expect(wave.size == PillLayout.wave && small.contains(wave))
-  #expect(wave.midX == small.midX && wave.midY == small.midY)
 }
 
 @Test func answersAreAsWideAsTheirLines() {

@@ -99,6 +99,15 @@ private func state(_ change: (inout MacState) -> Void) -> MacState {
   // The same answer to another request is still an answer.
   #expect(CallVoice.line(working, done) != nil)
   #expect(CallVoice.line(MacState(), state { $0.answer = "Your timer is done." }) == "Your timer is done.")
+  // A reminder comes above what was said already. Only the reminder is new.
+  let both = state { $0.answer = "Your timer is done.\n\nOpened Safari." }
+  #expect(CallVoice.line(done, both) == "Your timer is done.")
+  #expect(CallVoice.line(working, both).map { $0.contains("timer") && $0.contains("Opened Safari") } == true)
+  #expect(CallVoice.line(state { ($0.failed, $0.status) = (true, "No Send button here") }, state { $0.answer = "Your timer is done.\n\nNo Send button here" }) == "Your timer is done.")
+  // A question comes under the answer, or goes from it because it was settled. The answer isn't read out again.
+  let longer = state { $0.answer = "It moves heat.\n\nSay “go on” for the next: Open Notes" }
+  #expect(CallVoice.line(state { $0.answer = "It moves heat." }, longer) == "Say “go on” for the next: Open Notes." && CallVoice.line(longer, state { $0.answer = "It moves heat." }) == nil)
+  #expect(CallVoice.line(state { $0.answer = "5" }, state { $0.answer = "55 degrees" }) == "55 degrees.")
   #expect(CallVoice.line(working, state { $0.status = "Done" }) == "Done.")
   #expect(CallVoice.line(working, state { $0.status = "Stopped. Still listening." }) == nil)
   let failed = state { ($0.failed, $0.status) = (true, "No Send button here") }
@@ -225,4 +234,24 @@ private final class Once: @unchecked Sendable {
   #expect(presses.add(spot, at: 3, within: 0.5) == 1)
   // Zooming in and then pressing another button isn't one.
   #expect(presses.add(CGPoint(x: 160, y: 100), at: 3.2, within: 0.5) == 1)
+}
+
+@Test func whatIsTypedOnThePhoneArrivesAsItIs() throws {
+  #expect(Typed(from: "hel", to: "hell") == Typed(text: "l"))
+  // The keyboard corrects a word.
+  #expect(Typed(from: "see you teh", to: "see you the ") == Typed(erased: 2, text: "he "))
+  #expect(Typed(from: "hello", to: "hell") == Typed(erased: 1, text: "") && Typed(from: "a", to: "a") == nil)
+  #expect(Typed(from: "👩\u{200D}💻", to: "") == Typed(erased: 1, text: ""))
+  #expect(Typed(text: "a  b\r\nc\u{7}\u{1B}").lines == ["a  b", "c"])
+  #expect(Typed(text: String(repeating: "a", count: Typed.limit + 1)).lines == nil && Typed(erased: -1, text: "").lines == nil)
+  for sent in [PhoneMessage.type(Typed(erased: 2, text: "he ")), .key("cmd+a")] { #expect(try Packet(sent).fromPhone == sent) }
+  // A Mac from before this doesn't say that it knows it.
+  let old = #"{"version":1,"mac":"Mac","hosts":[],"port":1,"displays":[]}"#
+  #expect(try JSONDecoder().decode(Welcome.self, from: Data(old.utf8)).takesKeys == nil)
+}
+@Test func threeFingersGoOneWayAtATime() throws {
+  #expect(Swipe(-60, 5) == .left && Swipe(60, -5) == .right && Swipe(4, -60) == .up && Swipe(-4, 60) == .down)
+  // Too short, or not clearly one way yet.
+  #expect(Swipe(-20, 0) == nil && Swipe(50, 50) == nil && Swipe(0, 0) == nil)
+  for swipe in [Swipe.left, .right, .up, .down] { #expect(try Packet(PhoneMessage.swipe(swipe)).fromPhone == .swipe(swipe)) }
 }

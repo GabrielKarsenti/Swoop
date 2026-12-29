@@ -113,6 +113,7 @@ public struct Journal: Codable, Equatable, Sendable {
   public struct Point: Equatable, Identifiable, Sendable {
     public let day: Date
     public let words: Int
+    public let requests: Int
     public var id: Date { day }
   }
   public struct Share: Equatable, Identifiable, Sendable {
@@ -121,7 +122,7 @@ public struct Journal: Codable, Equatable, Sendable {
     public var id: String { app }
   }
   public struct Stats: Equatable, Sendable {
-    public var total = 0, week = 0, dictations = 0, requests = 0
+    public var total = 0, week = 0, dictations = 0, requests = 0, weekRequests = 0
     /// Words a minute while talking. Nil until there is enough to tell.
     public var pace: Int?
     /// Days in a row, up to today or yesterday.
@@ -146,8 +147,12 @@ public struct Journal: Codable, Equatable, Sendable {
     }
     if timed >= 20, seconds > 5 { stats.pace = Int((Double(timed) / seconds * 60).rounded()) }
     stats.savedMinutes = max(0, Int(((Double(timed) / Self.typing) - seconds / 60).rounded()))
-    stats.points = (0..<span).reversed().map { back in Point(day: day(back), words: days[Self.key(day(back), calendar)]?.words ?? 0) }
+    stats.points = (0..<span).reversed().map { back in
+      let value = days[Self.key(day(back), calendar)]
+      return Point(day: day(back), words: value?.words ?? 0, requests: value?.requests ?? 0)
+    }
     stats.week = (0..<7).reduce(0) { $0 + (days[Self.key(day($1), calendar)]?.words ?? 0) }
+    stats.weekRequests = (0..<7).reduce(0) { $0 + (days[Self.key(day($1), calendar)]?.requests ?? 0) }
     func used(_ back: Int) -> Bool { days[Self.key(day(back), calendar)].map { $0.dictations + $0.requests > 0 } ?? false }
     // A day that has only begun doesn't break it.
     var back = used(0) ? 0 : 1

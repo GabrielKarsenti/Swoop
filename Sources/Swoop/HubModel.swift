@@ -73,7 +73,7 @@ struct HubCode: Identifiable {
 final class HubModel {
   enum Filter: String, CaseIterable, Identifiable {
     case all = "All"
-    case dictations = "Dictations"
+    case dictations = "Typed"
     case requests = "Requests"
     var id: String { rawValue }
     var kind: Journal.Kind? { self == .all ? nil : self == .dictations ? .dictation : .request }
@@ -83,6 +83,20 @@ final class HubModel {
   @ObservationIgnored var isShown: () -> Bool = { false }
   @ObservationIgnored private var following: AnyCancellable?
   let records: Records
+  let noctal: Noctal
+  let plans: Plans
+  let chats: ChatBook
+  let inbox: Inbox
+  let now: Now
+  let overseer: Overseer
+  /// “Answer macOS’s own pop-ups” is on.
+  private(set) var mayAnswerMac = false
+  /// The same question as in the menu, with what it exposes.
+  func allowMac() {
+    guard let app else { return }
+    app.setAccess(app.session.reach.union(.prompts))
+    refresh()
+  }
   var page: Hub? = .home { didSet { if page != oldValue { refresh() } } }
   var search = "" { didSet { if search != oldValue { find() } } }
   var filter = Filter.all { didSet { if filter != oldValue { find() } } }
@@ -113,9 +127,11 @@ final class HubModel {
   init(_ app: AppDelegate) {
     self.app = app
     records = app.session.records
+    (noctal, plans, chats, inbox) = (app.noctal, app.plans, app.chats, app.inbox)
+    (now, overseer) = (app.now, app.overseer)
     refresh()
     app.phone?.onChange = { [weak self] in self?.refresh() }
-    // Switches wait while Swoop works, and a dictation shows up when it ends.
+    // Switches wait while Swoop works, and a request shows up when it ends.
     following = app.session.objectWillChange.debounce(for: .milliseconds(150), scheduler: RunLoop.main).sink { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self, self.isShown() else { return }
@@ -129,7 +145,8 @@ final class HubModel {
     find()
     app.session.mind.refresh()
     let vault = app.session.mind.vault
-    let known = (vault.note(named: "Words")?.facts ?? []).map { HubWord(name: $0.name, also: $0.also) }
+    // The note's opening lines are facts without a name.
+    let known = (vault.note(named: "Words")?.facts ?? []).filter { !$0.name.isEmpty }.map { HubWord(name: $0.name, also: $0.also) }
     if words != known { words = known }
     if groups.isEmpty {
       let settings = app.settings
@@ -143,6 +160,7 @@ final class HubModel {
     } else {
       groups.forEach { $0.switches.forEach { $0.refresh() } }
     }
+    if mayAnswerMac != Access.allows(.prompts) { mayAnswerMac = Access.allows(.prompts) }
     if reach != app.reachLevel { reach = app.reachLevel }
     if opener != app.opener { opener = app.opener }
     movedBox = app.spot != .start
@@ -156,7 +174,7 @@ final class HubModel {
     if app.phone?.offer == nil, code != nil { code = nil }
     let session = app.session
     let now = [
-      HubPermission(id: "access", title: "Accessibility", why: "To notice Fn, and to type and click for you", isOn: session.access),
+      HubPermission(id: "access", title: "Accessibility", why: "To notice Control, and to type and click for you", isOn: session.access),
       HubPermission(id: "mic", title: "Microphone", why: "To hear you, while you hold the key or turn it on", isOn: session.mic),
       HubPermission(id: "screen", title: "Screen Recording", why: "To see the window in front when a request needs it", isOn: session.screen),
     ]
@@ -178,7 +196,7 @@ final class HubModel {
     }
     close()
     if self.days != days { self.days = days }
-    let newest = Array(records.journal.found("", kind: .dictation).lazy.filter { $0.text != nil }.prefix(4))
+    let newest = Array(records.journal.found("", kind: .request).lazy.filter { $0.text != nil }.prefix(4))
     if recent != newest { recent = newest }
   }
 
@@ -187,6 +205,33 @@ final class HubModel {
 
   // MARK: What the buttons do
 
+  func show(_ need: Now.Row) { app?.show(need.detail) }
+  func pauseAll() { app?.pauseAll() }
+  func goOn() { app?.pressGoOn() }
+  func stopRequest() { app?.session.stop() }
+  func hold(_ on: Bool) {
+    app?.session.isHeld = on
+    if on { app?.session.ask(.hold, isQuestion: false) }
+    app?.showState()
+  }
+  func addNext(_ text: String) -> Bool {
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let app, !text.isEmpty, text.count <= 1000, app.session.queue.count < 20 else { return false }
+    app.session.queue.append(text)
+    app.showState()
+    return true
+  }
+  func removeNext(_ number: Int, _ text: String) {
+    guard let app, app.session.queue.indices.contains(number), app.session.queue[number] == text else { return }
+    app.session.queue.remove(at: number)
+    app.showState()
+  }
+  func cancelWaiting(_ id: UUID) { app?.session.waiting.cancel(id) }
+  func goOn(_ old: Unfinished) { app?.goOn(old) }
+  func forget() {
+    app?.session.dropOffered()
+    app?.showState()
+  }
   func copy(_ text: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(text, forType: .string)

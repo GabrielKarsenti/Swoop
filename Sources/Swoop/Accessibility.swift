@@ -32,13 +32,23 @@ extension AXUIElement {
   }
   var label: String {
     for key in ["AXTitle", "AXDescription", "AXHelp", "AXPlaceholderValue"] {
-      let s = text(key).trimmingCharacters(in: .whitespacesAndNewlines)
+      let s = ActionPolicy.tidy(text(key))
       if !s.isEmpty { return String(s.prefix(120)) }
     }
     if ["AXStaticText", "AXHeading"].contains(text("AXRole")) {
-      return String(text("AXValue").prefix(120))
+      return String(ActionPolicy.tidy(String(text("AXValue").prefix(400))).prefix(120))
     }
-    return ""
+    return Self.namedBeside(text("AXRole"), attr("AXTitleUIElement"))
+  }
+  /// The words next to a control that has no name of its own. Every switch in System Settings is like that.
+  static func namedBeside(_ role: String, _ other: AnyObject?) -> String {
+    guard role == "AXSlider" || ActionPolicy.buttons.contains(role) || ActionPolicy.fields.contains(role),
+      let other, CFGetTypeID(other) == AXUIElementGetTypeID()
+    else { return "" }
+    let words = other as! AXUIElement
+    guard ["AXStaticText", "AXHeading"].contains(words.text("AXRole")) else { return "" }
+    let value = ActionPolicy.tidy(String(words.text("AXValue").prefix(400)))
+    return String((value.isEmpty ? ActionPolicy.tidy(words.text("AXTitle")) : value).prefix(120))
   }
   func setRect(_ rect: CGRect) throws {
     var size = rect.size
@@ -59,7 +69,7 @@ extension AXUIElement {
 struct Glimpse {
   private static let keys = [
     "AXRole", "AXTitle", "AXDescription", "AXHelp", "AXPlaceholderValue", "AXPosition", "AXSize",
-    "AXHidden", "AXURL", "AXVisibleChildren", "AXVisibleRows", "AXHeader",
+    "AXHidden", "AXURL", "AXVisibleChildren", "AXVisibleRows", "AXHeader", "AXTitleUIElement",
   ]
   private let element: AXUIElement
   private var values = [String: CFTypeRef]()
@@ -95,10 +105,12 @@ struct Glimpse {
   /// The same words as `AXUIElement.label`.
   var label: String {
     for key in ["AXTitle", "AXDescription", "AXHelp", "AXPlaceholderValue"] {
-      let s = text(key).trimmingCharacters(in: .whitespacesAndNewlines)
+      let s = ActionPolicy.tidy(text(key))
       if !s.isEmpty { return String(s.prefix(120)) }
     }
-    return ["AXStaticText", "AXHeading"].contains(role) ? String(element.text("AXValue").prefix(120)) : ""
+    return ["AXStaticText", "AXHeading"].contains(role)
+      ? String(ActionPolicy.tidy(String(element.text("AXValue").prefix(400))).prefix(120))
+      : AXUIElement.namedBeside(role, values["AXTitleUIElement"])
   }
   var children: [AXUIElement] {
     // A folder or a long list describes every row it has. Only the ones in view matter.
@@ -122,9 +134,22 @@ extension AXUIElement {
     else { return nil }
     return found
   }
+  /// That request makes browsers animate window moves, so pause it while moving one.
+  func steady(_ move: () throws -> Void) rethrows {
+    let key = "AXEnhancedUserInterface" as CFString
+    let enhanced = attr(key as String) as? Bool == true
+    if enhanced { _ = AXUIElementSetAttributeValue(self, key, kCFBooleanFalse) }
+    defer { if enhanced { _ = AXUIElementSetAttributeValue(self, key, kCFBooleanTrue) } }
+    try move()
+  }
   var process: pid_t? {
     var pid: pid_t = 0
     return AXUIElementGetPid(self, &pid) == .success ? pid : nil
+  }
+  /// Safari, Mail and others draw pages in a second process, whose controls carry that one's number.
+  /// Their window still belongs to the app.
+  func isPart(of target: Target) -> Bool {
+    process == target.pid || element("AXWindow")?.process == target.pid
   }
   func settable(_ key: String) -> Bool {
     var writable: DarwinBoolean = false
@@ -180,6 +205,17 @@ extension AXUIElement {
     }
     return String(words.joined(separator: " ").prefix(600))
   }
+  /// A dialog that asks for a password has a box for it.
+  var hasPasswordBox: Bool {
+    var (queue, pos) = ([self], 0)
+    while pos < queue.count, pos < 160 {
+      let node = queue[pos]
+      pos += 1
+      if node.text("AXRole") == "AXSecureTextField" || node.text("AXSubrole") == "AXSecureTextField" { return true }
+      queue += (node.attr("AXChildren") as? [AXUIElement] ?? []).prefix(40)
+    }
+    return false
+  }
   func belongs(to window: AXUIElement) -> Bool {
     if let owner = element("AXWindow"), CFEqual(owner, window) { return true }
     var parent = element("AXParent")
@@ -197,6 +233,10 @@ struct Target {
   let bundle: String
   let name: String
   let regular: Bool
+  /// macOS itself is asking. Swoop answers only when the user turned that on and their words ask for it.
+  let asks: Bool
+  /// It says it is macOS and isn't, so it may be after the password.
+  private let poses: Bool
   /// It stays behind the front app. Only direct presses work there, since keys and clicks go to the front.
   var behind = false
   init?(_ app: NSRunningApplication?) {
@@ -209,12 +249,20 @@ struct Target {
     #else
       bundle = id
     #endif
-    name = app.localizedName ?? id
+    var isMacs = app.bundleURL?.resolvingSymlinksInPath().path.hasPrefix("/System/Library/") == true
+    #if LAB
+      if bundle != id { isMacs = true }
+    #endif
+    asks = ActionPolicy.asks(bundle) && isMacs
+    poses = ActionPolicy.asks(bundle) && !isMacs
+    name = asks ? "macOS" : app.localizedName ?? id
     regular = app.activationPolicy == .regular
   }
-  var eligible: Bool { regular && ActionPolicy.allowsApp(bundle, name: name) }
-  /// Whether Swoop may learn names, habits and layouts here. Never in password apps.
-  var teaches: Bool { eligible && !ActionPolicy.holdsPasswords(bundle, name: name) }
+  var eligible: Bool {
+    !poses && (regular || asks || Access.allows(.freely)) && ActionPolicy.allowsApp(bundle, name: name)
+  }
+  /// Whether Swoop may learn names, habits and layouts here. Never in password apps or macOS's own windows.
+  var teaches: Bool { eligible && !asks && !ActionPolicy.holdsPasswords(bundle, name: name) }
   var valid: Bool {
     guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
       Target(app)?.bundle == bundle
@@ -236,7 +284,7 @@ struct Target {
     if let known = Self.engines.withLock({ $0[bundle] }) { return known }
     let folder = NSRunningApplication(processIdentifier: pid)?.bundleURL?
       .appendingPathComponent("Contents/Frameworks")
-    let found = ["Electron Framework.framework", "Chromium Embedded Framework.framework"].contains {
+    let found = ["Electron Framework.framework", "Chromium Embedded Framework.framework", "Codex Framework.framework"].contains {
       name in
       folder.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent(name).path) }
         == true
@@ -253,15 +301,7 @@ struct Target {
       Thread.sleep(forTimeInterval: 0.6)
     }
   }
-  /// That request makes browsers animate window moves, so pause it while moving one.
-  func steady(_ move: () throws -> Void) rethrows {
-    let key = "AXEnhancedUserInterface" as CFString
-    let app = app
-    let enhanced = app.attr(key as String) as? Bool == true
-    if enhanced { _ = AXUIElementSetAttributeValue(app, key, kCFBooleanFalse) }
-    defer { if enhanced { _ = AXUIElementSetAttributeValue(app, key, kCFBooleanTrue) } }
-    try move()
-  }
+  func steady(_ move: () throws -> Void) rethrows { try app.steady(move) }
   /// Running, but with no window to work in.
   var windowless: Bool {
     guard let windows = app.attr("AXWindows") as? [AXUIElement] else { return false }
@@ -279,7 +319,9 @@ struct Target {
     if ax.element("AXFocusedUIElement")?.offHands == true {
       throw Problem("A password box has the cursor. Fill it in yourself, then ask me to go on.")
     }
-    guard let win = ax.element("AXFocusedWindow") ?? ax.element("AXMainWindow"),
+    // A permission pop-up is in front without saying that its window is.
+    let only = asks ? (ax.attr("AXWindows") as? [AXUIElement])?.first : nil
+    guard let win = ax.element("AXFocusedWindow") ?? ax.element("AXMainWindow") ?? only,
       win.process == pid, ["AXWindow", "AXSheet"].contains(win.text("AXRole")),
       win.attr("AXMinimized") as? Bool != true, win.bounds != nil
     else { throw Problem("I don’t see an open window in " + name + ".") }
@@ -294,6 +336,8 @@ struct Found {
   let link: URL?
   /// The app doesn't name this control. The name comes from the picture memory.
   var borrowed = false
+  /// It is in a menu that is open, which lies outside the window.
+  var inMenu = false
   func canPress(in bundle: String) -> Bool {
     ActionPolicy.care(info, in: bundle) != .never && element.pressable
   }
@@ -373,6 +417,14 @@ struct ViewState {
     let start = ProcessInfo.processInfo.systemUptime
     if scan {
       target.wake()
+      // An open menu takes every click until it is closed, so what is in it comes first.
+      for item in Self.openMenu(of: target) {
+        let node = Glimpse(item)
+        guard ActionPolicy.clean(node.label), !node.label.isEmpty, ActionPolicy.care(label: node.label) != .never, let bounds = node.bounds,
+          bounds.width > 1, item.attr("AXEnabled") as? Bool != false
+        else { continue }
+        interactive.append(Found(info: Control(0, node.role, node.label), element: item, rect: bounds, link: nil, inMenu: true))
+      }
       // A sheet has to be answered before anything under it works.
       var queue = [Self.sheet(on: win) ?? win]
       var seen = Set<AXUIElement>()
@@ -395,9 +447,8 @@ struct ViewState {
           }
           continue
         }
-        guard
-          !["AXMenu", "AXMenuBar"].contains(role)
-        else { continue }
+        // The menus of the app itself are always there, also closed ones. One that a page draws is only there while it is open.
+        guard role != "AXMenuBar", role != "AXMenu" || el.attr("AXDOMClassList") != nil else { continue }
         if role == "AXWebArea", page == nil {
           page = node.url
           // Claude, ChatGPT and Obsidian are pages through and through, so only browsers count.
@@ -410,7 +461,7 @@ struct ViewState {
         let active = field || ActionPolicy.buttons.contains(role)
         if active
           || (labels.count < 320
-            && ["AXStaticText", "AXHeading", "AXImage", "AXRow", "AXCell"].contains(role))
+            && ["AXStaticText", "AXHeading", "AXImage", "AXRow", "AXCell", "AXSlider"].contains(role))
         {
           let label = node.label
           var name = label
@@ -446,9 +497,31 @@ struct ViewState {
     entries = (interactive + labels).enumerated().map { n, item in
       Found(
         info: Control(n + 1, item.info.role, item.info.label), element: item.element,
-        rect: item.rect, link: item.link, borrowed: item.borrowed)
+        rect: item.rect, link: item.link, borrowed: item.borrowed, inMenu: item.inMenu)
     }
     try validate()
+  }
+  /// The entries of a menu that is open, such as after a right click. The last one that opened comes first.
+  static func openMenu(of target: Target) -> [AXUIElement] {
+    guard !target.behind, let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+    else { return [] }
+    var menus = [AXUIElement]()
+    for window in windows where window[kCGWindowOwnerPID as String] as? pid_t == target.pid && window[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) {
+      guard let box = window[kCGWindowBounds as String] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: box) else { continue }
+      // A line between two entries answers nothing, so a few spots are tried.
+      for share in [0.5, 0.35, 0.65, 0.15] {
+        var node = target.app.element(at: CGPoint(x: rect.midX, y: rect.minY + rect.height * share))
+        for _ in 0..<4 {
+          guard let current = node, current.text("AXRole") != "AXMenu" else { break }
+          node = current.element("AXParent")
+        }
+        if let menu = node, menu.text("AXRole") == "AXMenu" {
+          if !menus.contains(where: { CFEqual($0, menu) }) { menus.append(menu) }
+          break
+        }
+      }
+    }
+    return menus.flatMap { ($0.attr("AXChildren") as? [AXUIElement] ?? []).prefix(120) }.filter { $0.text("AXRole") == "AXMenuItem" }
   }
   /// The sheet hanging from a window, such as “Save changes?”.
   static func sheet(on win: AXUIElement) -> AXUIElement? {
@@ -460,12 +533,12 @@ struct ViewState {
       !matchFrame || window.bounds == frame
     else { throw Problem("The window changed. Ask again.") }
     if let item {
-      guard item.element.process == target.pid, item.element.text("AXRole") == item.info.role,
+      guard item.element.isPart(of: target), item.element.text("AXRole") == item.info.role,
         item.element.label == item.info.label
-          || ((item.info.label == Self.unnamed || item.borrowed) && item.element.label.isEmpty), item.element.belongs(to: window),
+          || ((item.info.label == Self.unnamed || item.borrowed) && item.element.label.isEmpty), item.inMenu || item.element.belongs(to: window),
         !item.element.offHands,
         item.element.bounds == item.rect, item.element.attr("AXEnabled") as? Bool != false,
-        item.element.attr("AXHidden") as? Bool != true, frame.intersects(item.rect),
+        item.element.attr("AXHidden") as? Bool != true, item.inMenu || frame.intersects(item.rect),
         item.info.role != "AXLink" || (item.element.attr("AXURL") as? URL) == item.link
       else { throw Problem("That control moved or changed. Ask again.") }
     }
@@ -517,7 +590,7 @@ struct TextSelection {
   init(_ state: ViewState, writable: Bool) throws {
     try state.validate()
     guard let field = state.target.app.element("AXFocusedUIElement"),
-      field.process == state.target.pid,
+      field.isPart(of: state.target),
       field.belongs(to: state.window), !field.offHands,
       ActionPolicy.fields.contains(field.text("AXRole")), field.attr("AXEnabled") as? Bool != false,
       !writable || field.settable("AXSelectedText"),
@@ -566,7 +639,7 @@ struct TextSelection {
 extension ViewState {
   func readSelection() throws -> String {
     try validate()
-    guard let field = target.app.element("AXFocusedUIElement"), field.process == target.pid,
+    guard let field = target.app.element("AXFocusedUIElement"), field.isPart(of: target),
       field.belongs(to: window), !field.protectedField,
       let text = field.attr("AXSelectedText") as? String, !text.isEmpty, text.count <= 6000
     else { throw Problem("Select up to 6,000 characters in an accessible document.") }

@@ -9,7 +9,9 @@ public enum Notice {
   /// `written` means Swoop meant it as an answer. `asked` is the request it belongs to.
   public static func passes(_ text: String, written: Bool, asked: String = "") -> Bool {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty, !text.contains("?"), !text.contains(where: \.isNewline) else { return false }
+    // “Dropped “What’s on my calendar?”.” asks nothing.
+    let own = text.replacing(#/“[^“”]*”/#, with: "")
+    guard !text.isEmpty, !own.contains("?"), !text.contains(where: \.isNewline) else { return false }
     guard written else { return true }
     guard text.count <= 120, !wantsWords(asked) else { return false }
     let words = Rules.normal(text).split(separator: " ").map(String.init)

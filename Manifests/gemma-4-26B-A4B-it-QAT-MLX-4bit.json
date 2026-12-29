@@ -1,0 +1,86 @@
+{
+  "id": "lmstudio-community/gemma-4-26B-A4B-it-QAT-MLX-4bit",
+  "sha": "aa5e2e50376f54254d503276ca2222ea8569b95e",
+  "siblings": [
+    {
+      "rfilename": ".gitattributes",
+      "blobId": "52373fe24473b1aa44333d318f578ae6bf04b49b",
+      "size": 1570
+    },
+    {
+      "rfilename": "README.md",
+      "blobId": "aae1b98ca6fc10eb1d5f5c72e14cc7575a69cb0e",
+      "size": 2315
+    },
+    {
+      "rfilename": "chat_template.jinja",
+      "blobId": "333cfbf67adb71d9d9dbbcac2113bae2e047d15c",
+      "size": 18245
+    },
+    {
+      "rfilename": "config.json",
+      "blobId": "b0d4f6e5dae9c2a93ff05e8849ba43dfd4911c71",
+      "size": 33376
+    },
+    {
+      "rfilename": "generation_config.json",
+      "blobId": "5a376e9fca28bfac73fe81b623bd6e4d00bb0817",
+      "size": 203
+    },
+    {
+      "rfilename": "model-00001-of-00003.safetensors",
+      "blobId": "dfa24ff2ed12d7c0d4605049cb25d15b6862e095",
+      "size": 5275612587,
+      "lfs": {
+        "sha256": "898863f0d5eba7153a9c9b9443aac1969809f2149e88481c725b6da40783f129",
+        "size": 5275612587,
+        "pointerSize": 135
+      }
+    },
+    {
+      "rfilename": "model-00002-of-00003.safetensors",
+      "blobId": "26796f7734ac5237383c094674061766864cc0de",
+      "size": 5296718232,
+      "lfs": {
+        "sha256": "2abdca76ed4a647cfe8af680908894e2709b4e1221ddbbbef1b1edb14f60e303",
+        "size": 5296718232,
+        "pointerSize": 135
+      }
+    },
+    {
+      "rfilename": "model-00003-of-00003.safetensors",
+      "blobId": "f35778381b0395fd17283c2fc7112e36d2e6c8bd",
+      "size": 5036507755,
+      "lfs": {
+        "sha256": "a554f0fdb61bc9e510a5318e723a780c31434fd3e3dcdd3c16c700f835ade7b7",
+        "size": 5036507755,
+        "pointerSize": 135
+      }
+    },
+    {
+      "rfilename": "model.safetensors.index.json",
+      "blobId": "ebc8565a0ecf420c25627bc5b0edc699c5ba16e9",
+      "size": 176940
+    },
+    {
+      "rfilename": "processor_config.json",
+      "blobId": "13e92a44d19566f334d7450e7898935e16e16f3d",
+      "size": 902
+    },
+    {
+      "rfilename": "tokenizer.json",
+      "blobId": "1ff9f3e3439a939b971f9919e821bf87e835a503",
+      "size": 32169626,
+      "lfs": {
+        "sha256": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+        "size": 32169626,
+        "pointerSize": 133
+      }
+    },
+    {
+      "rfilename": "tokenizer_config.json",
+      "blobId": "bc035cce296eb8df57b7b07c0f7e0e6aee1872a3",
+      "size": 21874
+    }
+  ]
+}

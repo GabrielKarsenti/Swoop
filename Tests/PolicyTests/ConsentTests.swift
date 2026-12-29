@@ -34,12 +34,67 @@ import Testing
   for said in [
     "reply to Maya", "write Maya an email about Friday", "should I send it", "open the one Maya will send",
     "how do I send a message in Slack", "draft a reply and send it", "open the text box", "open my drafts",
-    "write a prompt that says add a form that people can send to me",
-    "write a prompt that says send an email when the build fails",
     "find the email from Sam", "open messages",
   ] {
     #expect(Consent.read(said).verdict == .ask, "\(said)")
   }
+}
+/// A prompt goes to the AI right away. Only “draft” and the ways to say “wait” keep it.
+@Test func promptsGoByThemselves() {
+  for said in [
+    "write a prompt that says add a form that people can send to me",
+    "write a prompt that says send an email when the build fails",
+    "write a prompt that says make the button blue", "write a prompt", "Write a prompt in my current Claude",
+    "Open Claude and write a prompt about the login page", "in claude write a prompt that says hello",
+    "can you write me a quick prompt to fix the footer", "write um a prompt to Claude that says that the page is slow",
+    "write a /goal prompt for Claude to finish the app", "write another prompt in a new chat to add a dark mode",
+    "write a prompt to draft an email to my professor", "write a prompt in claude to draft an email to my professor",
+    "write a prompt to ask me before it deletes anything important in the folder",
+    "write a prompt that makes it wait for me on every screen of the setup", "make a prompt for codex to clean up the tests",
+    "prompt it to add a footer", "prompt Claude to add a footer", "tell Claude to add a footer", "ask ChatGPT for three dinner ideas",
+    "write a message to Claude saying the build works", "type a prompt that says fix the notes app",
+    "so like can you tell it the sleep page keeps showing yesterday's night", "well could you ask claude why the build is slow",
+    "um can you write a prompt for claude code to like fix the thing", "tell it to keep going but skip the tests for now",
+    "have chat gpt compare the macbook air and the pro", "get claude to fix the login page",
+    "open a new claude chat and get it to review my physics lab report", "switch to claude and tell it to run the tests",
+    "ask claude to show me the plan first", "ask chatgpt to let me review it before it finishes", "tell claude to wait for me before it pushes", "tell claude to stop",
+    "in chat gpt ask for a lasagna recipe", "send a prompt to the noctal chat to fix the alarm", "reply to claude saying yes go ahead",
+    "write a prompt about my notes app", "draft a prompt to fix the footer\nok now write a prompt to fix the header",
+  ] {
+    #expect(Consent.read(said).verdict == .send, "\(said)")
+    #expect(Consent.sendsPrompt(said), "\(said)")
+    #expect(Reminder.line(for: said).contains("They want it sent"), "\(said)")
+  }
+  for said in [
+    "draft a prompt that says make the button blue", "draft a prompt to fix the footer", "Open Claude and draft a prompt about dogs",
+    "write a draft prompt about dogs", "write a prompt to fix the footer but don't send it yet",
+    "write a prompt to fix the footer and let me see it first", "write a prompt that says fix the footer, just a draft",
+    "write a prompt that says fix the footer. Leave it in the box.", "write a prompt to fix the footer, draft it first",
+    "write a prompt for claude to fix the login and send it tomorrow", "tell claude to fix the footer but don't send it",
+    "write a prompt about dogs\nactually don't send it", "um draft a prompt about dogs", "write a prompt about dogs, draft",
+    "um can you write a prompt to fix the footer but don't send it",
+    "so like can you tell claude to fix the footer but don't send it",
+  ] {
+    #expect(Consent.read(said).verdict == .hold, "\(said)")
+    #expect(!Consent.sendsPrompt(said), "\(said)")
+    #expect(!Reminder.line(for: said).contains("They want it sent"), "\(said)")
+  }
+  // Nothing to send, or nobody asked for a prompt.
+  for said in [
+    "write a prompt in my notes about dogs", "write a prompt in obsidian that says fix the footer", "open the prompt box",
+    "write me a prompt I can paste later", "write a note about the prompt", "how do I write a prompt", "make this prompt shorter",
+    "click the prompt field", "what prompt should I write", "open Claude", "write a prompt and copy it", "reply to the prompt",
+    "write into the prompt box hello", "get claude open", "have claude ready", "tell it to me", "what did I tell claude yesterday",
+    "so like can you tell it to me", "like the post about claude", "don't tell claude yet", "ask me how it went", "write an email about the prompt",
+  ] {
+    #expect(!Consent.sendsPrompt(said), "\(said)")
+    #expect(Consent.read(said).verdict != .send, "\(said)")
+  }
+  #expect(Consent.read("send the prompt to Claude tomorrow").verdict == .hold)
+  #expect(!Consent.waits("ask claude to show me the plan first") && !Consent.holds("ask claude to show me the plan first"))
+  #expect(Consent.holds("tell claude to fix the footer but don't send it") && Consent.holds("um draft a prompt about dogs"))
+  #expect(Consent.read("write a prompt about dogs").covers(nil) && Consent.read("write a prompt about dogs").covers("Send"))
+  #expect(!Consent.read("write a prompt about dogs").covers("Post"))
 }
 @Test func laterWordsWinAndOnlyCoverTheirOwnButton() {
   #expect(Consent.read("draft a reply to Maya\nok send it").verdict == .send)
@@ -84,7 +139,8 @@ import Testing
     ("reply to maya saying the draft looks great", .ask),
     ("reply to maya saying the draft looks great and send it", .send),
     ("reply to maya saying please send it by friday", .ask),
-    ("tell claude to write a draft of my essay", .hold),
+    // The draft is what Claude is asked for.
+    ("tell claude to write a draft of my essay", .send),
     ("open the drafts folder in gmail", .ask),
     ("open my sent mail", .ask),
     ("did my last email send", .ask),
@@ -105,6 +161,20 @@ import Testing
     let got = Consent.read(said).verdict
     if got != want { Issue.record("\(said) → \(got), wanted \(want)") }
   }
+}
+
+/// The ways people really ask, which used to wait or stop.
+@Test func askingToSendIsEnough() {
+  for said in [
+    "open messages and send a text to Lilah Murphy hi", "text her hi", "I want to send a text to Maya saying hi",
+    "I need to send an email to my professor asking for an extension", "I'd like to text mom I'm on my way",
+    "send a text to mom see you tomorrow", "text mom see you tomorrow", "send mom a text", "message Sam happy birthday",
+    "text Maya asking if she's free tomorrow", "I want to email Leo the notes",
+  ] { #expect(Consent.read(said).verdict == .send, "\(said)") }
+  for said in [
+    "I want to send it myself", "I'll send it", "I want to see it first", "I want to read it before it goes out",
+    "send a text to Maya tomorrow", "send the email I wrote tomorrow", "write to Maya, I need to check it first",
+  ] { #expect(Consent.read(said).verdict == .hold, "\(said)") }
 }
 
 /// Conditions, later times and second thoughts. True means it goes out after the countdown.

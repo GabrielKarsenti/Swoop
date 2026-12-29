@@ -9,15 +9,22 @@ app="$HOME/Library/Application Support/Swoop/build/Swoop.app"
 identity=-
 [[ -s .local/signing-identity ]] && identity="$(<.local/signing-identity)"
 mkdir -p "$app/Contents/"{Resources,MacOS}
-for program in Swoop VoiceWorker; do
+for program in Swoop VoiceWorker AskSwoop ClaudeUsage; do
   /usr/bin/install -m 755 ".build/release/$program" "$app/Contents/MacOS/$program"
 done
+# swift build writes down the oldest macOS as the SDK, and macOS then draws the window as in 2023. This is the SDK it was really built with.
+vtool -set-build-version macos 14.0 "$(xcrun --show-sdk-version)" -replace -output "$app/Contents/MacOS/Swoop" .build/release/Swoop
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/{infer.py,worker.sb,Swoop.icns} "$app/Contents/Resources/"
 # Starter notes. Swoop copies them once, to a folder the user can edit.
 rm -rf "$app/Contents/Resources/Memory"
 cp -R Resources/Memory "$app/Contents/Resources/Memory"
+# Noctal's usage pages and the script that gives sleep back when Swoop can't.
+rm -rf "$app/Contents/Resources/Noctal"
+cp -R Resources/Noctal "$app/Contents/Resources/Noctal"
 codesign --force --sign "$identity" --identifier local.swoop.assistant.speech "$app/Contents/MacOS/VoiceWorker"
+codesign --force --sign "$identity" --identifier local.swoop.assistant.ask "$app/Contents/MacOS/AskSwoop"
+codesign --force --sign "$identity" --identifier local.swoop.assistant.usage "$app/Contents/MacOS/ClaudeUsage"
 codesign --force --sign "$identity" "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
 plutil -lint "$app/Contents/Info.plist"

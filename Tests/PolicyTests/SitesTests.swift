@@ -95,3 +95,38 @@ import Testing
     }
   }
 }
+
+private func app(_ bundle: String, _ name: String) -> AppChoice {
+  AppChoice(bundle: bundle, name: name, url: URL(fileURLWithPath: "/Applications/\(name).app"))
+}
+
+@Test func claudeChatGPTAndCodexAreApps() throws {
+  for (said, name) in [
+    "open Claude": "Claude", "Go to Claude": "Claude", "go to claude.": "Claude", "open cloud": "Claude", "go back to the Claude desktop app": "Claude",
+    "Open Claude desktop": "Claude", "open up claude": "Claude", "open my claude app for me": "Claude", "open claude on my desktop": "Claude",
+    "show me claude": "Claude", "go to chat gpt": "ChatGPT", "Open ChatGPT, please": "ChatGPT", "launch the chatgpt app": "ChatGPT",
+    "open Codex": "Codex", "go to codex": "Codex", "open code x": "Codex", "switch to the codex app": "Codex",
+  ] {
+    guard case .app(let place)? = try Router.route(said, spoken: true).first else { Issue.record("\(said)"); continue }
+    #expect(Sites.assistant(place) == name, "\(said)")
+  }
+  #expect(try Router.route("go to Claude and scroll down") == [.app("Claude"), .action(.scroll(-1))])
+  // What they say about the website is still the website.
+  #expect(try Router.route("visit claude") == [.action(.browse(URL(string: "https://claude.ai/")!))])
+  #expect(try Router.route("go to claude.ai") == [.action(.browse(URL(string: "https://claude.ai")!))])
+  for page in ["claude website", "the claude website in chrome", "claude in chrome", "chatgpt online", "claude usage", "propeller chat in claude"] {
+    #expect(Sites.assistant(page) == nil, "\(page)")
+  }
+}
+
+@Test func theInstalledAppWinsUnlessTheyWantTheWebsite() {
+  let claude = app("com.anthropic.claudefordesktop", "Claude"), gpt = app("com.openai.codex", "ChatGPT"), atlas = app("com.openai.atlas", "ChatGPT Atlas")
+  let apps = [claude, gpt, atlas]
+  for name in ["Claude", "claude desktop", "my claude app on the desktop"] { #expect(AppChoice.asked(name, in: apps) == [claude], "\(name)") }
+  for name in ["ChatGPT", "chat gpt app", "Codex", "the codex app"] { #expect(AppChoice.asked(name, in: apps) == [gpt], "\(name)") }
+  let codex = app("com.example.codex", "Codex")
+  #expect(AppChoice.asked("codex", in: apps + [codex]) == [codex])
+  for name in ["the claude website", "chatgpt online", "claude in chrome"] {
+    #expect(AppChoice.asked(name, in: apps).isEmpty && Sites.find(name) != nil, "\(name)")
+  }
+}

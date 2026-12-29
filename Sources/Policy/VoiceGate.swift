@@ -26,6 +26,18 @@ public struct VoiceGate: Sendable {
   private static let hold = 16
   /// Pieces of sound kept from before the voice began, so its first sound isn't cut off.
   private static let before = 2
+  /// On a call the phone is in the person's hand, and nobody talks as evenly as into a desk
+  /// microphone: thinking out loud is often 20 dB softer than the sentence before it. So how loud they
+  /// were counts for little there, and it stays open longer.
+  private let isFar: Bool
+  private var within: Float { isFar ? 24 : Self.within }
+  private var hold: Int { isFar ? 40 : Self.hold }
+  private var before: Int { isFar ? 4 : Self.before }
+  private var similar: Float { isFar ? 24 : Self.similar }
+  /// Steps since the voice itself was heard.
+  private var quiet = Self.hold
+  /// The voice is there right now, apart from how long it stays open after it.
+  public var isVoiced: Bool { quiet < Self.hold }
   /// How long silence goes on to the speech model once nobody talks, in pieces.
   private static let settle = 14
 
@@ -51,14 +63,17 @@ public struct VoiceGate: Sendable {
   private var doubtful: [[Float]] = []
   private var doubt = Loudness()
 
-  public init(usual: Float? = nil) { self.usual = usual.map { min(max($0, -50), -8) } }
+  public init(usual: Float? = nil, isFar: Bool = false) {
+    self.usual = isFar ? nil : usual.map { min(max($0, -50), -8) }
+    self.isFar = isFar
+  }
 
   /// Two tenths of a second, less than the shortest “no”, and about as loud as the sentences
   /// before it. The loudest words of somebody across the room get through, but not as a sentence.
   public var isReal: Bool {
     guard sentence.steps > 9 else { return false }
     guard let now = sentence.loudness.typical, let loudest else { return true }
-    return now > loudest - Self.similar
+    return now > loudest - similar
   }
   private static let similar: Float = 9.5
   /// The loudest sentence so far.
@@ -79,7 +94,7 @@ public struct VoiceGate: Sendable {
     if doubtful.count > 250 { doubtful.removeFirst() }
     // It may turn out to be the start of a word, so it waits for the next piece.
     waiting.append(samples)
-    guard waiting.count > Self.before else { return [] }
+    guard waiting.count > before else { return [] }
     let old = waiting.removeFirst()
     return talking || closed <= Self.settle ? [[Float](repeating: 0, count: old.count)] : []
   }
@@ -96,18 +111,19 @@ public struct VoiceGate: Sendable {
       let level = filter.level(part[at..<(at + size)], rate: rate)
       at += size
       let floor = room.hear(level, voice: loudness.typical ?? usual ?? -28)
-      let near = max(usual.map { $0 - Self.below } ?? Self.faintest, loudness.typical.map { $0 - Self.within } ?? Self.faintest)
+      let near = max(usual.map { $0 - Self.below } ?? Self.faintest, loudness.typical.map { $0 - within } ?? Self.faintest)
       let start = max(floor + Self.above, near, Self.faintest)
       recent = recent.suffix(6) + [level > start]
       if level > floor + Self.above, level <= near { doubt.hear(level); stood += 1 }
       if recent.filter({ $0 }).count >= Self.needed || left > 0 && level > max(start - 5, floor + 5) {
-        left = Self.hold
+        left = hold
       } else if left > 0 {
         left -= 1
       }
       let spoken = left > 0 && level > start - 5
       newest = newest.suffix(Self.notice - 1) + [spoken ? level : nil]
       if left > 0 { isOpen = true }
+      quiet = spoken ? 0 : min(quiet + 1, Self.hold)
       guard spoken else { continue }
       loudness.hear(level)
       sentence.hear(level)

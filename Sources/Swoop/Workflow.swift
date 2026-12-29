@@ -5,12 +5,27 @@ import Policy
 extension Session {
   /// `done` holds steps that already ran while the user was still speaking.
   func submit(done: [Intent] = [], spoken: Bool = false) {
-    let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    let said = prompt.trimmingCharacters(in: .whitespacesAndNewlines), plain = Ear.called(said) ?? said
+    // “After that, open Notes” with nothing before it is just a request.
+    let text = Standing.next(plain) ?? plain
     guard !busy, proposal == nil, !text.isEmpty else { return }
-    if Rules.isStop(text) {
+    // “Stop” and “never mind” are a no to “Say “go on” or “forget it””, too. What is on the screen now counts for that.
+    let about = ShortAnswer(text).flatMap { about($0, spoken: spoken) }
+    if Rules.isStop(text), about == nil || Rules.stopsAll(text) {
       stop()
+      if Rules.stopsAll(text) { halt() }
       return
     }
+    // A single word soon after nobody answered a question about a password is that password. It isn't a request, and
+    // it must not end up in the history.
+    if let since = unanswered, ProcessInfo.processInfo.systemUptime - since < 1800, !text.contains(where: \.isWhitespace), about == nil {
+      (unanswered, prompt, result, answered) = (nil, "", "", false)
+      (failed, status) = (true, "I no longer wait for that password, so I didn’t keep what you just wrote. Ask for the whole thing again.")
+      return
+    }
+    unanswered = nil
+    if early != said { early = nil }
+    leave()
     refresh()
     // A new picture means the request is about it, so the built-in rules don't guess.
     let pictured = attach()
@@ -19,46 +34,40 @@ extension Session {
     replying = true
     if !pictured { recallImages() }
     if sealed { (sealed, earlier, missed) = (false, nil, nil) }
-    showed = (result, answered)
-    overheard = false
-    result = ""
-    answered = false
-    lasting = false
-    question = text
-    Desktop.clear()
-    if done.isEmpty { completed = [] }
-    expectedWindow = nil
-    finding = nil
-    endPursuit()
-    openBox = false
-    notice = ""
-    if typist != nil { lostBox = true }
-    typist = nil
-    expectedPID = target?.pid
-    goal = text
-    learned = ""
-    untold = nil
-    sentOnRequest = 0
-    didOnRequest = []
-    practiced = nil
-    worked = nil
+    reset(for: text, keepingSteps: !done.isEmpty)
     let feedback = done.isEmpty && !pictured ? Feedback.parse(text) : nil
     if feedback == nil { earlier = Earlier(text: text) }
+    // Before this begins, since a “go on” depends on what is going on.
+    let settled = done.isEmpty && text.count <= 4000 ? aside(text, for: about) : nil
     let id = begin("Working locally…")
     job = Task {
       do {
         try check(id)
         guard text.count <= 4000 else { throw Problem("Use at most 4,000 characters.") }
         var text = text
+        if let settled {
+          result = settled
+          answered = Asks.report(settled).count > 90
+          goal = ""
+          end("Done")
+          return
+        }
+        if done.isEmpty, Conversation.ends(text) {
+          (conversation, lastProject) = (Conversation(), nil)
+          result = "Okay, we start fresh."
+          goal = ""
+          end("Done")
+          return
+        }
+        if done.isEmpty, let wish = AwakeWish.parse(text), let onAwake {
+          if case .open = wish { onYield?() }
+          result = try await onAwake(wish)
+          end("Done")
+          return
+        }
         if done.isEmpty, let later = Later.parse(text) {
           sequence = [.later(later)]
           try await advance(id)
-          return
-        }
-        if done.isEmpty, Later.cancels(text), !waiting.isEmpty {
-          let count = waiting.cancelAll()
-          result = count == 1 ? "Cancelled it." : "Cancelled all \(count)."
-          end("Cancelled")
           return
         }
         if pictured {
@@ -109,14 +118,14 @@ extension Session {
         }
         let open = ["open it", "open the folder", "open that", "open the project", "open that project"]
         if mode == .auto, done.isEmpty, let lastProject, open.contains(Rules.normal(text)),
-          recent.last?.contains(lastProject) == true
+          conversation.mentions(lastProject)
         {
           sequence = [.insight(.project(lastProject, .folder))]
           try await advance(id)
           return
         }
         if mode == .auto, done.isEmpty, !live, !share,
-          let insight = Insight.parse(text, in: mind.vault, front: target?.bundle)
+          let insight = Insight.parse(text, in: mind.vault, front: target?.bundle), isMine(insight)
         {
           sequence = [.insight(insight)]
           try await advance(id)
@@ -138,7 +147,10 @@ extension Session {
             let names = await names()
             if names(text) { sequence = [.app(text)] }
           }
-          if canThink, !live, !share { sequence = thoughtful(sequence, text) }
+          if canThink, !live, !share {
+            // The answer to what Swoop just asked, or something only the conversation explains.
+            sequence = done.isEmpty && conversation.isActive() && (conversation.asks() && !spoken || sequence.contains(where: Self.pointsBack)) ? [.pursue(text)] : thoughtful(sequence, text)
+          }
           if sequence.count == 1, case .question = sequence.first,
             !text.lowercased().hasPrefix("ask ")
           {
@@ -149,6 +161,158 @@ extension Session {
         try await advance(id)
       } catch { fail(error, id) }
     }
+  }
+  private static func pointsBack(_ step: Intent) -> Bool {
+    switch step {
+    case .app(let name), .press(let name): return Conversation.pointsBack(name)
+    default: return false
+    }
+  }
+  /// Nothing of the request before this one carries over.
+  func reset(for text: String, keepingSteps: Bool = false) {
+    showed = (result, answered, questions)
+    overheard = false
+    result = ""
+    answered = false
+    lasting = false
+    question = text
+    asker = ""
+    Desktop.clear()
+    if !keepingSteps { completed = [] }
+    expectedWindow = nil
+    finding = nil
+    endPursuit()
+    openBox = false
+    notice = ""
+    if typist != nil { lostBox = true }
+    typist = nil
+    expectedPID = target?.pid
+    goal = text
+    learned = ""
+    untold = nil
+    sentOnRequest = 0
+    didOnRequest = []
+    practiced = nil
+    worked = nil
+    (weighty, isRepeat, risky, began) = (false, false, nil, Date())
+    (isHeld, strayed, theirs, resumes) = (false, false, nil, false)
+  }
+  /// Goes on with what Swoop was in the middle of when it closed. The steps that are done stay done.
+  func goOn(_ old: Unfinished) {
+    guard !busy, proposal == nil else { return }
+    offered = old.open?.first
+    // A “no” from now on is about this one, and not about what else was asked.
+    questions.getCompany()
+    defer { askLater() }
+    // What was in line after it goes on as well, unless Swoop asked about that on its own.
+    if !questions.asked(.next) { isQueueHeld = false }
+    guard !old.words.isEmpty else { return }
+    // For a timer or a watched window they said it long before, and it still counts for no more than that.
+    early = old.isEarly == true ? old.words.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+    guard !old.done.isEmpty || old.risky != nil || old.isChat else {
+      prompt = old.words
+      submit()
+      return
+    }
+    if sealed { (sealed, missed) = (false, nil) }
+    refresh()
+    reset(for: old.words)
+    (completed, began, weighty, isRepeat) = (old.done, old.began, old.isWeighty, old.isWeighty || old.risky != nil || old.isChat)
+    sentOnRequest = old.sent
+    earlier = Earlier(text: old.words)
+    let id = begin("Going on where I was…")
+    job = Task {
+      do {
+        if let rest = old.rest {
+          // The same steps as before. Claude might take “open mail” for a website.
+          sequence = rest
+        } else {
+          for _ in 0..<50 where !canThink { try await Task.sleep(for: .milliseconds(200)) }
+          guard canThink else { throw Problem("I need Claude, ChatGPT or this Mac’s own model to go on in the middle of “" + old.words.prefix(80) + "”. Ask again when it’s there.") }
+          sequence = [.pursue(old.words)]
+          resumes = true
+        }
+        try await advance(id)
+      } catch { fail(error, id) }
+    }
+  }
+  /// Whether Swoop itself knows that. “Find the post about boats” may also mean one on a website.
+  private func isMine(_ insight: Insight) -> Bool {
+    guard case .saved(let ask) = insight else { return true }
+    return ask.isSure || hasSaved?(ask) ?? false
+  }
+  /// Words about what Swoop does, and not something to do in an app. They never touch the request that
+  /// is running, also when that is another app's. Nil when it is a request like any other.
+  func aside(_ text: String, spoken: Bool = false) -> String? { aside(text, for: ShortAnswer(text).flatMap { about($0, spoken: spoken) }) }
+  /// `about` is the question it answers.
+  private func aside(_ text: String, for about: Questions.About?) -> String? {
+    let words = Rules.normal(text)
+    let runs = works
+    let answer = ShortAnswer(text), soon = soon
+    // Whatever they said, the last question isn't the newest thing any more. A timer only takes it from the screen for a while.
+    if early != nil, !runs { questions.getCompany() } else { questions.moveOn() }
+    if let answer {
+      if runs, !isHeld {
+        // Claude asked something, so these are for Claude.
+        if pursuit?.question != nil { return nil }
+        if !busy, let step = proposal, answer == .goOn || answer == .yes { return "This waits for your yes. Say “" + (step.yes ?? .act).words + "”, or “stop” to leave it." }
+      }
+      // “Forget it” in the middle of a request is about that one. And a “yes” from a timer, said long before, is none.
+      if let about, !(runs && answer == .forget), early == nil || answer != .yes, let said = settle(answer, about, runs: runs) { return said }
+    }
+    // “One minute” answers Claude's “For how long?”, and “wait” its “Now, or wait until tomorrow?”.
+    let isReply = runs && pursuit?.question != nil && (words.contains("one ") || ShortAnswer.waits.contains(words))
+    if !isReply, ShortAnswer.holds.contains(words) || ShortAnswer.waits.contains(words) && !counting && !chatting {
+      if runs {
+        isHeld = true
+        ask(.hold, isQuestion: false)
+        return "Paused. Say “go on” when I should."
+      }
+      if soon == .before {
+        putOff()
+        return "I’ll wait with that. Say “go on” when I should."
+      }
+      if !queue.isEmpty, !isQueueHeld {
+        isQueueHeld = true
+        ask(.next, isQuestion: false)
+        return "I’ll wait with the next one. Say “go on” when I should."
+      }
+    }
+    if !queue.isEmpty, ["clear the queue", "empty the queue"].contains(words) || isQueueHeld && ["forget them", "drop them", "forget all of them", "drop all of them"].contains(words) {
+      queue = []
+      return "Dropped what was next."
+    }
+    // Words said long before, for a timer or a watched window, never let it say yes for them. They may end that.
+    if let wish = Standing.parse(text), early == nil || !wish.approves {
+      var said = [String]()
+      // “Stop watching ChatGPT” may mean its window as well.
+      if case .end(_, alerts: true) = wish, let about = Later.ending(text), let ended = waiting.end(about: about) { said.append(ended) }
+      // Swoop has a switch with the same name for its own steps, and off means off for both.
+      if case .end(nil, _) = wish, words.range(of: #"\bauto(?:matic(?:ally)?)?(?:\b|approv)"#, options: .regularExpression) != nil, let ended = onSetting?(.approve, false) { said.append(ended) }
+      if let done = onStanding?(wish) { said.insert(wish == .goOn && !runs ? andOpen(done) : done, at: 0) }
+      // “Don't accept anything” takes back what the running request may accept, too.
+      if !said.isEmpty, runs, pursuit != nil, case .end(nil, _) = wish, !Asked.read(ownWords).times.isEmpty { steering.append(text) }
+      if !said.isEmpty { return said.joined(separator: " ") }
+      // Nothing of the kind is set up. During a request the words are for that one.
+      if !runs, case .end(let askers, let alerts) = wish {
+        guard let askers else { return "I don’t say yes for anyone, so every question comes to you." }
+        let names = Standing.list(askers.map(\.title))
+        return alerts ? "I wasn’t watching " + names + "." : "I don’t say yes for " + names + ", so everything " + (askers.count == 1 ? "it asks" : "they ask") + " comes to you."
+      }
+    }
+    if let about = Later.ending(text), let said = waiting.end(about: about) { return said }
+    if let wish = Later.cancels(text), let said = waiting.cancel(wish) { return said }
+    // During a request the words may be for that one.
+    if !runs, Later.isForSwoop(text) {
+      return waiting.isEmpty ? "I’m not watching anything, and no reminder is set." : "Nothing I watch or remind you of is about that. Say “what are you doing?” for all of it."
+    }
+    // “When you’re done, send it” means what this request makes. By the time it is over, something else may be in front.
+    if runs, let next = Standing.next(text), !Later.vague(next) {
+      guard queue.count < 20 else { return "There are already 20 things in line." }
+      queue.append(next)
+      return isQueueHeld ? "It’s in line, and all of them wait for your “go on”: " + next : Asks.comes(next, behind: queue.count - 1)
+    }
+    return nil
   }
   /// Hand questions and open-ended steps to the brain. Plain commands stay instant.
   private func thoughtful(_ steps: [Intent], _ text: String) -> [Intent] {
@@ -193,16 +357,19 @@ extension Session {
     return state
   }
   func advance(_ id: UUID) async throws {
+    // Claude heard everything they said for it, and has its own way to send.
+    var chased = false
     while !sequence.isEmpty {
       try check(id)
-      guard completed.count < (pursuit == nil ? Router.limit : 200) || chatting else {
+      guard completed.count < (pursuit == nil ? Router.limit : FullAccess.isOn ? 1000 : 200) || chatting else {
         throw Problem("Stopped after \(completed.count) steps.")
       }
       refresh()
-      let current = target
       let next = sequence[0]
       var chasing: String?
       if case .pursue(let text) = next { chasing = text }
+      if chasing == nil, strayed { try await comeBack(id) }
+      let current = target
       guard chasing != nil || current?.pid == expectedPID else {
         throw Problem("Active app changed. Sequence stopped.")
       }
@@ -211,6 +378,7 @@ extension Session {
       do {
         if let chasing {
           request = try await pursue(chasing, id: id)
+          chased = true
         } else {
           request = try await prepare(next, current: current, id: id)
         }
@@ -233,16 +401,33 @@ extension Session {
       }
       try check(id)
       if chasing == nil, !steering.isEmpty, case .pursue = sequence.first { continue }
-      guard let request else { continue }
+      guard var request else { continue }
       if pursuit != nil { sequence = [next] }
       if case .plan = next, completed.count + 1 < Router.limit { sequence.append(next) }
+      vet(&request)
+      // Not for a timer, a watched window, another app or a plan of the brain, whatever is turned on.
+      if pursuit != nil || early != nil || visit != nil, request.answersClaude {
+        guard pursuit != nil else { throw Problem("Claude is asking you something, and only you answer that. Say or press it while it’s open.") }
+        pursuit?.failed(request.title, "Claude asks the user something here, and only the user may answer it. Don’t press, type or send anything in this window. Tell them it waits for them.")
+        continue
+      }
+      if FullAccess.isOn {
+        try await doFreely(request, next, id: id)
+        continue
+      }
       // With questions turned off, only the user's own “not yet” or “tomorrow” still holds a step.
-      let free = Access.allows(.freely) && !Consent.waits(pursuit?.words ?? goal)
+      let words = ownWords
+      // And only their own words let something through that macOS itself asks about.
+      let lets = request.lets
+      let isAsked = !lets || Asked.answers(words, request.answer, window: request.asked, done: didOnRequest, early: early)
+      if lets, !isAsked || request.answer != nil { request.showsPrompt() }
+      // After a restart nobody knows for sure what went out, so it asks before it does something like that again.
+      let free = isAsked && Access.allows(.freely) && !Consent.waits(words) && !isRepeat
       var disposition = request.decision.disposition(autoApprove: free || autoApprove && !request.guess)
       if request.yes != nil, disposition != .blocked {
         // The user asked Swoop to hold this chat, which covers the messages in it.
-        disposition = request.agreed && autoApprove ? .run(approved: true) : .review
-        if disposition == .review, free || (autoApprove && preapproved(request)) {
+        disposition = request.agreed && !lets && autoApprove && visit == nil ? .run(approved: true) : .review
+        if disposition == .review, free || (autoApprove && !isRepeat && (lets ? isAsked : preapproved(request))) {
           let again = didOnRequest.last.map { $0.deed == request.deed } ?? false
           let before = (sentOnRequest, didOnRequest)
           tally(request)
@@ -251,7 +436,7 @@ extension Session {
           do {
             // The box is read again, so what is shown is what goes.
             try await deliver(
-              request.action == .send ? try await letter(id, expecting: nil) : request, brief: again, id: id)
+              request.action == .send && !request.boxless ? try await letter(id, expecting: nil) : request, brief: again, id: id)
           } catch let error as Problem where pursuit != nil {
             try check(id)
             pursuit?.failed(request.title, error.message)
@@ -262,32 +447,25 @@ extension Session {
         disposition = .run(approved: true)
       }
       switch disposition {
-      case .blocked: throw Problem("I can’t do that one. You have to do it yourself.")
-      case .review:
-        proposal = request
-        end(
-          request.yes.map { "Say “" + $0.words + "” to " + ($0 == .send ? "send this." : "go ahead.") }
-            ?? "Review this step within 45 seconds.")
-        expiry?.cancel()
-        expiry = Task { [weak self] in
-          try? await Task.sleep(for: .seconds(45))
-          guard let self, !Task.isCancelled, self.proposal?.id == request.id else { return }
-          self.closeReply("I waited for your yes, but it didn’t come.", failed: true)
-          self.proposal = nil
-          self.sequence = []
-          self.endPursuit()
-          self.failed = true
-          self.status = "Review expired. Ask again."
-          Desktop.clear()
-        }
-        return
-      case .run(let approved): try await attempt(request, approved: approved, id: id)
+      case .blocked:
+        try goAround(request, next)
+        continue
+      case .review: return review(request)
+      case .run(let approved):
+        do { try await attempt(request, approved: approved, id: id) } catch is Detour { again(next) }
       }
     }
     if overheard {
       // Carry on as if nothing was said. An answer being read stays up.
       overheard = false
-      (result, answered) = showed
+      (result, answered) = (showed.result, showed.answered)
+      // The question stays as well. A plain “yes” may be for whoever they talk to, so only “go on” counts from now on.
+      var same = showed.questions
+      same.moveOn()
+      if questions == same {
+        questions = showed.questions
+        questions.getCompany()
+      }
       earlier = nil
       goal = ""
       closeReply("Nothing. It didn’t sound like it was meant for me.")
@@ -295,11 +473,14 @@ extension Session {
       return
     }
     // “Write a prompt that says … and send it”, typed in the bar.
-    if pursuit == nil, autoApprove, sentOnRequest == 0, completed.last?.hasPrefix("Type in") == true,
-      Consent.read(goal).covers(nil)
+    if !chased, pursuit == nil, autoApprove || visit != nil, sentOnRequest == 0, !isRepeat, completed.last?.hasPrefix("Type in") == true,
+      Consent.sendsTyped(goal)
     {
       try await arrived()
       let step = try await letter(id, expecting: nil)
+      // An app the person trusts asked for it in the same words.
+      let trusts = visit != nil && Visitor.isTrusted && Access.allows(.freely)
+      guard FullAccess.isOn || trusts || Consent.read(ownWords).covers(nil) else { return review(step) }
       sentOnRequest = 1
       try await deliver(step, id: id)
       try await advance(id)
@@ -307,7 +488,8 @@ extension Session {
     }
     if result.isEmpty && !completed.isEmpty { result = completed.joined(separator: " · ") }
     earlier?.outcome = completed.isEmpty ? "Answered" : completed.joined(separator: ", ")
-    await improve()
+    let isOurs = visit == nil
+    if isOurs { await improve() }
     if !steering.isEmpty, pursuit == nil, canThink, !goal.isEmpty {
       // Something was typed at the very end.
       sequence = [.pursue(goal)]
@@ -324,10 +506,10 @@ extension Session {
       answered = true
       notice = ""
     }
-    if !goal.isEmpty {
+    if !goal.isEmpty, isOurs {
       // Private text read on this Mac is never repeated here.
-      let outcome = !completed.isEmpty ? completed.joined(separator: ", ") : shareable ? result : "answered"
-      recent = Array((recent + [(sealed ? "Something with a password" : goal) + " → " + outcome.prefix(300)]).suffix(4))
+      let hides = sealed || !Unfinished.mayKeep(goal)
+      conversation.add(hides ? "Something with a password" : goal, did: completed, answer: hides || !shareable ? "" : result)
     }
     shareable = false
     if sealed { (sealed, earlier, missed) = (false, nil, nil) }
@@ -336,35 +518,43 @@ extension Session {
       singleWindow = nil
     }
     if !completed.isEmpty { recentQA = "" }
-    if held, completed.contains(where: { $0.hasPrefix("Type in") }), !result.contains("send it") {
+    if held, isOurs, completed.contains(where: { $0.hasPrefix("Type in") }), !result.contains("send it") {
       result += (result.isEmpty ? "" : "\n\n") + "It’s written and waiting for you. Say or type “send it” when it should go."
       answered = true
     }
     expectedWindow = nil
     goal = ""
-    end(completed.isEmpty ? "Ready on this Mac" : "Finished · \(completed.count) steps")
-    if !completed.isEmpty { portrayLater() }
+    end(completed.isEmpty ? "Ready on this Mac" : completed.count == 1 ? "Finished" : "Finished · \(completed.count) steps")
+    if !completed.isEmpty, isOurs { portrayLater() }
   }
-  /// “… and send it” is already a yes, once for each time they said it, and so are “delete the
-  /// note” and “buy it”. Only their own words count, and only for a button that does what they said.
-  private func preapproved(_ request: Proposal) -> Bool {
-    guard request.yes != nil, !request.guess else { return false }
-    let words = pursuit?.words ?? goal
-    let consent = Consent.read(words)
-    let sends = sentOnRequest < consent.verbs.count
-    guard let deed = request.deed else {
-      // Return, or a Send button without a name.
-      return request.action == .send && consent.covers(nil) && sends
+  /// One way that doesn't work isn't the end of the request. The brain tries the next one.
+  func goAround(_ request: Proposal, _ next: Intent) throws {
+    let why = Problem("That control can’t be used this way. Use its place in the picture, a key or a menu.", gap: true)
+    if let pursuit {
+      pursuit.failed(request.title, why.message)
+    } else if escalates(why, next) {
+      unlearn()
+      sequence = [.pursue(goal)]
+    } else {
+      throw Problem("I couldn’t do “" + request.title + "” here. Try saying it another way.", gap: true)
     }
-    if [.send, .post, .submit].contains(deed) { return consent.covers(request.label) && sends }
-    // “Press enter” in a terminal runs the command.
-    if deed == .run, request.action == .send, consent.covers(nil), sends { return true }
-    guard Asked.read(words).covers(deed, request.label ?? request.title, done: didOnRequest, dialog: request.dialog, message: request.message) else {
-      return false
+  }
+  /// The same step again, for the screen as it is now.
+  func again(_ next: Intent) {
+    if case .plan = next, sequence.last == next { return }
+    sequence.insert(next, at: 0)
+  }
+  /// Wait until the app that was opened is in front. One that starts for the first time takes a second or two, and
+  /// a question of macOS's stays in front until the app is asked for again.
+  private func arrive(_ pid: pid_t, _ id: UUID) async throws {
+    for n in 1...30 {
+      try check(id)
+      guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+        NSWorkspace.shared.frontmostApplication?.processIdentifier != pid
+      else { return }
+      if n % 10 == 0, app.isFinishedLaunching, let url = app.bundleURL { try? await Desktop.reopen(url) }
+      try await Task.sleep(for: .milliseconds(100))
     }
-    // Nobody can say yes to a price they can't see. A table for two has none, a hotel room does.
-    if deed == .book, request.price == nil { return !(request.state?.lines ?? []).contains { !Deed.amounts(in: $0).isEmpty } }
-    return deed != .pay || request.price != nil
   }
   func tally(_ request: Proposal) {
     if let deed = request.deed, ![.send, .post, .submit].contains(deed) {
@@ -374,7 +564,7 @@ extension Session {
     }
   }
   /// They asked for a draft, or to see it first.
-  private var held: Bool { Consent.read(goal).verdict == .hold }
+  private var held: Bool { FullAccess.isOn ? Consent.keepsBack(goal) : Consent.read(goal).verdict == .hold }
   /// Notice when a rewording works after a miss, and offer to keep it.
   private func improve() async {
     notebook.solved(goal)
@@ -412,39 +602,56 @@ extension Session {
       + missed.text + "”."
   }
   func approve() {
-    guard let pending = proposal, !busy else { return }
+    guard var pending = proposal, !busy else { return }
+    // It is as old as this yes, however long they had it paused.
+    pending.created = ProcessInfo.processInfo.systemUptime
+    let step = pending
     expiry?.cancel()
     proposal = nil
+    isHeld = false
     let id = begin("Running approved step…")
     job = Task {
       do {
         try check(id)
-        try await attempt(pending, approved: true, id: id)
+        if try await waitForThem(id) { try await comeBack(id) }
+        try await attempt(step, approved: true, id: id)
         try await advance(id)
       } catch { fail(error, id) }
     }
   }
   /// While the brain is working, a step that fails is something to work around.
   func attempt(_ request: Proposal, approved: Bool, id: UUID) async throws {
-    do { try await execute(request, approved: approved, id: id) } catch is Detour {
+    do { try await execute(request, approved: approved, id: id) } catch let detour as Detour {
       try check(id)
-      pursuit?.failed(request.title, "The user said something new first, so it did not run")
+      Desktop.acted = false
+      if case .said = detour {
+        pursuit?.overtaken(request.title)
+      } else if let pursuit {
+        pursuit.postponed(request.title)
+      } else {
+        throw detour
+      }
     } catch let error as Problem {
       try check(id)
       guard let pursuit else { throw error }
       pursuit.failed(request.title, error.message)
     }
   }
-  private func execute(_ request: Proposal, approved: Bool, id: UUID) async throws {
+  private func execute(_ first: Proposal, approved: Bool, id: UUID) async throws {
     try check(id)
-    guard !request.expired else { throw Problem("Approval expired. Ask again.") }
+    guard !first.expired else { throw Problem("Approval expired. Ask again.") }
+    // The person comes first. After a wait another app may be in front, and a step never lands in the wrong one.
+    try await letThemType(id, first)
+    var request = first
+    request.created = ProcessInfo.processInfo.systemUptime
     if let state = request.state {
       guard state.target.valid, state.target.behind || (expectedPID == state.target.pid && target?.pid == expectedPID)
       else {
         throw Problem("App changed. Ask again.")
       }
     }
-    try await letThemType(id)
+    stepping = true
+    defer { stepping = false }
     status = request.title + "…"
     if showsSteps {
       // Slow enough to follow.
@@ -455,12 +662,20 @@ extension Session {
     }
     switch request.action {
     // Spotlight and typing need the keyboard to be with the app, not the pill.
-    case .open, .dictate, .key, .click, .pick, .send, .reveal: onYield?()
+    case .open, .dictate, .key, .click, .mouse, .pick, .send, .reveal: onYield?()
     default: break
     }
+    if request.yes != nil {
+      (weighty, risky) = (true, request.title)
+      onBookmark()
+    }
+    defer { risky = nil }
     var outcome = try await runStep(request, approved)
     try check(id)
-    if let said = request.said, let state = request.state {
+    let own = request.state?.target.behind == true ? nil : outcome.nextPID ?? request.state?.target.pid
+    if let own { pursuit?.home = own }
+    // They began to talk while this step ran, and it put another app in front.
+    if let said = request.said, let state = request.state, !state.target.asks {
       switch request.action {
       case .press(let n), .focus(let n):
         if let item = state.entries.first(where: { $0.info.id == n }) {
@@ -524,13 +739,14 @@ extension Session {
     if pursuit != nil {
       // The next look waits for the screen to settle by itself.
       try await Task.sleep(for: .milliseconds(outcome.nextPID == nil ? 50 : 120))
+      if let pid = outcome.nextPID { try await arrive(pid, id) }
       try check(id)
       refresh()
     } else if !sequence.isEmpty {
       try await Task.sleep(for: .milliseconds(outcome.nextPID == nil ? 160 : 300))
       try check(id)
       refresh()
-      guard target?.pid == expectedPID else {
+      guard strayed || target?.pid == expectedPID else {
         throw Problem("The active app changed. Sequence stopped.")
       }
     }
@@ -549,7 +765,7 @@ extension Session {
     case .key(let key): did = key.care(inField: false, searching: false) == .free ? .key(key) : .other
     default: did = .other
     }
-    if did == .other || request.yes != nil { pursuit.trail = nil } else { pursuit.trail?.append(did) }
+    if did == .other || request.yes != nil || request.state?.target.asks == true { pursuit.trail = nil } else { pursuit.trail?.append(did) }
   }
   func remember(_ request: Proposal, _ outcome: Outcome) {
     // The box keeps showing the chat.
@@ -563,6 +779,8 @@ extension Session {
     lastActions.insert(outcome.message, at: 0)
     lastActions = Array(lastActions.prefix(Router.limit))
     completed.append(request.title)
+    risky = nil
+    onBookmark()
     if let name = request.named, let spot = request.spot, let state = request.state {
       pursuit?.named.append((name, spot, state.frame, state.target.name, state.target.bundle))
     }
@@ -576,14 +794,14 @@ extension Session {
   }
 
   private func prepare(_ intent: Intent, current: Target?, id: UUID) async throws -> Proposal? {
+    if visit != nil, let why = Visitor.refuses(intent) { throw Problem(why) }
     switch intent {
     case .app(let name):
       // Swoop itself is a window here, not an app to look for.
       if let page = Hub.parse("open " + Rules.normal(name)) { return try recall(.hub(page), current: current) }
       let found = await Task.detached {
         let apps = AppInventory.installed()
-        let exact = AppChoice.matching(name, in: apps)
-        return exact.isEmpty ? AppChoice.matching(Sites.name(name), in: apps) : exact
+        return AppChoice.asked(name, in: apps)
       }.value
       try check(id)
       guard found.count < 2 else { throw Problem("Multiple matching apps. Open one manually.", gap: canThink) }
@@ -723,9 +941,12 @@ extension Session {
     case .backstage(let wish): return try await backstage(wish, id: id)
     default: break
     }
-    guard let current, current.valid, current.eligible else {
-      throw Problem("Select a supported window first.")
+    guard let current else { throw Problem("No window is in front. Click the one you mean, then ask again.") }
+    guard !current.asks || Access.allows(.prompts) else {
+      throw Problem("That’s macOS asking. Press it yourself, or on your iPhone with the hand button. To let me do it, turn on “Answer macOS’s own pop-ups” under Access in my menu.")
     }
+    guard current.valid else { throw Problem("Another window came to the front. Ask again.") }
+    guard current.eligible else { throw Problem("Access doesn’t let me work in " + current.name + " yet. You can change that in Swoop’s menu under Access.") }
     switch intent {
     case .action(let action):
       let state = try await snapshot(current, false)

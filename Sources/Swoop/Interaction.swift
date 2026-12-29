@@ -1,82 +1,88 @@
 import AVFoundation
 import AppKit
 import Carbon.HIToolbox
+import CoreAudio
 import Policy
 
 final class Microphone {
   struct Chunk: Sendable {
+    /// Where a turn on a call begins and ends, in line with the sound around it.
+    enum Mark: Sendable { case begins, ends }
     let data: Data
     let rate: Double
+    var mark: Mark?
     init(data: Data, rate: Double) { (self.data, self.rate) = (data, rate) }
     init(_ samples: [Float], rate: Double) { self.init(data: samples.withUnsafeBytes { Data($0) }, rate: rate) }
     var samples: [Float] { data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) } }
   }
-  private var engine: AVAudioEngine?
-  private var continuation: AsyncStream<Chunk>.Continuation?
-  private var changes: NSObjectProtocol?
+  /// Opening a microphone takes a moment, longer when the Mac is busy. The keys must never wait for it.
+  private let queue = DispatchQueue(label: "swoop.microphone", qos: .userInteractive)
+  private let lock = NSLock()
+  private var current: Opened?
   /// With Bluetooth headphones, listen with the Mac's own mic. Theirs makes speech muddy and
   /// turns music down to phone quality.
   var prefersMac = true
-  /// Which microphone it is, because the same voice is louder in one than in another.
-  private(set) var source = ""
+  private var place = (name: "", gain: Float(0))
+  /// Which microphone it is, because the same voice is louder in one than in another. Known once it is `ready`.
+  var source: String { lock.withLock { place.name } }
   /// The input volume it is set to, in decibels. Other apps change it.
-  private(set) var gain: Float = 0
-  /// The sound comes from a phone, and this Mac's own microphone stays off.
-  private(set) var isFar = false
-  func far() -> AsyncStream<Chunk> {
+  var gain: Float { lock.withLock { place.gain } }
+
+  /// The sound comes from a call, and nothing here opens a microphone.
+  var isFar: Bool { phone != nil }
+  /// The call is on this Mac and not on a phone.
+  private(set) var isHere = false
+  private var phone: AsyncStream<Chunk>.Continuation?
+  func far(here: Bool = false) -> AsyncStream<Chunk> {
     stop()
+    isHere = here
     let (stream, feed) = AsyncStream<Chunk>.makeStream(bufferingPolicy: .bufferingOldest(480))
-    continuation = feed
-    isFar = true
-    source = "phone"
-    gain = 0
+    phone = feed
+    lock.withLock { place = (here ? "call" : "phone", 0) }
     return stream
   }
-  func add(_ chunk: Chunk) {
-    if isFar { continuation?.yield(chunk) }
+  func add(_ chunk: Chunk) { phone?.yield(chunk) }
+  func add(_ mark: Chunk.Mark) {
+    var chunk = Chunk(data: Data(), rate: 16000)
+    chunk.mark = mark
+    phone?.yield(chunk)
   }
+
+  /// Returns at once. The sound comes as soon as the microphone is open.
   func start() throws -> AsyncStream<Chunk> {
     stop()
     guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
       throw Problem("Allow Microphone for Swoop.")
     }
     let (stream, feed) = AsyncStream<Chunk>.makeStream(bufferingPolicy: .bufferingOldest(480))
-    continuation = feed
-    do { try open(feed) } catch {
-      stop()
-      throw error
+    let prefersMac = prefersMac
+    let new = Opened(feed, on: queue) { (prefersMac ? Self.macMic : nil) ?? Self.usual }
+    new.onPlace = { [weak self] id in
+      let place = (Self.name(of: id), Self.gain(of: id))
+      self?.lock.withLock { self?.place = place }
     }
+    current = new
+    queue.async { new.begin() }
     return stream
   }
-  private func open(_ feed: AsyncStream<Chunk>.Continuation) throws {
-    let engine = AVAudioEngine()
-    let input = engine.inputNode
-    if prefersMac, let mac = Self.macMic { try? input.auAudioUnit.setDeviceID(mac) }
-    source = Self.name(of: input.auAudioUnit.deviceID)
-    gain = Self.gain(of: input.auAudioUnit.deviceID)
-    let format = input.outputFormat(forBus: 0)
-    guard format.channelCount > 0, format.sampleRate > 0, format.commonFormat == .pcmFormatFloat32,
-      !format.isInterleaved
-    else { throw Problem("Choose a microphone in System Settings → Sound.") }
-    let rate = format.sampleRate
-    input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(rate * 0.12), format: format) {
-      buffer, _ in
-      guard let ptr = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
-      feed.yield(Chunk(data: Data(bytes: ptr, count: Int(buffer.frameLength) * 4), rate: rate))
+  /// Waits until it is open, or says why it isn't.
+  func ready() async throws {
+    guard let current else { return }
+    try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+      queue.async { if let trouble = current.trouble { done.resume(throwing: trouble) } else { done.resume() } }
     }
-    self.engine = engine
-    // Connecting headphones stops the engine. Reopen it so a long session keeps hearing.
-    changes = NotificationCenter.default.addObserver(
-      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-    ) { [weak self] _ in
-      guard let self, let feed = self.continuation else { return }
-      self.close()
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-        guard self.continuation != nil, self.engine == nil else { return }
-        do { try self.open(feed) } catch { self.stop() }
-      }
-    }
-    try engine.start()
+  }
+  func stop() {
+    phone?.finish()
+    (phone, isHere) = (nil, false)
+    guard let old = current else { return }
+    current = nil
+    queue.async { old.end() }
+  }
+  deinit { stop() }
+
+  private static var usual: AudioDeviceID? {
+    read(kAudioHardwarePropertyDefaultInputDevice, of: AudioObjectID(kAudioObjectSystemObject)).flatMap { $0 == 0 ? nil : $0 }
   }
   private static func read(_ selector: AudioObjectPropertySelector, of id: AudioObjectID) -> UInt32? {
     var address = AudioObjectPropertyAddress(
@@ -84,6 +90,17 @@ final class Microphone {
     var value: UInt32 = 0
     var size = UInt32(MemoryLayout<UInt32>.size)
     return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr ? value : nil
+  }
+  /// The sound goes to headphones, so a microphone hears none of it.
+  static var hasHeadphones: Bool {
+    guard let out = read(kAudioHardwarePropertyDefaultOutputDevice, of: AudioObjectID(kAudioObjectSystemObject)) else { return false }
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyStreams, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(out, &address, 0, nil, &size) == noErr, size >= 4 else { return false }
+    var streams = [AudioStreamID](repeating: 0, count: Int(size) / MemoryLayout<AudioStreamID>.size)
+    guard AudioObjectGetPropertyData(out, &address, 0, nil, &size, &streams) == noErr else { return false }
+    return read(kAudioStreamPropertyTerminalType, of: streams[0]) == kAudioStreamTerminalTypeHeadphones
   }
   private static func gain(of id: AudioObjectID) -> Float {
     for element in [kAudioObjectPropertyElementMain, 1] {
@@ -104,7 +121,7 @@ final class Microphone {
     return status == noErr ? name?.takeRetainedValue() as String? ?? "" : ""
   }
   /// The built-in mic, only when the chosen one is Bluetooth.
-  private static var macMic: AudioDeviceID? {
+  static var macMic: AudioDeviceID? {
     let system = AudioObjectID(kAudioObjectSystemObject)
     guard let chosen = read(kAudioHardwarePropertyDefaultInputDevice, of: system),
       let kind = read(kAudioDevicePropertyTransportType, of: chosen),
@@ -124,22 +141,119 @@ final class Microphone {
     }
     return status == noErr && id != 0 ? id : nil
   }
-  private func close() {
-    if let changes { NotificationCenter.default.removeObserver(changes) }
-    changes = nil
-    if let engine {
-      engine.inputNode.removeTap(onBus: 0)
-      engine.stop()
+}
+
+/// A microphone that is on. It reads the device itself: AVAudioEngine takes half a second or more to open one, and now
+/// and then stays silent. Everything here happens on `queue`, and the sound arrives on `sound`.
+private final class Opened: @unchecked Sendable {
+  private let feed: AsyncStream<Microphone.Chunk>.Continuation
+  private let queue: DispatchQueue
+  private let sound = DispatchQueue(label: "swoop.sound", qos: .userInteractive)
+  private let pick: () -> AudioDeviceID?
+  var onPlace: ((AudioDeviceID) -> Void)?
+  private(set) var trouble: Error?
+  private var isOver = false
+  private var device = AudioDeviceID(0)
+  private var proc: AudioDeviceIOProcID?
+  private var watched = [(id: AudioObjectID, address: AudioObjectPropertyAddress, block: AudioObjectPropertyListenerBlock)]()
+  private var turn = 0
+  // On `sound`.
+  private var samples = [Float]()
+  private var rate = 48000.0
+  private var heard = false
+
+  init(_ feed: AsyncStream<Microphone.Chunk>.Continuation, on queue: DispatchQueue, pick: @escaping () -> AudioDeviceID?) {
+    (self.feed, self.queue, self.pick) = (feed, queue, pick)
+  }
+  func begin() {
+    guard !isOver else { return }
+    do { try open() } catch {
+      trouble = error
+      end()
     }
-    engine = nil
   }
-  func stop() {
+  func end() {
+    guard !isOver else { return }
+    isOver = true
     close()
-    isFar = false
-    continuation?.finish()
-    continuation = nil
+    feed.finish()
   }
-  deinit { stop() }
+  private static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+  }
+  private func open() throws {
+    let nothing = Problem("Choose a microphone in System Settings → Sound.")
+    guard let id = pick() else { throw nothing }
+    var format = AudioStreamBasicDescription()
+    var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+    var ask = Self.address(kAudioDevicePropertyStreamFormat, kAudioObjectPropertyScopeInput)
+    guard AudioObjectGetPropertyData(id, &ask, 0, nil, &size, &format) == noErr, format.mSampleRate > 0, format.mChannelsPerFrame > 0,
+      format.mFormatID == kAudioFormatLinearPCM, format.mFormatFlags & kAudioFormatFlagIsFloat != 0, format.mBitsPerChannel == 32
+    else { throw nothing }
+    device = id
+    onPlace?(id)
+    sound.sync { (samples, rate, heard) = ([], format.mSampleRate, false) }
+    let status = AudioDeviceCreateIOProcIDWithBlock(&proc, id, sound) { [weak self] _, input, _, _, _ in self?.take(input) }
+    guard status == noErr, proc != nil, AudioDeviceStart(id, proc) == noErr else {
+      close()
+      throw Problem("The microphone didn’t turn on. Try again.")
+    }
+    // Headphones that come or go, or another microphone chosen in the middle.
+    watch(AudioObjectID(kAudioObjectSystemObject), Self.address(kAudioHardwarePropertyDefaultInputDevice))
+    watch(id, Self.address(kAudioDevicePropertyDeviceIsAlive))
+    watch(id, Self.address(kAudioDevicePropertyNominalSampleRate))
+    let mine = turn
+    queue.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      guard let self, !self.isOver, self.turn == mine, !self.sound.sync(execute: { self.heard }) else { return }
+      self.reopen()
+    }
+  }
+  private func watch(_ id: AudioObjectID, _ address: AudioObjectPropertyAddress) {
+    var address = address
+    let mine = turn
+    let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+      guard let self, self.turn == mine else { return }
+      // Several of these come at once, and the new device needs a moment.
+      self.queue.asyncAfter(deadline: .now() + 0.3) { if !self.isOver, self.turn == mine { self.reopen() } }
+    }
+    if AudioObjectAddPropertyListenerBlock(id, &address, queue, block) == noErr { watched.append((id, address, block)) }
+  }
+  private func reopen() {
+    close()
+    begin()
+  }
+  private func close() {
+    turn += 1
+    for var old in watched { AudioObjectRemovePropertyListenerBlock(old.id, &old.address, queue, old.block) }
+    watched = []
+    if let proc {
+      AudioDeviceStop(device, proc)
+      AudioDeviceDestroyIOProcID(device, proc)
+    }
+    proc = nil
+    sound.sync { send() }
+  }
+  /// The first channel, in pieces of about a tenth of a second.
+  private func take(_ input: UnsafePointer<AudioBufferList>) {
+    let first = input.pointee.mBuffers
+    let channels = Int(first.mNumberChannels)
+    guard input.pointee.mNumberBuffers > 0, channels > 0, let data = first.mData else { return }
+    let all = data.assumingMemoryBound(to: Float.self)
+    let count = Int(first.mDataByteSize) / 4 / channels
+    guard count > 0 else { return }
+    heard = true
+    if channels == 1 {
+      samples.append(contentsOf: UnsafeBufferPointer(start: all, count: count))
+    } else {
+      for n in 0..<count { samples.append(all[n * channels]) }
+    }
+    if Double(samples.count) >= rate * 0.1 { send() }
+  }
+  private func send() {
+    guard !samples.isEmpty else { return }
+    feed.yield(Microphone.Chunk(samples, rate: rate))
+    samples.removeAll(keepingCapacity: true)
+  }
 }
 
 final class Shortcuts {
@@ -148,25 +262,22 @@ final class Shortcuts {
   var onHide: (() -> Void)?
   /// True while the mic is on, when Escape is shared with the app in front.
   var isListening: (() -> Bool)?
-  /// Fn and Control: dictate, ask, and move between typing to Swoop and talking to it.
-  var onFlow: ((TalkKeys.Action) -> Void)?
-  var usesFn: (() -> Bool)?
-  /// What Swoop is doing right now, which decides what those keys mean.
+  /// Control opens and closes Swoop. With Option it turns on the mic while both are held.
+  var onControl: ((TalkKeys.Action) -> Void)?
+  /// What Swoop is doing right now, which decides what the key means.
   var place: (() -> TalkKeys.Place)?
-  /// A dictation is still being cleaned up, or about to be sent.
-  var isFlowing: (() -> Bool)?
-  var canRepeat: (() -> Bool)?
-  var onRepeat: (() -> Void)?
   /// A key from the keyboard, when the user lets Swoop learn from typing.
   var onKey: ((NSEvent) -> Void)?
   var learnsKeys: (() -> Bool)?
-  private(set) var fn = TalkKeys()
-  private var fnClock: Timer?
-  private var fnTaken = false
+  private(set) var control = TalkKeys()
+  private var controlWatch: Timer?
   private var controlDown = 0.0
+  /// The keyboard itself says so. The checks have no hand on it.
+  var isPressed = {
+    [kVK_Control, kVK_RightControl].contains { CGEventSource.keyState(.hidSystemState, key: CGKeyCode($0)) }
+      || CGEventSource.flagsState(.hidSystemState).contains(.maskControl)
+  }
   private var escapeTaken = false
-  private var spaceTaken = false
-  private var fnWatch: Timer?
   private weak var panel: NSWindow?
   private var monitor: Any?
   private var local = PanelChord()
@@ -192,6 +303,10 @@ final class Shortcuts {
   // key press. Never intercept a plain Space or register an all-Command shortcut.
   func refreshGlobal(retry: Bool = false) {
     if retry { paused = false }
+    #if LAB
+      // The installed Swoop has the keyboard. A test copy next to it would do everything twice.
+      paused = true
+    #endif
     guard !paused else { return }
     guard AXIsProcessTrusted() else {
       removeGlobal()
@@ -227,71 +342,56 @@ final class Shortcuts {
   }
 
   func resetGlobal() { global.reset() }
-  /// Dictation ended without the key, for example with the button.
-  func endFn() {
-    fn.ended()
-    fnClock?.invalidate()
+  func forgetControl() {
+    control = TalkKeys()
+    controlWatch?.invalidate()
   }
   private func act(_ action: TalkKeys.Action) {
-    watchClock()
     guard action != .none else { return }
     RunLoop.main.perform(inModes: [.common, .eventTracking, .modalPanel]) { [weak self] in
-      self?.onFlow?(action)
+      self?.onControl?(action)
     }
   }
-  /// One tap or two only shows a moment later.
-  private func watchClock() {
-    fnClock?.invalidate()
-    guard let due = fn.deadline else { return }
-    let timer = Timer(timeInterval: max(0.001, due - ProcessInfo.processInfo.systemUptime + 0.004), repeats: false) { [weak self] _ in
-      guard let self else { return }
-      self.act(self.fn.tick(at: ProcessInfo.processInfo.systemUptime))
-    }
-    RunLoop.main.add(timer, forMode: .common)
-    fnClock = timer
+  /// When the finger moved, not when Swoop got to it.
+  static func time(of event: CGEvent) -> Double {
+    let now = ProcessInfo.processInfo.systemUptime
+    var base = mach_timebase_info_data_t()
+    mach_timebase_info(&base)
+    let stamp = Double(event.timestamp)
+    // In nanoseconds, or in ticks of the processor's clock, depending on where the event comes from.
+    return [stamp / 1e9, stamp * Double(base.numer) / Double(max(1, base.denom)) / 1e9].first { $0 <= now && now - $0 < 5 } ?? now
+  }
+  /// Since Control went down.
+  private func happened(_ types: [CGEventType]) -> Bool {
+    let ago = ProcessInfo.processInfo.systemUptime - controlDown
+    return types.contains { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) <= ago }
   }
 
-  /// Fn is the key next to Control. macOS sends it as a modifier, and some keyboards add key 179,
-  /// which opens the emoji picker.
-  private func handleFn(_ type: CGEventType, _ event: CGEvent, code: Int) -> Bool {
-    let now = ProcessInfo.processInfo.systemUptime
+  /// Control, alone or with Option, and Escape while Swoop listens. They are modifiers to macOS, and nothing of them is
+  /// ever taken from the app in front.
+  private func handleControl(_ type: CGEventType, _ event: CGEvent, code: Int) -> Bool {
+    // Swoop presses keys itself while the person holds Control, and so do other apps. Only the hand counts.
+    guard event.getIntegerValueField(.eventSourceUnixProcessID) == 0 else {
+      // After a shortcut of Swoop's own, macOS no longer says whether the real key is down.
+      if type == .flagsChanged { controlWatch?.invalidate() }
+      return false
+    }
+    let now = Self.time(of: event)
     let place = place?() ?? .away
     if type == .flagsChanged {
-      if code == kVK_Control || code == kVK_RightControl {
-        guard usesFn?() == true, !IsSecureEventInputEnabled() else { return false }
-        let others = !event.flags.intersection([.maskCommand, .maskShift, .maskAlternate, .maskSecondaryFn]).isEmpty
-        let down = event.flags.contains(.maskControl)
-        // Control with a click or the scroll wheel isn't a tap either.
-        if down {
-          controlDown = now
-        } else if [CGEventType.leftMouseDown, .rightMouseDown, .scrollWheel].contains(where: {
-          CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) <= now - controlDown
-        }) {
-          act(fn.otherKey(at: now))
-          return false
-        }
-        act(fn.control(down: down, alone: !others, place: place, at: now))
-        return false
+      let down = event.flags.contains(.maskControl)
+      if down, !control.isDown, IsSecureEventInputEnabled() { return false }
+      let others = !event.flags.intersection([.maskCommand, .maskShift, .maskSecondaryFn]).isEmpty
+      if down, !control.isDown {
+        controlDown = now
+        watchControl()
+      } else if !down, !control.talking, happened([.leftMouseDown, .rightMouseDown, .scrollWheel]) {
+        // Control with a click isn't a tap.
+        act(control.otherKey(at: now))
       }
-      guard code == kVK_Function else {
-        // Command, Shift or Option: whatever Control was doing, it isn't a tap.
-        if fn.deadline != nil, event.flags.contains(.maskControl) { act(fn.otherKey(at: now)) }
-        return false
-      }
-      let down = event.flags.contains(.maskSecondaryFn)
-      if down {
-        guard !IsSecureEventInputEnabled(), usesFn?() == true else { return false }
-        let others = !event.flags.intersection([.maskCommand, .maskShift, .maskAlternate]).isEmpty
-        act(fn.press(down: true, others: others, control: event.flags.contains(.maskControl), place: place, at: now))
-        fnTaken = !others
-        if fn.held { watchFn() }
-        return fnTaken
-      }
-      act(fn.press(down: false, place: place, at: now))
-      defer { fnTaken = false }
-      return fnTaken
+      act(control.change(control: down, option: event.flags.contains(.maskAlternate), others: others, place: place, at: now))
+      return false
     }
-    if code == 179 { return usesFn?() == true }
     if code == kVK_Escape {
       if type == .keyUp, escapeTaken {
         escapeTaken = false
@@ -300,54 +400,36 @@ final class Shortcuts {
       guard type == .keyDown else { return false }
       if escapeTaken, event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return true }
       escapeTaken = false
-      guard event.flags.intersection([.maskCommand, .maskControl, .maskShift, .maskAlternate]).isEmpty else { return false }
-      let action = !fn.listening && isFlowing?() == true ? .cancel : fn.escape(place: place)
-      guard action != .none else { return false }
-      escapeTaken = true
-      act(action)
-      return true
-    }
-    // Space while Fn is held keeps a dictation going, or ends one, and isn't typed.
-    if code == kVK_Space, fnTaken || spaceTaken {
-      if type == .keyUp {
-        defer { spaceTaken = false }
-        return spaceTaken
+      // Control may be down because they are talking.
+      let others: CGEventFlags = control.talking ? [.maskCommand, .maskShift, .maskAlternate] : [.maskCommand, .maskControl, .maskShift, .maskAlternate]
+      guard event.flags.intersection(others).isEmpty else {
+        act(control.otherKey(at: now))
+        return false
       }
-      if spaceTaken { return true }
-      let action = fn.space(at: now)
+      let action = control.escape(place: place, at: now)
       act(action)
-      spaceTaken = action != .cancel
-      return spaceTaken
+      escapeTaken = action == .type
+      return escapeTaken
     }
-    if type == .keyDown { act(fn.otherKey(at: now)) }
-    // Control-Command-V types the last dictation again.
-    if code == kVK_ANSI_V, event.flags.intersection([.maskCommand, .maskControl, .maskShift, .maskAlternate]) == [.maskCommand, .maskControl],
-      canRepeat?() == true
-    {
-      if type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-        RunLoop.main.perform(inModes: [.common]) { [weak self] in self?.onRepeat?() }
-      }
-      return true
-    }
+    if type == .keyDown { act(control.otherKey(at: now)) }
     return false
   }
   /// A key-up can get lost, for example at a password prompt. The mic must not stay on then.
-  private func watchFn() {
-    fnWatch?.invalidate()
+  private func watchControl() {
+    controlWatch?.invalidate()
     var gone = 0
-    fnWatch = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] timer in
-      guard let self, self.fn.held else {
+    let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] timer in
+      guard let self, self.control.isDown else {
         timer.invalidate()
         return
       }
-      let down = CGEventSource.keyState(.hidSystemState, key: CGKeyCode(kVK_Function))
-        || CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn)
-      gone = down ? 0 : gone + 1
+      gone = self.isPressed() ? 0 : gone + 1
       guard gone > 2 else { return }
       timer.invalidate()
-      self.fnTaken = false
-      self.act(self.fn.press(down: false, place: self.place?() ?? .away, at: ProcessInfo.processInfo.systemUptime))
+      self.act(self.control.change(control: false, place: self.place?() ?? .away, at: ProcessInfo.processInfo.systemUptime))
     }
+    RunLoop.main.add(timer, forMode: .common)
+    controlWatch = timer
   }
   func resetPanel() {
     local.reset()
@@ -398,7 +480,7 @@ final class Shortcuts {
     {
       return false
     }
-    if handleFn(type, event, code: code) { return true }
+    if handleControl(type, event, code: code) { return true }
     guard type != .flagsChanged else { return false }
     guard ShortcutFilter.watches(code) else { return false }
     if IsSecureEventInputEnabled() {

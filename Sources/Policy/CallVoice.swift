@@ -19,8 +19,15 @@ public enum CallVoice {
     if new.failed {
       return finished || !old.failed && new.status != old.status ? readable(new.status) : nil
     }
-    // A timer that went off is news too, without a request before it.
-    if !new.answer.isEmpty { return finished || new.answer != old.answer ? readable(new.answer) : nil }
+    // A timer that went off is news too, without a request before it. What was said already stands below it.
+    if !new.answer.isEmpty {
+      let said = finished ? "" : old.failed ? old.status : old.answer
+      guard !said.isEmpty else { return readable(new.answer) }
+      // A question that was settled goes out of it, and that is nothing to say.
+      if said.contains(new.answer) { return nil }
+      if new.answer.hasPrefix(said + " ") || new.answer.hasPrefix(said + "\n") { return readable(String(new.answer.dropFirst(said.count))) }
+      return readable(new.answer.hasSuffix("\n\n" + said) ? String(new.answer.dropLast(said.count + 2)) : new.answer)
+    }
     guard finished else { return nil }
     switch Rules.normal(new.status) {
     case "done": return "Done."

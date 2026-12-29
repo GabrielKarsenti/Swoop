@@ -21,9 +21,14 @@ for f in worker.sb infer.py; do
     cmp "$app/Contents/Resources/$f" "Resources/$f"
 done
 uv --offline pip check --python "$python"
-for name in eou parakeet-ultra kokoro campplus qwen; do
-    "$python" -IB Tools/models.py "$name" --check | tail -1
+checks=()
+for name in eou parakeet-ultra cohere-nano kokoro campplus qwen gemma; do
+    # Only larger Macs have that one.
+    [[ $name != gemma || -d "$root/models/gemma" ]] || continue
+    ( "$python" -IB Tools/models.py "$name" --check | tail -1 ) &
+    checks+=$!
 done
+for check in $checks; do wait $check; done
 "$python" -IB - <<'PY'
 import subprocess
 import tempfile

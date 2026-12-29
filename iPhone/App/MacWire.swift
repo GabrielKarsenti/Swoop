@@ -112,7 +112,8 @@ final class Wire: Sendable {
   /// Looks on the local network and at the addresses the Mac had last, and takes the first that
   /// proves it is the paired Mac.
   static func connect(_ pairing: Pairing, _ channel: PhoneMessage.Channel, as device: Device) async throws -> (Wire, Welcome) {
-    try await withThrowingTaskGroup(of: (Wire, Welcome).self) { group in
+    wake(pairing)
+    return try await withThrowingTaskGroup(of: (Wire, Welcome).self) { group in
       group.addTask {
         guard let endpoint = await browse(pairing.name) else { throw Failure.unreachable }
         do {
@@ -166,6 +167,11 @@ final class Wire: Sendable {
       }
     }
     throw Failure.closed
+  }
+  /// A sleeping Mac at home wakes up when it is called, because an Apple TV or HomePod answers for it.
+  /// This does the same where there is none.
+  private static func wake(_ pairing: Pairing) {
+    DispatchQueue.global(qos: .utility).async { MagicPacket.send(for: pairing.wakes ?? [], to: pairing.hosts) }
   }
   private static func browse(_ name: String) async -> NWEndpoint? {
     let parameters = NWParameters()

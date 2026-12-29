@@ -26,7 +26,7 @@ final class Listener: Ears {
   /// How long the last reading took. Slow readings are spaced out, so sound never piles up.
   private var cost = 0.0
   private var reading = Reading()
-  private var converter: AVAudioConverter?
+  private let resampler = Resampler()
   private static let rate = 16000.0
   private let format = AVAudioFormat(
     commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)!
@@ -72,31 +72,8 @@ final class Listener: Ears {
       return try await asr.transcribe(buffer, decoderState: &state)
     }
   }
-  /// Convert without a seam between chunks.
-  private func convert(_ buffer: AVAudioPCMBuffer) throws -> [Float] {
-    if buffer.format.sampleRate == Self.rate {
-      return Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
-    }
-    if converter?.inputFormat != buffer.format {
-      converter = AVAudioConverter(from: buffer.format, to: format)
-    }
-    let size = Double(buffer.frameLength) * Self.rate / buffer.format.sampleRate + 64
-    guard let converter,
-      let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(size))
-    else { throw Failure.invalidAudio }
-    var given = false
-    var problem: NSError?
-    converter.convert(to: out, error: &problem) { _, status in
-      status.pointee = given ? .noDataNow : .haveData
-      defer { given = true }
-      return given ? nil : buffer
-    }
-    if let problem { throw problem }
-    return Array(UnsafeBufferPointer(start: out.floatChannelData![0], count: Int(out.frameLength)))
-  }
-
   func hear(_ buffer: AVAudioPCMBuffer, quick: Bool) async throws -> (text: String, ended: Bool) {
-    let fresh = try convert(buffer)
+    let fresh = try resampler.convert(buffer)
     samples += fresh
     clock += Double(fresh.count) / Self.rate
     unread += fresh.count
@@ -156,7 +133,7 @@ final class Listener: Ears {
     reading.clear()
     unread = 0
     clock = 0
-    converter = nil
+    resampler.reset()
   }
 }
 

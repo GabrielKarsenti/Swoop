@@ -78,12 +78,18 @@ public enum Chats {
     if message.isEmpty { return "That message is empty." }
     if message.count > 1500 { return "Keep a chat message under 1,500 characters." }
     let words = " " + Rules.normal(message) + " "
+    // What the user gave for this chat themselves is theirs to pass on.
+    let own = Set(said.lowercased().split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: .punctuationCharacters) })
+    let told = message.lowercased().components(separatedBy: " is ").dropFirst().compactMap { part in
+      part.split(whereSeparator: \.isWhitespace).first?.trimmingCharacters(in: .punctuationCharacters)
+    }
+    let isGiven = !told.isEmpty && told.allSatisfy(own.contains)
     // “I won't share my password” is fine. “My password is” is not.
     for secret in [
       "password", "passcode", "pin", "code", "security code", "verification code", "ssn",
       "social security number", "card number", "account number", "routing number", "cvv",
-    ] where words.contains(" my " + secret + " is ") || words.contains(" " + secret + " is ")
-      && numbers(message).contains(where: { $0.count > 2 })
+    ] where !isGiven && (words.contains(" my " + secret + " is ") || words.contains(" " + secret + " is ")
+      && numbers(message).contains(where: { $0.count > 2 }))
     {
       return "Passwords, codes and ID, card or account numbers are for the user to type. Use ask."
     }

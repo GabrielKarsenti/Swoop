@@ -18,10 +18,11 @@ enum Shot {
     return await take(SCContentFilter(desktopIndependentWindow: window), window.frame.size, side: 1344)
   }
   /// Every display, without password apps or Swoop itself, and the windows in front-to-back order.
-  static func desktop() async -> (pictures: [(name: String, jpeg: Data)], windows: [String]) {
+  /// `frames` is where each display lies, so a spot in its picture can be found again.
+  static func desktop() async -> (pictures: [(name: String, jpeg: Data)], windows: [String], frames: [CGRect]) {
     guard CGPreflightScreenCaptureAccess(),
       let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-    else { return ([], []) }
+    else { return ([], [], []) }
     let hidden = content.applications.filter {
       $0.processID == getpid() || !ActionPolicy.allowsApp($0.bundleIdentifier, name: $0.applicationName)
     }
@@ -31,16 +32,22 @@ enum Shot {
       let filter = SCContentFilter(display: display, excludingApplications: hidden, exceptingWindows: [])
       let size = CGSize(width: display.width, height: display.height)
       if let data = await take(filter, size, side: 1568) {
-        pictures.append(((content.displays.count > 1 ? "DISPLAY \(i + 1)" : "THE WHOLE DISPLAY") + " (point and circle don’t work on it)", data))
+        let name = (content.displays.count > 1 ? "DISPLAY \(i + 1)" : "THE WHOLE DISPLAY") + " (a spot in it is “display \(i + 1) X Y NAME”, X from 0 to 1000 left to right and Y from 0 to 1000 top to bottom, never pixels. Point and circle don’t work on it)"
+        pictures.append((name, data))
       }
     }
-    let windows = content.windows.compactMap { window -> String? in
+    // ScreenCaptureKit gives the windows in no order that can be relied on. The window server knows which is on top.
+    let onTop = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [])
+      .compactMap { $0[kCGWindowNumber as String] as? CGWindowID }
+    let order = Dictionary(onTop.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+    let sorted = content.windows.sorted { order[$0.windowID] ?? .max < order[$1.windowID] ?? .max }
+    let windows = sorted.compactMap { window -> String? in
       guard let app = window.owningApplication, window.windowLayer == 0, window.frame.width > 80, window.frame.height > 60,
         !off.contains(app.processID), let title = window.title, !title.isEmpty
       else { return nil }
       return app.applicationName + " — " + String(title.prefix(90))
     }
-    return (pictures, Array(windows.prefix(25)))
+    return (pictures, Array(windows.prefix(25)), content.displays.prefix(3).map(\.frame))
   }
   /// The picture as 24 × 16 grays, to tell whether anything in it moved.
   static func gist(_ jpeg: Data) -> [UInt8] {

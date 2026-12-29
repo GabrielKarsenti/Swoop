@@ -1,0 +1,49 @@
+#!/bin/zsh
+# Check what Swoop approves and what it leaves alone, with stand-ins for ChatGPT, macOS and Claude.
+#   Tools/lab/standing NEW-FOLDER [cards] [chrome] [covered] [hidden] [long] [apps] [mac] [claude] [real]
+# The parts run at the same time. Nothing real is answered. The test copy has the same signature as Swoop, so
+# it may look at windows too. “long” takes seven minutes. It uses the last debug build, and needs a folder that doesn't exist yet.
+# The last line says which parts didn't pass, also one that never finished. Then it ends with 1.
+set -euo pipefail
+cd "${0:A:h:h:h}"
+folder="${1:?a new folder for the results}"
+shift
+parts=("$@")
+(( $# )) || parts=(cards apps mac claude)
+mkdir "$folder"
+folder="${folder:A}"
+identity=-
+[[ -s .local/signing-identity ]] && identity="$(<.local/signing-identity)"
+for name in Asker Asks; do
+  app="$folder/$name.app"
+  mkdir -p "$app/Contents/MacOS"
+  swiftc -O -o "$app/Contents/MacOS/$name" "Tools/lab/$name.swift" &
+  cat > "$app/Contents/Info.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>local.swoop.fixture.${name:l}</string><key>CFBundleName</key><string>$name</string><key>CFBundleExecutable</key><string>$name</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>
+P
+done
+wait
+for name in Asker Asks; do codesign --force --sign - "$folder/$name.app" 2>/dev/null; done
+app="$folder/Swoop.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+install -m 755 .build/debug/Swoop "$app/Contents/MacOS/Swoop"
+cp Resources/Info.plist "$app/Contents/"
+cp Resources/Swoop.icns "$app/Contents/Resources/"
+codesign --force --sign "$identity" "$app" 2>/dev/null
+for part in $parts; do
+  mkdir "$folder/$part"
+  open -n -g -W "$app" --args --check-standing "$part" "$folder/$part" "$folder/Asker.app" "$folder/Asks.app" &
+done
+wait
+# A copy that may look at windows shouldn't stay around.
+rm -r "${folder:?}/Swoop.app"
+bad=()
+for part in $parts; do
+  echo "== $part"
+  for file in result.txt error.txt; do [[ -e "$folder/$part/$file" ]] && cat "$folder/$part/$file" && echo; done
+  # “real” only looks at the real window and has nothing to pass.
+  [[ $part == real ]] || grep -qE '^ *[0-9.]+  PASS$' "$folder/$part/result.txt" 2>/dev/null || bad+=($part)
+done
+(( $#bad == 0 )) || { echo "NOT PASSED: $bad"; exit 1; }
+echo 'ALL PASSED'

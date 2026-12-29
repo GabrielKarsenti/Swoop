@@ -31,8 +31,8 @@ final class NearVoice {
     gain = microphone.gain
     self.preferences = preferences
     // A phone was paired by this person, and there is no screen to put a mistake right.
-    self.known = known.isOn && !microphone.isFar ? known : nil
-    gate = VoiceGate(usual: Self.levels(preferences)[source].map { $0 + microphone.gain })
+    self.known = known.isOn && (!microphone.isFar || microphone.isHere) ? known : nil
+    gate = VoiceGate(usual: Self.levels(preferences)[source].map { $0 + microphone.gain }, isFar: microphone.isFar)
   }
   private static func levels(_ preferences: UserDefaults) -> [String: Float] {
     preferences.dictionary(forKey: "voiceLevels")?.compactMapValues { ($0 as? NSNumber)?.floatValue } ?? [:]
@@ -46,6 +46,8 @@ final class NearVoice {
   }
   /// How high the wave goes. It stays down for somebody else.
   var swing: Float { owner == .other ? 0 : Float(gate.swing) }
+  /// Somebody close by is talking right now.
+  var isTalking: Bool { gate.isVoiced }
   /// Asks whose voice this is, again and again as more of the sentence is heard. Call it before
   /// the helper goes on to the next sentence.
   func look(_ voice: Worker, ended: Bool) async {
@@ -71,6 +73,14 @@ final class NearVoice {
   var isReal: Bool {
     gate.isReal && sounds.mayBeSpeech && (owner == .own || isWhisper || known?.voice.isReady != true)
   }
+  #if LAB
+    /// For the log of a test.
+    var why: String { " (loud enough \(gate.isReal), speech \(sounds.mayBeSpeech), \(owner))" }
+  #endif
+  /// It sounds like somebody else, however quiet it was.
+  var isOthers: Bool { owner == .other && !isWhisper }
+  /// Not only noise, however quiet it was.
+  var mayBeSpeech: Bool { sounds.mayBeSpeech }
   /// It may have been the person after all.
   var isClose: Bool { isSomeoneElse && talk.isClose }
   /// Somebody spoke, and it wasn't this person.
@@ -90,6 +100,8 @@ final class NearVoice {
   /// Those words were the person's own, so this is how loud they are here, and how they sound.
   func learn() {
     known?.learn(own, at: source)
+    // Each sentence counts once, also in a long talk.
+    own = []
     guard let level = gate.learned else { return }
     var all = Self.levels(preferences)
     all[source] = level - gain

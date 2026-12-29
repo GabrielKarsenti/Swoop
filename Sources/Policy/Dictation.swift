@@ -51,6 +51,11 @@ public struct Dictation: Equatable, Sendable {
     #"^(?:(?:and|then|now|please|just|go ahead and) )*(?:(?:send|post|submit) (?:it|this|that|(?:this|the|us|my) (?:prompt|message))|(?:hit|press) (?:send|enter|return))(?: now| right away| right now| for me| please| off| to (?:claude|chatgpt|chat gpt))*$"#
   private static let holding =
     #"^(?:(?:and|but|then|please|just) )*(?:(?:don t|do not|never) (?:send|post|submit) (?:it|this|that)(?: yet| though| now)*|(?:send|post|submit) (?:it|this|that) (?:only )?(?:when|once|after|if) i (?:say so|say go|say it|say ok|say okay|say send it|tell you(?: to)?)|let me (?:see|read|check|review|look at|look over|approve) (?:it|this|that)(?: first| before(?: \w+){1,4})?|show (?:me|it to me) first|wait for me(?: to \w+)?)$"#
+  /// “Don't send it yet” or “leave it as a draft”, said by itself after a pause.
+  static func keeps(_ phrase: String) -> Bool {
+    let said = Rules.normal(phrase)
+    return said.range(of: holding, options: .regularExpression) != nil || Consent.staysDraft(said)
+  }
   /// The text without that ending. A comma before it goes too.
   static func trimmed(_ raw: [String], by count: Int) -> [String] {
     var body = Array(raw.dropLast(count))

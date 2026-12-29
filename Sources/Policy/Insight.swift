@@ -3,8 +3,8 @@ import Foundation
 /// Questions and requests Swoop answers from its own memory, without a model.
 /// A page of Swoop's own window.
 public enum Hub: String, CaseIterable, Sendable {
-  case home, history, words, shortcuts, settings
-  public var title: String { rawValue.capitalized }
+  case now, home, awake, chats, shared, history, words, shortcuts, settings
+  public var title: String { self == .awake ? "Keep Awake" : self == .chats ? "Claude & ChatGPT" : rawValue.capitalized }
   /// Only a clear mention of Swoop counts. “Open settings” is about the Mac.
   public static func parse(_ text: String) -> Hub? {
     let ask = #"^(?:(?:open|go to|show|pull up|bring up|launch|start|see|take me to|let me see|i want to see|check)(?: me)?(?: up)? )?"#
@@ -16,6 +16,12 @@ public enum Hub: String, CaseIterable, Sendable {
         || text.range(of: ask + "(?:the |my )?(?:" + words + ") (?:for|of|in|from) (?:swoop|yourself)" + end, options: .regularExpression) != nil
     }
     if says("settings?|preferences|options|controls") { return .settings }
+    if says("keep awake|awake|sleep settings") { return .awake }
+    if says("now|activity|tasks|to do list|queue|running tasks") || text.range(of: ask + "what (?:you|swoop)(?: re| is| s| are)? (?:doing|watching|working on)" + end, options: .regularExpression) != nil { return .now }
+    if says("(?:claude|codex|chatgpt|claude (?:and|&) chatgpt)(?: chats| usage| limits)?|chats")
+      || text.range(of: ask + "(?:my |the )?(?:claude|codex|chatgpt)(?: s)?(?: plan)? (?:usage|limits?)" + end, options: .regularExpression) != nil
+    { return .chats }
+    if says("shared|shared (?:posts|links|things)|saved posts|share list|posts i shared") { return .shared }
     if says("history|dictations|transcripts") || text.range(of: ask + "my (?:dictation|dictations|dictated)(?: history)?" + end, options: .regularExpression) != nil { return .history }
     if says("stats?|statistics|analytics|dashboard|numbers|streak|usage", mine: true) { return .home }
     if says("words|dictionary|vocabulary|word list|words to remember", mine: true) { return .words }
@@ -41,6 +47,8 @@ public enum Insight: Equatable, Sendable {
   case memory
   /// “Open Swoop”, “open your settings”, “show my stats”: Swoop's own window.
   case hub(Hub)
+  /// “Find that reel about glass cards”: a note about something they shared.
+  case saved(SavedSearch.Ask)
   /// “Turn off quick actions”: one of Swoop's own switches.
   case own(OwnSetting, on: Bool)
   /// “Learn what this looks like”: keep a picture of the window and where its buttons are.
@@ -71,6 +79,8 @@ public enum Insight: Equatable, Sendable {
     // “Swoop settings” begins with the name, so look before that is taken off too.
     if let page = Hub.parse(text) ?? Hub.parse(Rules.normal(raw)) { return .hub(page) }
     if let (setting, on) = OwnSetting.parse(text) { return .own(setting, on: on) }
+    // “Show me” is taken off above, and it says that they want to see it.
+    if let ask = SavedSearch.parse(text) ?? SavedSearch.parse(Rules.normal(raw)) { return .saved(ask) }
     if match(
       #"(?:what|which) (?:app|window|program) (?:am i|is this|i m|is open|is in front)(?: in| on| using)?(?: right now| now)?|where am i(?: right now| now)?"#,
       text) != nil

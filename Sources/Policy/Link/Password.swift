@@ -7,7 +7,11 @@ public struct PasswordBox: Codable, Equatable, Sendable, Identifiable {
   public var place: String
   /// The page is encrypted, or it isn’t a page.
   public var isSafe: Bool
-  public init(id: UUID, place: String, isSafe: Bool) { (self.id, self.place, self.isSafe) = (id, place, isSafe) }
+  /// It is the Mac’s own lock screen.
+  public var unlocks: Bool?
+  public init(id: UUID, place: String, isSafe: Bool, unlocks: Bool? = nil) {
+    (self.id, self.place, self.isSafe, self.unlocks) = (id, place, isSafe, unlocks)
+  }
 }
 
 /// What the person said while the password card was open. The card on the phone is the only place

@@ -22,6 +22,8 @@ struct Proposal {
   var said: String? = nil
   /// Where to click, for something found by looking.
   var spot: CGPoint? = nil
+  /// The places of a drag, a right click or another mouse step.
+  var grip: Grip? = nil
   /// What Claude called a button that the app itself doesn't name.
   var named: String? = nil
   /// Needs the user's yes, in the request or when asked, even with auto-approve on.
@@ -38,13 +40,21 @@ struct Proposal {
   var agreed = false
   /// What sends the text when the app has no Send button.
   var key: Key? = nil
+  /// No text box had the cursor when this was asked for, so it is about the window.
+  var boxless = false
   var amount = 1
-  let created = ProcessInfo.processInfo.systemUptime
+  static let empty = "The box is empty"
+  /// A wait for the person doesn't make it older.
+  var created = ProcessInfo.processInfo.systemUptime
   let id = UUID()
   var age: TimeInterval { ProcessInfo.processInfo.systemUptime - created }
   var expired: Bool { age >= 45 }
   var decision: ActionPolicy.Decision {
-    ActionPolicy.decide(
+    // Claude and ChatGPT are closed to other apps as web pages too.
+    if Visitor.isHere, let page = state?.page, Visitor.isClosed(page) { return .blocked }
+    // A drag can end in another app, which has to be open to Swoop too.
+    if let grip, !grip.stops.allSatisfy({ $0.target.eligible }) { return .blocked }
+    return ActionPolicy.decide(
       action, bundle: state?.target.bundle ?? "", controls: state?.controls ?? [],
       app: app, explicit: explicit, quick: quick)
   }
@@ -61,6 +71,8 @@ struct Proposal {
     switch action {
     case .press(let n): return state?.entries.first { $0.info.id == n }?.info.label
     case .click(let name): return name
+    // Where a drag lets go is what counts.
+    case .mouse(_, let names): return names.first
     case .pick(let path): return path.last
     default: return nil
     }
@@ -72,6 +84,7 @@ struct Proposal {
     case .delete: return "Deleting"
     case .pay: return "Paying" + (price.map { " " + $0 } ?? "")
     default:
+      if let grip { return grip.step.words(grip.names, .going) }
       for (now, then) in [("Press ", "Pressing "), ("Click ", "Clicking "), ("Choose ", "Choosing "), ("Run ", "Running "), ("Open ", "Opening ")]
       where title.hasPrefix(now) {
         return then + title.dropFirst(now.count)
@@ -89,6 +102,61 @@ struct Proposal {
     yes = deed.assent
     if deed == .pay || deed == .book { price = Deed.total(label, on: state?.lines ?? []) }
     if let price { details = "“" + label + "” · " + price }
+  }
+  /// It would let something through that macOS itself asks about, such as an app that wants the camera.
+  var lets: Bool {
+    guard state?.target.asks == true else { return false }
+    switch action {
+    case .press, .click, .pick, .bookmark, .menu: return !Deed.refuses(label ?? "")
+    case .mouse(let kind, _): return kind.acts && !Deed.refuses(label ?? "")
+    // Space presses the button that is lit up, and Return the blue one.
+    case .key(let key): return ["return", "space"].contains(key.name)
+    case .dictate: return !words.isEmpty
+    case .send, .insert: return true
+    default: return false
+    }
+  }
+  /// It would answer what Claude asks the person, in its app, on its page or in a terminal. That question is
+  /// their check on Claude, so only they answer it, by saying so while it is open.
+  @MainActor var answersClaude: Bool {
+    guard let state else { return false }
+    let host = state.page?.host?.lowercased() ?? ""
+    let isClaude = state.target.bundle.lowercased().hasPrefix("com.anthropic.") || host == "claude.ai" || host.hasSuffix(".claude.ai")
+    func isOpen() -> Bool { state.controls.contains { Approval.offers($0.label) } && state.controls.contains { Approval.isNo($0.label) } }
+    switch action {
+    case .press, .click, .pick:
+      guard isClaude else { return false }
+      return label.map { Approval.offers($0) || Deed.of($0) == .accept } == true || (guess || spot != nil || label == nil) && isOpen()
+    case .mouse(let kind, _):
+      // A press that is held, or let go of where it began, answers just as well as a click.
+      guard isClaude, kind.acts else { return false }
+      return grip?.names.contains { Approval.offers($0) || Deed.of($0) == .accept } == true || isOpen()
+    case .key, .send, .insert, .dictate:
+      if isClaude { return isOpen() }
+      guard let field = state.target.app.element("AXFocusedUIElement"), Desktop.shell(field, in: state.target) else { return false }
+      return Agents.asks(field.text("AXValue"))
+    default: return false
+    }
+  }
+  /// What the user would call that. Nil for typing in its box.
+  var answer: String? {
+    switch action {
+    case .dictate, .insert: return nil
+    case .key(let key): return key.name
+    case .send: return "return"
+    default: return label ?? title
+    }
+  }
+  /// What the window in front says, and whether it has a box for a password.
+  @MainActor var asked: String {
+    guard let window = state?.window else { return "" }
+    return window.message + (window.hasPasswordBox ? " password" : "")
+  }
+  /// Needs a yes, with macOS's own words above it.
+  mutating func showsPrompt() {
+    (yes, deed, dialog, message, price) = (.act, .accept, false, "", nil)
+    let asked = state?.window.message ?? ""
+    if !asked.isEmpty { details = answer == nil ? asked + "\n\n" + details : asked }
   }
   /// The open conversation or page, when the window's title says it.
   var place: String {
@@ -110,10 +178,47 @@ struct Outcome {
 
 @MainActor
 enum Desktop {
+  /// Brings a running app back to the front, with the window and the cursor it had.
+  @discardableResult
+  static func front(_ pid: pid_t) async -> Bool {
+    func isThere() -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+    guard !isThere(), let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return isThere() }
+    AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXFrontmost" as CFString, kCFBooleanTrue)
+    for n in 0..<20 {
+      if isThere() { return true }
+      if n == 4 { app.activate() }
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+    return isThere()
+  }
   static func flip(_ r: CGRect) -> CGRect {
     CGRect(
       x: r.minX, y: (NSScreen.screens.first?.frame.height ?? 0) - r.maxY, width: r.width,
       height: r.height)
+  }
+  /// Where a window goes on the display that has most of it: a half, the middle or all of it.
+  static func place(_ side: String, for window: CGRect) -> CGRect? {
+    let frame = flip(window)
+    guard
+      let screen = NSScreen.screens.max(by: { a, b in
+        let x = a.frame.intersection(frame)
+        let y = b.frame.intersection(frame)
+        return x.width * x.height < y.width * y.height
+      })
+    else { return nil }
+    var r = screen.visibleFrame
+    if side == "left" || side == "right" {
+      r.size.width = (r.width / 2).rounded(.down)
+      if side == "right" { r.origin.x += r.width }
+    } else if side == "center" {
+      r = CGRect(x: r.midX - frame.width / 2, y: r.midY - frame.height / 2, width: frame.width, height: frame.height)
+    }
+    return flip(r.integral)
+  }
+  /// For the person's own finger. An app that keeps its size only moves.
+  static func fill(_ side: String, _ window: AXUIElement) {
+    guard let now = window.bounds, let goal = place(side, for: now), let pid = window.process else { return }
+    AXUIElementCreateApplication(pid).steady { try? window.setRect(goal) }
   }
   static var outline: NSPanel?
   /// False when the last step was refused before it touched the app, so it didn't use up a yes.
@@ -208,7 +313,7 @@ enum Desktop {
     }
     guard let state = request.state else { throw Problem("No window selected.") }
     switch action {
-    case .key, .click, .pick, .send: return try await handle(request, state)
+    case .key, .click, .mouse, .pick, .send: return try await handle(request, state)
     default: break
     }
     // Until the press itself, nothing has happened.
@@ -242,7 +347,7 @@ enum Desktop {
         else { throw Problem("Couldn’t verify the focused field.") }
         return Outcome("Focused “" + item.info.label + "”.")
       }
-      guard item.canPress(in: state.target.bundle), item.link.map(ActionPolicy.safeWebsite) ?? true
+      guard item.canPress(in: state.target.bundle), item.link.map(ActionPolicy.follows) ?? true
       else { throw Problem("That control can’t be pressed safely.") }
       // A slow app can report a failure for a press that did arrive.
       acted = true
@@ -309,24 +414,7 @@ enum Desktop {
       return Outcome("Restored the window.")
     case .tile(let side):
       guard let current = win.bounds else { throw Problem("Window geometry unavailable.") }
-      let frame = flip(current)
-      guard
-        let screen = NSScreen.screens.max(by: { a, b in
-          let x = a.frame.intersection(frame)
-          let y = b.frame.intersection(frame)
-          return x.width * x.height < y.width * y.height
-        })
-      else { throw Problem("No display.") }
-      var r = screen.visibleFrame
-      if side == "left" || side == "right" {
-        r.size.width = (r.width / 2).rounded(.down)
-        if side == "right" { r.origin.x += r.width }
-      } else if side == "center" {
-        r = CGRect(
-          x: r.midX - frame.width / 2, y: r.midY - frame.height / 2, width: frame.width,
-          height: frame.height)
-      }
-      let goal = flip(r.integral)
+      guard let goal = place(side, for: current) else { throw Problem("No display.") }
       try state.target.steady { try win.setRect(goal) }
       try await Task.sleep(for: .milliseconds(220))
       if let moved = win.bounds { previous = (state.target.pid, win, current, moved) }
@@ -336,14 +424,8 @@ enum Desktop {
       else { throw Problem("The app constrained its window. Check its position.") }
       return Outcome("Verified the new window position.")
     case .scroll(let direction):
-      guard let rect = win.bounds,
-        let event = CGEvent(
-          scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-          wheel1: Int32(direction * 420 * min(max(request.amount, 1), 10)), wheel2: 0, wheel3: 0)
-      else { throw Problem("Scroll unavailable.") }
-      event.location = CGPoint(x: rect.midX, y: rect.midY)
-      event.postToPid(state.target.pid)
-      return Outcome("Sent a scroll to " + state.target.name + ".")
+      try await Scroller.scroll(direction, screens: request.amount, in: state)
+      return Outcome("Scrolled " + (direction > 0 ? "up" : "down") + " in " + state.target.name + ".")
     default: throw Problem("Unsupported operation.")
     }
   }

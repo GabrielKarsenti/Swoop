@@ -18,6 +18,8 @@ public struct Pairing: Codable, Equatable, Sendable {
   /// Addresses to try besides the local network, such as a Tailscale one.
   public var hosts: [String]
   public var port: UInt16
+  /// The Mac’s hardware addresses, to wake it with. Not in the code.
+  public var wakes: [String]?
 
   public init(name: String, secret: Data, mac: String, hosts: [String] = [], port: UInt16 = Self.port) {
     (self.name, self.secret, self.mac, self.hosts, self.port) = (name, secret, mac, hosts, port)
@@ -111,11 +113,34 @@ public enum Addresses {
     return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
   }
 
-  public static func current() -> [String] {
+  public static func current() -> [String] { ordered(all().map(\.host)) }
+  #if os(macOS)
+    /// The hardware addresses of this Mac's own network ports that are in use, for `MagicPacket`.
+    public static func hardware() -> [String] {
+      let used = Set(all().map(\.name).filter { $0.hasPrefix("en") })
+      var list: UnsafeMutablePointer<ifaddrs>?
+      guard getifaddrs(&list) == 0 else { return [] }
+      defer { freeifaddrs(list) }
+      var found = [String]()
+      var next = list
+      while let item = next?.pointee {
+        next = item.ifa_next
+        guard let address = item.ifa_addr, address.pointee.sa_family == UInt8(AF_LINK), used.contains(String(cString: item.ifa_name)) else { continue }
+        let bytes = address.withMemoryRebound(to: sockaddr_dl.self, capacity: 1) { link in
+          let start = MemoryLayout<sockaddr_dl>.offset(of: \.sdl_data)! + Int(link.pointee.sdl_nlen)
+          return Array(UnsafeRawBufferPointer(start: UnsafeRawPointer(link) + start, count: Int(link.pointee.sdl_alen)))
+        }
+        if bytes.count == 6 { found.append(bytes.map { String(format: "%02x", $0) }.joined(separator: ":")) }
+      }
+      return Array(found.prefix(4))
+    }
+  #endif
+  /// Every IPv4 address in use, with the name of what it belongs to, such as “en0”.
+  static func all() -> [(name: String, host: String)] {
     var list: UnsafeMutablePointer<ifaddrs>?
     guard getifaddrs(&list) == 0 else { return [] }
     defer { freeifaddrs(list) }
-    var found: [String] = []
+    var found = [(name: String, host: String)]()
     var next = list
     while let item = next?.pointee {
       next = item.ifa_next
@@ -125,8 +150,8 @@ public enum Addresses {
       var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
       guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0
       else { continue }
-      found.append(String(decoding: host.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self))
+      found.append((String(cString: item.ifa_name), String(decoding: host.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)))
     }
-    return ordered(found)
+    return found
   }
 }

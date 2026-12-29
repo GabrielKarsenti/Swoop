@@ -47,8 +47,11 @@ import Testing
 }
 
 @Test func waitingCanBeCalledOff() {
-  for said in ["Cancel my timer.", "stop watching", "Cancel all my reminders", "Stop watching that"] { #expect(Later.cancels(said), "\(said)") }
-  for said in ["Stop", "Cancel the order", "Stop the timer app from opening", "watch this"] { #expect(!Later.cancels(said), "\(said)") }
+  for (said, kind, isAll) in [
+    ("Cancel my timer.", .timers, false), ("stop watching", .watches, true), ("Cancel all my reminders", .reminders, true), ("Stop watching that", .watches, false), ("cancel the alarm", .timers, false),
+    ("clear my timers", .timers, true), ("please cancel my reminder", .reminders, false), ("delete all of my alarms", .timers, true), ("stop the watch", .watches, false), ("end my watches", .watches, true),
+  ] as [(String, Later.Cancel.Kind, Bool)] { #expect(Later.cancels(said) == .init(kind, isAll: isAll), "\(said)") }
+  for said in ["Stop", "Cancel the order", "Stop the timer app from opening", "watch this", "cancel my timer app subscription", "set a timer"] { #expect(Later.cancels(said) == nil, "\(said)") }
 }
 
 @Test func drawingAndTeachingStepsAreRead() {
@@ -61,8 +64,9 @@ import Testing
     #expect(Move.parse(line) == nil, "\(line)")
   }
   #expect(Move.parse("look all") == .survey && Move.parse("look") == .look)
-  #expect(Move.parse("watch the export has finished") == .watch("the export has finished", then: nil))
-  #expect(Move.parse("watch the build is done THEN: open the site") == .watch("the build is done", then: "open the site"))
+  #expect(Move.parse("watch the export has finished") == .watch("the export has finished", then: nil, always: false))
+  #expect(Move.parse("watch always: a new order comes in THEN: open it") == .watch("a new order comes in", then: "open it", always: true))
+  #expect(Move.parse("watch the build is done THEN: open the site") == .watch("the build is done", then: "open the site", always: false))
   #expect(Move.parse("later 20m: say Check the oven") == .later(Later(.after(1200), "Check the oven", says: true)))
   #expect(Move.parse("later 17:30: open Notes") == .later(Later(.at(17, 30, sure: true, tomorrow: false), "open Notes", says: false)))
   #expect(Move.parse("later soon: open Notes") == nil)

@@ -44,6 +44,11 @@ public enum Router {
   ]
   private static let openers = ["open ", "switch to ", "launch ", "bring up ", "pull up ", "show "]
   private static let visits = ["visit ", "go to ", "open website ", "navigate to "]
+  /// Before Claude, ChatGPT or Codex, all of these mean the app. “Visit” still means the website.
+  private static let brings = openers + [
+    "open up ", "go to ", "go into ", "go back to ", "go over to ", "switch back to ", "switch over to ", "navigate to ", "take me to ",
+    "take me back to ", "get me to ", "show me ", "start ", "start up ",
+  ]
   static let chain = try! NSRegularExpression(
     pattern: #"(?i)(?:,\s*|\s+)(?:and\s+then|then|and)\s+"#)
   private static let spokenChain = try! NSRegularExpression(
@@ -151,11 +156,26 @@ public enum Router {
   /// While the mic stays on, tell a request from talk in the room.
   public static func addressed(_ raw: String) -> Bool {
     let text = raw.lowercased()
-    if text.contains("swoop") || Feedback.parse(raw) != nil { return true }
+    if text.contains("swoop") || Feedback.parse(raw) != nil || isOwn(raw) { return true }
     guard let steps = try? route(raw, spoken: true) else { return true }
     guard steps.count == 1, case .question(let question) = steps[0] else { return true }
     let words = question.lowercased().replacingOccurrences(of: "’", with: "'").split(separator: " ")
     return words.count > 1 && asks.contains(String(words[0]))
+  }
+  /// What nobody says to another person: a reminder with a time, “keep my Mac awake”, “approve what ChatGPT asks”,
+  /// “reply to Maya that …”. “Text me when you’re home” is for somebody else, and so is anything that can't be taken back.
+  private static func isOwn(_ raw: String) -> Bool {
+    let text = Rules.normal(raw)
+    func has(_ pattern: String) -> Bool { text.range(of: "^(?:please |can you |could you )*(?:" + pattern + ")", options: .regularExpression) != nil }
+    switch Standing.parse(raw) {
+    case .approve, .brief, .alert, .report, .show: return true
+    default: break
+    }
+    let someone = #"(?!(?:me|us|him|her|them|it|you|my|your|this|that)\b)[a-z]+"#
+    if OwnSetting.parse(raw) != nil || Spelling.parse(raw) != nil { return true }
+    return Later.parse(raw) != nil || has(#"in (?:the )?[a-z][a-z ]{1,24} (?:run|type) |chat with [a-z]|ask me before (?:each|every)\b|only listen to (?:me|my voice)\b"#) || AwakeWish.parse(raw) != nil && has(#".*\b(?:mac|macbook|computer|screen|display|laptop)\b"#)
+      || has(#"(?:clear|empty) the queue$|walk me through\b|(?:reorganize|shorten|reword|proofread) (?:this|my|the)\b"#)
+      || has("(?:reply|respond|write back) to " + someone + #"(?: [a-z]+)?(?:$| (?:that|and|with|saying)\b)"#) || has("(?:text|email|message) " + someone + #"(?: [a-z]+)? (?:that|about|and|saying)\b"#)
   }
   static func consumesTail(_ text: String) -> Bool {
     after(literals + search + ["rewrite selection ", "rewrite the selection ", "ask "], text) != nil
@@ -307,6 +327,8 @@ public enum Router {
     if let bookmark = bookmark(text) { return bookmark }
     let phrase = Rules.normal(text)
     if let question = after(["ask "], text) { return .question(question) }
+    // “open up” begins with “open”, so every one is tried.
+    if let app = brings.lazy.compactMap({ after([$0], text) }).first(where: { Sites.assistant($0) != nil }) { return .app(app) }
     if let value = after(["type this "] + literals, text) {
       let literal: String
       if (value.hasPrefix("\"") && value.hasSuffix("\""))
@@ -381,12 +403,11 @@ public enum Router {
       if destination.contains("/") || destination.contains(":")
         || destination.contains(".") && !destination.hasSuffix(".")
       {
-        let value =
-          destination.lowercased().hasPrefix("https://") ? destination : "https://" + destination
+        let low = destination.lowercased()
         guard !destination.contains(where: \.isWhitespace), !destination.contains("\\"),
-          !destination.contains("@"), !destination.contains("%00"), !destination.hasPrefix("/"),
-          !destination.contains("://") || destination.lowercased().hasPrefix("https://"),
-          let url = URL(string: value), ActionPolicy.safeWebsite(url)
+          !destination.contains("@") || Access.allows(.freely), !destination.contains("%00"), !destination.hasPrefix("/"),
+          !destination.contains("://") || low.hasPrefix("https://") || low.hasPrefix("http://"),
+          let url = ActionPolicy.address(destination), ActionPolicy.safeWebsite(url)
         else { throw RoutingError("Use a public HTTPS website without credentials or a port.") }
         return .action(.browse(url))
       }

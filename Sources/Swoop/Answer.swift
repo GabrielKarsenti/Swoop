@@ -41,6 +41,13 @@ final class AnswerBox {
   let closeButton = PillCloseButton(frame: NSRect(x: 5, y: 27, width: 24, height: 24))
   var onClose: (() -> Void)?
   private(set) var message = ""
+  /// The buttons under a step that waits for a yes, the same as on the phone.
+  let noButton = ReviewButton(title: "Cancel", target: nil, action: nil)
+  let yesButton = ReviewButton(title: "Do It", target: nil, action: nil)
+  /// The step they are for.
+  private(set) var request: Proposal?
+  private var since = 0.0
+  var onAnswer: ((Proposal, Bool) -> Void)?
   /// Which edge of the pill stays still.
   var side: () -> PillLayout.Side = { .left }
 
@@ -97,6 +104,8 @@ final class AnswerBox {
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.documentView = text
+    // As wide as what shows of it, or the end of a full line is cut off.
+    text.setFrameSize(NSSize(width: scroll.contentSize.width, height: text.frame.height))
     surface.addSubview(scroll)
     closeButton.title = ""
     closeButton.isBordered = false
@@ -106,8 +115,26 @@ final class AnswerBox {
     closeButton.target = self
     closeButton.action = #selector(pressClose)
     surface.addSubview(closeButton)
+    yesButton.primary = true
+    yesButton.action = #selector(pressYes)
+    noButton.action = #selector(pressNo)
+    for (i, button) in [yesButton, noButton].enumerated() {
+      button.isBordered = false
+      button.focusRingType = .none
+      button.target = self
+      button.isHidden = true
+      button.autoresizingMask = [.minXMargin, .maxYMargin]
+      button.frame = NSRect(x: surface.bounds.width - 100 - CGFloat(i) * 96, y: 12, width: 88, height: 28)
+      surface.addSubview(button)
+    }
   }
   @objc private func pressClose() { onClose?() }
+  @objc private func pressNo() { if let request { onAnswer?(request, false) } }
+  @objc private func pressYes() {
+    // It can come up right under a click that was meant for something else.
+    guard let request, ProcessInfo.processInfo.systemUptime - since > 0.4 else { return }
+    onAnswer?(request, true)
+  }
   func contains(_ place: NSPoint) -> Bool { panel.isVisible && panel.frame.contains(place) }
 
   /// Match the pill. Leaves an unchanged box alone, so reading and dragging are not disturbed.
@@ -116,14 +143,22 @@ final class AnswerBox {
       close()
       return
     }
-    guard message != self.message || panel.parent == nil else { return }
-    fill(message)
+    let waiting = pill.session.proposal
+    guard message != self.message || waiting?.id != request?.id || panel.parent == nil else { return }
+    fill(message, for: waiting)
     place()
     if panel.parent == nil { host.addChildWindow(panel, ordered: .above) }
   }
 
-  func fill(_ message: String) {
+  func fill(_ message: String, for request: Proposal? = nil) {
     self.message = message
+    if request?.id != self.request?.id { since = ProcessInfo.processInfo.systemUptime }
+    self.request = request
+    yesButton.title = request?.yes?.button ?? "Do It"
+    for button in [yesButton, noButton] { button.isHidden = request == nil }
+    // The words end where the buttons begin.
+    scroll.frame = NSRect(
+      x: 1 + Self.lead, y: 3 + foot, width: surface.bounds.width - 2 - Self.lead, height: max(0, surface.bounds.height - 6 - foot))
     text.textStorage?.setAttributedString(Self.styled(message))
     text.scroll(.zero)
   }
@@ -151,6 +186,8 @@ final class AnswerBox {
   }
   /// Room for the close button, left of the text.
   private static let lead: CGFloat = 18
+  /// Room for the buttons, under the text.
+  private var foot: CGFloat { request == nil ? 0 : 42 }
   /// What the box adds on both sides of its text.
   private static let sides: CGFloat = 2 + lead + 14 * 2
   /// As narrow as its lines allow.
@@ -166,15 +203,15 @@ final class AnswerBox {
         words.boundingRect(
           with: NSSize(width: width - Self.sides, height: .greatestFiniteMagnitude),
           options: [.usesLineFragmentOrigin, .usesFontLeading]
-        ).height) + self.text.textContainerInset.height * 2 + 6
+        ).height) + self.text.textContainerInset.height * 2 + 6 + self.foot
     }
   }
 
-  /// Text height at the box width, including the space around it.
+  /// Text height at the box width, including the space around it and the buttons.
   var height: CGFloat {
     guard let layout = text.layoutManager, let container = text.textContainer else { return 60 }
     layout.ensureLayout(for: container)
-    return ceil(layout.usedRect(for: container).height) + text.textContainerInset.height * 2 + 6
+    return ceil(layout.usedRect(for: container).height) + text.textContainerInset.height * 2 + 6 + foot
   }
 
   func place() {
@@ -201,6 +238,7 @@ final class AnswerBox {
     panel.parent?.removeChildWindow(panel)
     panel.orderOut(nil)
     message = ""
+    request = nil
     text.string = ""
   }
 }

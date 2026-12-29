@@ -125,7 +125,9 @@ private func decision(
   #expect(decision(.press(1), [back], finder) == .quick)
   #expect(decision(.press(1), [back], finder, false) == .review)
   #expect(decision(.press(1), [back]) == .review)
-  #expect(decision(.press(1), [back, Control(2, "AXButton", "Back")]) == .blocked)
+  // Two with the same name: fine when its number was picked, and never on a guess from the name.
+  #expect(decision(.press(1), [back, Control(2, "AXButton", "Back")]) == .review)
+  #expect(decision(.press(1), [back, Control(2, "AXButton", "Back")], browser, false) == .blocked)
   #expect(decision(.press(1), [Control(1, "AXLink", "Documentation")]) == .review)
   #expect(decision(.focus(1), [Control(1, "AXTextField", "Search")]) == .review)
   #expect(decision(.focus(1), [Control(1, "AXTextField", "Enter password")]) == .blocked)
@@ -266,4 +268,20 @@ private func decision(
   #expect(!ActionPolicy.Decision.review.authorized(approved: true, age: 45))
   #expect(!ActionPolicy.Decision.review.authorized(approved: true, age: -1))
   #expect(!ActionPolicy.Decision.blocked.authorized(approved: true, age: 0))
+}
+
+/// What Messages, Gmail and two-line buttons put in a name.
+@Test func namesWithMarksNobodySeesStillWork() {
+  #expect(ActionPolicy.tidy("\u{2068}Lilah Murphy\u{2069}") == "Lilah Murphy")
+  #expect(ActionPolicy.tidy("Send \u{202A}(⌘Enter)\u{202C}") == "Send (⌘Enter)")
+  #expect(ActionPolicy.tidy("Inbox\n3 new") == "Inbox 3 new" && ActionPolicy.tidy("a\r\nb", lines: true) == "a\nb")
+  #expect(ActionPolicy.tidy("  if x:\n    go", lines: true) == "if x:\n    go")
+  #expect(ActionPolicy.tidy("👩\u{200D}💻") == "👩\u{200D}💻" && ActionPolicy.clean("👩\u{200D}💻"))
+  for text in ["\u{2068}Lilah\u{2069}", "soft\u{AD}hyphen", "Send \u{202A}x\u{202C}", "a\nb", "\u{E0041}tag"] {
+    #expect(!ActionPolicy.clean(text) && ActionPolicy.clean(ActionPolicy.tidy(text)), "\(text.debugDescription)")
+  }
+  let name = Control(1, "AXButton", ActionPolicy.tidy("\u{2068}Lilah Murphy\u{2069}"))
+  #expect(decision(.press(1), [name]) == .review)
+  for label in ["+", "…", "❤️", "×"] { #expect(ActionPolicy.care(Control(1, "AXButton", label), in: "") != .never, "\(label)") }
+  #expect(ActionPolicy.care(Control(1, "AXButton", ""), in: "") == .never)
 }

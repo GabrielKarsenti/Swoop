@@ -192,9 +192,12 @@ extension Session {
         throw Problem("This field can’t take focus.")
       }
     } else {
-      guard item.canPress(in: view.target.bundle), item.link.map(ActionPolicy.safeWebsite) ?? true else {
-        throw Problem("I can’t press “" + info.label + "” myself. You have to.")
+      guard ActionPolicy.care(info, in: view.target.bundle) != .never, item.link.map(ActionPolicy.follows) ?? true else {
+        throw Problem("I couldn’t press “" + info.label + "” that way.", gap: true)
       }
+      // Some apps give a button no press action. A click where it is does the same.
+      if explicit, !item.element.pressable { return try clicking(item, in: view) }
+      guard item.element.pressable else { throw Problem("“" + info.label + "” can’t be pressed.", gap: true) }
     }
     let title = (focus ? "Focus “" : "Press “") + info.label + "”"
     let details =
@@ -211,6 +214,22 @@ extension Session {
     } else if let link = item.link, ActionPolicy.downloads(link) {
       // It says “Get started” and puts an installer in Downloads.
       (step.yes, step.deed) = (.act, .install)
+    }
+    return step
+  }
+
+  /// A click in the middle of an item, for what has no press action of its own.
+  func clicking(_ item: Found, in view: ViewState) throws -> Proposal {
+    let label = item.info.label
+    let point = CGPoint(x: item.rect.midX, y: item.rect.midY)
+    guard view.frame.contains(point) else { throw Problem("That item is out of view. Scroll first.") }
+    Desktop.highlight(item.rect)
+    var step = Proposal(
+      action: .click(label), state: view, title: "Click “" + label + "”", explicit: true, quick: quick,
+      details: Thinking.title(item.info.role), spot: point)
+    if ActionPolicy.buttons.contains(item.info.role) {
+      step.weigh(label, around: item.element.dialog?.message ?? "", dialog: item.element.dialog != nil)
+      if step.yes == .send { step.details = Desktop.pending(in: view.target)?.text ?? label }
     }
     return step
   }

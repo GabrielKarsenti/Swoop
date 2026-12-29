@@ -8,7 +8,7 @@ private struct Room {
   let rate = 16000.0
   var clock = 0
   var seed: UInt64 = 7
-  init(usual: Float? = -28) { gate = VoiceGate(usual: usual) }
+  init(usual: Float? = -28, isFar: Bool = false) { gate = VoiceGate(usual: usual, isFar: isFar) }
   mutating func noise() -> Float {
     seed = seed &* 6364136223846793005 &+ 1442695040888963407
     return Float(Int32(truncatingIfNeeded: seed >> 32)) / Float(Int32.max)
@@ -157,4 +157,23 @@ private struct Room {
   room.play(1)
   room.gate.next(own: false)
   #expect(room.play(2, voice: -30) > 0.8 && room.gate.isReal)
+}
+
+@Test func onACallASoftVoiceCountsToo() {
+  var room = Room(isFar: true)
+  #expect(room.play(4) == 0 && !room.gate.isVoiced)
+  #expect(room.play(2, voice: -28) > 0.9)
+  // Thinking out loud, 18 dB softer.
+  #expect(room.play(3, voice: -46) > 0.9 && room.gate.isReal)
+  // It knows at once that the voice stopped, although it still lets the sound through for a moment.
+  room.play(0.5)
+  #expect(!room.gate.isVoiced)
+  room.play(1)
+  #expect(room.play(3) == 0)
+  for level: Float in [-60, -50, -42] {
+    var fan = Room(isFar: true)
+    #expect(fan.play(12, room: level) == 0, "a fan at \(level)")
+  }
+  var keys = Room(isFar: true)
+  #expect(keys.play(10, clicks: -34) == 0 && !keys.gate.isReal)
 }

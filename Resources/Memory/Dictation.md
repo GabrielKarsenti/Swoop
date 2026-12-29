@@ -6,7 +6,7 @@ tags: [swoop, swoop-memory]
 
 [[About Swoop]]
 
-How Swoop writes when you dictate with Fn. Change the lines below and the next dictation uses them.
+How Swoop writes when you say “type …”. Change the lines below and the next text uses them.
 
 ## Phrases
 

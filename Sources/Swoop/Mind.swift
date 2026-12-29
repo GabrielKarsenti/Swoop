@@ -165,6 +165,10 @@ final class Mind {
   }
   /// Open a note in Obsidian when it is part of a vault, or in the default editor.
   static func show(_ url: URL) {
+    #if LAB
+      // The notes of a test aren't in anybody's vault.
+      if Lab.isOn { return Lab.sent.append("  opens the note " + url.lastPathComponent) }
+    #endif
     var link = URLComponents(string: "obsidian://open")!
     link.queryItems = [URLQueryItem(name: "path", value: url.path)]
     var folder = url.deletingLastPathComponent()
@@ -185,6 +189,7 @@ final class Mind {
 extension Session {
   /// Answer or act from memory alone.
   func recall(_ insight: Insight, current: Target?) throws -> Proposal? {
+    if visit != nil, let why = Visitor.refuses(.insight(insight)) { throw Problem(why) }
     let vault = mind.vault
     func say(_ text: String) -> Proposal? {
       answered = true
@@ -242,6 +247,9 @@ extension Session {
       onYield?()
       onHub?(page)
       return say(page == .home ? "Opened Swoop." : "Opened Swoop’s " + page.rawValue + ".")
+    case .saved(let ask):
+      if ask.opens { onYield?() }
+      return say(onSaved?(ask) ?? "I can’t look at what you shared here.")
     case .own(let setting, let on): return say(onSetting?(setting, on) ?? "I can’t change that here.")
     case .study: return nil
     case .picture(let app):
