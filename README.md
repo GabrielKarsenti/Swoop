@@ -650,3 +650,7 @@ Swoop is modeled on the behavior OpenAI describes for Skydive. No Skydive code w
 Keeping the Mac awake, the usage page and the chats window come from Noctal, which is based on [Insomnia by Krish Garg](https://github.com/kgarg2468/Insomnia), under the MIT license in `Resources/Noctal/LICENSE`.
 
 Speech recognition uses [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) by moondream, based on NVIDIA’s parakeet-tdt-0.6b-v3, in the [Core ML version by FluidInference](https://huggingface.co/FluidInference/parakeet-ultra-coreml), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Each finished sentence is read a second time, more accurately, by Cohere Transcribe 2.0 Nano, in the [Core ML version by FluidInference](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml), licensed under Apache 2.0. Without that model, or when it isn’t done in time, the first reading counts. Voices are told apart with [CAM++](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common) from FunASR and 3D-Speaker, in the [Core ML version by FluidInference](https://huggingface.co/FluidInference/campplus-coreml), under its own license. The model files are not part of this repository.
+
+## License
+
+Swoop is under the [MIT license](LICENSE). The parts from Noctal and Insomnia keep the license in `Resources/Noctal/LICENSE`, and the speech models keep their own.
