@@ -7,6 +7,7 @@ private struct Hand {
   var keys = TalkKeys()
   var now = 100.0
   var place = TalkKeys.Place.away
+  var busy = false
   var did = [TalkKeys.Action]()
   var isControl = false
   var isOption = false
@@ -14,7 +15,7 @@ private struct Hand {
   mutating func wait(_ seconds: Double) { now += seconds }
   mutating func press(control: Bool? = nil, option: Bool? = nil, others: Bool = false) {
     (isControl, isOption) = (control ?? isControl, option ?? isOption)
-    note(keys.change(control: isControl, option: isOption, others: others, place: place, at: now))
+    note(keys.change(control: isControl, option: isOption, others: others, place: place, busy: busy, at: now))
   }
   mutating func key() { note(keys.otherKey(at: now)) }
   mutating func tap() { press(control: true); wait(0.1); press(control: false); wait(0.12) }
@@ -33,6 +34,14 @@ private struct Hand {
   hand.place = .talking
   hand.tap(); hand.tap()
   #expect(hand.took() == [.leave])
+}
+
+@Test func twoTapsBringTheBoxWhileSwoopWorks() {
+  for place in [TalkKeys.Place.typing, .away] {
+    var hand = Hand(place: place, busy: true)
+    hand.tap(); hand.tap()
+    #expect(hand.took() == [.type])
+  }
 }
 
 @Test func oneTapOrTwoSlowOnesDoNothing() {

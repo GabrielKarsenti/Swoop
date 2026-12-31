@@ -153,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     pressure?.resume()
     pill.onHide = { [weak self] in self?.hide() }
+    pill.onEscape = { [weak self] in self?.escape() }
     pill.onSync = { [weak self] in
       self?.fit()
       self?.answerBox.update()
@@ -167,10 +168,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     hotkeys.onOpen = { [weak self] in self?.show() }
     hotkeys.onVoice = { [weak self] in self?.toggleVoice() }
     hotkeys.onHide = { [weak self] in self?.hide() }
-    // One stray Escape in another app shouldn't end a long chat either.
-    hotkeys.isListening = { [weak self] in
-      self?.session.recording == true || self?.session.chatting == true
+    hotkeys.onEscape = { [weak self] in self?.escape() }
+    hotkeys.works = { [weak self] in self?.isWorking == true }
+    hotkeys.isBusy = { [weak self] in
+      guard let self else { return false }
+      return self.isWorking && !(self.pill.hasTypingFocus && self.panel.isKeyWindow)
     }
+    hotkeys.isListening = { [weak self] in self?.session.recording == true }
     hotkeys.place = { [weak self] in self?.place ?? .away }
     hotkeys.onControl = { [weak self] action in self?.act(action) }
     hotkeys.learnsKeys = { [weak self] in self?.session.coach.isOn == true }
@@ -443,12 +447,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if session.works || session.pumping != nil || session.proposal != nil { return follow() }
     if wasAway, unsent.isEmpty, !pill.hasTypingFocus { hide() } else { type() }
   }
+  /// Something runs or is being typed.
+  private var isWorking: Bool { session.works || session.pumping != nil }
+  /// One Escape. In the seconds before something is sent it has to mean no.
+  func escape() {
+    if session.counting { hide() } else { leave() }
+  }
   /// Off the screen. A request that is running goes on, and Swoop comes back with what came of it.
   private func leave() {
     if phone?.callsHere == true { phone?.endCall(nil) }
     if session.recording { _ = session.quiet() }
     // A question that nobody can see would wait forever, so leaving is a no to it.
-    guard session.works || session.pumping != nil, session.proposal == nil, session.pursuit?.question == nil else {
+    guard isWorking, session.proposal == nil, session.pursuit?.question == nil else {
       return afterTyping { self.hide() }
     }
     stopFollowing()

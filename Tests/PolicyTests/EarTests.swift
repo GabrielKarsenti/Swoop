@@ -394,9 +394,9 @@ private func ear() -> Ear {
   }
   #expect(escape(10, relaxed: true) == .pass)
   #expect(escape(12, relaxed: true) == .pass)
-  #expect(escape(12.6, relaxed: true) == .hide)
-  #expect(escape(13, relaxed: true) == .pass)
-  #expect(escape(14, relaxed: false) == .hide)
+  #expect(escape(12.6, relaxed: true) == .leave)
+  #expect(escape(14, relaxed: true) == .pass)
+  #expect(escape(16, relaxed: false) == .leave)
 }
 
 @Test func thingsInsideAnApp() {

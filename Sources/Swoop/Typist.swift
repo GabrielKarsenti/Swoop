@@ -4,7 +4,7 @@ import Policy
 
 /// Types into one app's text box while the user speaks. It never sends a plain Return, Tab or
 /// any shortcut, and it stops if the box becomes a protected field. A new line in a web page is
-/// Shift-Return, which chat boxes treat as a line break and not as send.
+/// Shift-Return, which chat boxes treat as a line break and not as send. In Messages no key is pressed for it.
 @MainActor
 final class Typist {
   let target: Target
@@ -81,7 +81,7 @@ final class Typist {
       throw Problem("I only type plain words.")
     }
     // A one-line box has no second line.
-    held += field.text("AXRole") == "AXTextArea" ? text : text.replacingOccurrences(of: "\n", with: " ")
+    held += field.text("AXRole") == "AXTextArea" || Desktop.isMessageBox(field, in: target) ? text : text.replacingOccurrences(of: "\n", with: " ")
     // Keep the words until the user comes back to the box.
     guard try ready() else { return }
     var words = held
@@ -152,7 +152,7 @@ final class Typist {
     pieces = [space + text]
   }
 
-  /// Put new text in place of everything in the box. ⌘Z brings the old text back.
+  /// Put new text in place of everything in the box. ⌘Z brings the old text back in most apps.
   func overwrite(_ text: String) async throws {
     guard ActionPolicy.clean(text.replacingOccurrences(of: "\n", with: " ")) else { throw Problem("I only type plain words.") }
     guard try ready() else { throw Problem("Click back into " + target.name + " first.") }
@@ -166,7 +166,8 @@ final class Typist {
       for _ in 0..<15 where !selected() { try await Task.sleep(for: .milliseconds(30)) }
       guard selected(), try ready() else { throw Problem("I couldn’t select the old text, so I left it as it was.") }
     }
-    try await insert(field.text("AXRole") == "AXTextField" ? text.replacingOccurrences(of: "\n", with: " ") : text)
+    let isOneLine = field.text("AXRole") == "AXTextField" && !Desktop.isMessageBox(field, in: target)
+    try await insert(isOneLine ? text.replacingOccurrences(of: "\n", with: " ") : text)
     pieces = []
     current = text
   }
@@ -217,6 +218,11 @@ final class Typist {
       // The field said yes and did nothing, so use key events from now on.
       direct = false
     }
+    if text.contains("\n"), Desktop.isMessageBox(field, in: target) {
+      if try await place(text) { return }
+      // Return with any other key could send the first line on its own.
+      if target.bundle == "com.apple.MobileSMS" { return try await keys(text.replacingOccurrences(of: "\n", with: " ")) }
+    }
     try await keys(text)
     guard !confirmed, let size else { return }
     for _ in 0..<10 {
@@ -226,6 +232,24 @@ final class Typist {
       }
       try await Task.sleep(for: .milliseconds(30))
     }
+  }
+  /// Writes lines into a message box without a single key, so nothing can be sent by it. False when the box doesn't
+  /// take it, and then it is as it was.
+  private func place(_ text: String) async throws -> Bool {
+    guard field.settable("AXValue"), let old = field.attr("AXValue") as? String,
+      // A picture between the words would be lost.
+      !old.contains("\u{FFFC}"),
+      let cursor = field.value("AXSelectedTextRange", .cfRange, CFRange()), cursor.location >= 0, cursor.length >= 0,
+      cursor.location + cursor.length <= old.utf16.count
+    else { return false }
+    let new = (old as NSString).replacingCharacters(in: NSRange(location: cursor.location, length: cursor.length), with: text)
+    guard AXUIElementSetAttributeValue(field, "AXValue" as CFString, new as CFString) == .success else { return false }
+    for _ in 0..<15 where field.text("AXValue") != new { try await Task.sleep(for: .milliseconds(30)) }
+    guard field.text("AXValue") != old || new == old else { return false }
+    confirmed = true
+    var end = CFRange(location: cursor.location + text.utf16.count, length: 0)
+    if let value = AXValueCreate(.cfRange, &end) { AXUIElementSetAttributeValue(field, "AXSelectedTextRange" as CFString, value) }
+    return true
   }
   /// Delete text only after reading that it is still there, right before the cursor.
   private func remove(_ text: String) async throws {

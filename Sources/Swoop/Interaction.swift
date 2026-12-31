@@ -260,6 +260,12 @@ final class Shortcuts {
   var onOpen: (() -> Void)?
   var onVoice: (() -> Void)?
   var onHide: (() -> Void)?
+  /// One Escape. What runs goes on.
+  var onEscape: (() -> Void)?
+  /// Swoop works on something, on the screen or off it.
+  var works: (() -> Bool)?
+  /// The same, and nobody is typing to it.
+  var isBusy: (() -> Bool)?
   /// True while the mic is on, when Escape is shared with the app in front.
   var isListening: (() -> Bool)?
   /// Control opens and closes Swoop. With Option it turns on the mic while both are held.
@@ -389,7 +395,7 @@ final class Shortcuts {
         // Control with a click isn't a tap.
         act(control.otherKey(at: now))
       }
-      act(control.change(control: down, option: event.flags.contains(.maskAlternate), others: others, place: place, at: now))
+      act(control.change(control: down, option: event.flags.contains(.maskAlternate), others: others, place: place, busy: isBusy?() == true, at: now))
       return false
     }
     if code == kVK_Escape {
@@ -409,6 +415,7 @@ final class Shortcuts {
       let action = control.escape(place: place, at: now)
       act(action)
       escapeTaken = action == .type
+      if escapeTaken { global.sawEscape(at: ProcessInfo.processInfo.systemUptime) }
       return escapeTaken
     }
     if type == .keyDown { act(control.otherKey(at: now)) }
@@ -447,7 +454,8 @@ final class Shortcuts {
     case .pass: return false
     case .consume: return true
     case .type: onOpen?()
-    case .hide: onHide?()
+    case .hide, .stop: onHide?()
+    case .leave: onEscape?()
     }
     return true
   }
@@ -491,7 +499,7 @@ final class Shortcuts {
       code: code, down: type == .keyDown, flags: event.flags,
       repeated: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
       visible: panel?.isVisible == true,
-      relaxed: panel?.isKeyWindow != true && isListening?() == true,
+      relaxed: panel?.isKeyWindow != true && isListening?() == true, works: works?() == true,
       at: ProcessInfo.processInfo.systemUptime, fallback: Self.commandSides)
     guard action != .pass else { return false }
     if action != .consume {
@@ -511,7 +519,9 @@ final class Shortcuts {
     let flags = event.cgEvent?.flags ?? CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue))
     let action = panelFilter.receive(
       code: Int(event.keyCode), down: event.type == .keyDown, flags: flags,
-      repeated: event.isARepeat, visible: true, fallback: Self.commandSides)
+      repeated: event.isARepeat, visible: true, works: works?() == true, at: event.timestamp, fallback: Self.commandSides)
+    // The box is gone after the first Escape, so only the global one sees the second.
+    if action == .leave { global.sawEscape(at: ProcessInfo.processInfo.systemUptime) }
     if perform(action) { return true }
     // Local fallbacks work in the field editor and in the approval popover
     // even before macOS grants system-wide Accessibility.

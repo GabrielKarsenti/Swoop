@@ -37,13 +37,16 @@ To build it yourself, clone the project, then run `Tools/setup` and `Tools/packa
 | Hold Control + Option, anywhere | Talk. The mic is on at once, and Swoop does one thing after another for as long as you hold them. |
 | Let go of Control | Back to typing. What you had typed is still there. Hold it again to go on talking. |
 | Control + Option twice, quickly | A call: talk hands-free. Swoop tells when you’re done and answers out loud. Twice again, or “goodbye”, hangs up. See **Calling Swoop on this Mac**. |
-| Control twice, while the box is up | Swoop leaves the screen. A request that is running goes on, and the box comes back with the result or a question. |
+| Control twice, while Swoop works on something | The box to type in comes up, to add something or ask for something else. |
+| Control twice, while you are in the box | Swoop leaves the screen. A request that is running goes on, and the box comes back with the result or a question. |
 | Escape, while talking to Swoop | Switch to typing. The mic turns off. |
 | Right Command + Shift + S | Type to Swoop, or refocus it. Global use needs Accessibility. **Type to Swoop with** in the menu offers Control + Space or Option + Space instead. |
 | Command + V in the pill | Paste up to four pictures and ask about them. See **Pictures you paste**. |
 | Shift + Return in the pill | Start a new line. Return sends. After a line that starts with a dash, a number or a checkbox, the next line starts with one too. |
 | ↑ in an empty pill | Bring back an earlier request, to run it again or change it. ↓ goes forward. |
-| Escape while typing, either Command + Shift + X, or the upper-left × | Stop, clear and hide. |
+| Escape, while the box is up | Swoop leaves the screen, and what is running goes on. In the seconds before something is sent, it means don’t send. |
+| Escape twice, quickly | Stop what is running, clear and hide. |
+| Either Command + Shift + X, or the upper-left × | The same, at once. |
 | Space + S in the empty focused pill, or the mic button | Turn the mic on. It stays on through as many requests as you like. Use again to turn it off, or say “stop listening”. |
 | Say “stop” | End the request. The mic stays on. “Stop everything” also pauses all the rest until you say “go on”. |
 | Say “hold on” | Pause the request. “Go on” continues it. |
@@ -60,7 +63,7 @@ To build it yourself, clone the project, then run `Tools/setup` and `Tools/packa
 | Right-click the plane or pill | Modes, Controls, sharing, permissions, Copy response, Read aloud and diagnostics |
 | Click the three dots when a review is pending | Review one proposed action, inspect its target and choose Approve step or Cancel |
 
-Either Shift key works. Left Command + Shift + S stays with the current app. If both Command keys are down, or if Swoop cannot identify the side, it leaves the shortcut alone. While hidden, Swoop ignores Escape and Command + Shift + X. Space alone is never a global shortcut. In the pill, Space combinations are disabled when the editor has a draft. Secure input, keyboard remapping and third-party shortcut tools can affect global shortcuts.
+Either Shift key works. Left Command + Shift + S stays with the current app. If both Command keys are down, or if Swoop cannot identify the side, it leaves the shortcut alone. While hidden, Swoop ignores Escape and Command + Shift + X, except a second Escape right after the one that hid it. Space alone is never a global shortcut. In the pill, Space combinations are disabled when the editor has a draft. Secure input, keyboard remapping and third-party shortcut tools can affect global shortcuts.
 
 ## Things to try
 
@@ -149,7 +152,7 @@ A request and the things Swoop watches over don’t get in each other’s way.
 | --- | --- |
 | Three dots | Working on something you asked for |
 | Exclamation mark | Something waits for you |
-| Eye | Watching over something, and acting only when it has to |
+| Eye, only in the Dock and Swoop’s window | Watching over something, and acting only when it has to. The menu bar shows just the plane |
 | Pause | Your request, or everything, holds still until you say “go on” |
 | No sign | Open, with nothing running |
 | No icon | Closed |

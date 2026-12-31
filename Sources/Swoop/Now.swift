@@ -49,7 +49,8 @@ enum StateIcon {
       NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size, weight: weight))
     }
     let plane = symbol(isPhone ? "iphone.radiowaves.left.and.right" : doing == .idle ? "paperplane" : "paperplane.fill", 14, .regular) ?? NSImage()
-    let sign = doing.sign.flatMap { symbol($0, doing == .working ? 11 : 9, .heavy) }
+    // Watching goes on for hours, so up there it is only the plane. The window and the Dock still show the eye.
+    let sign = (doing == .watching ? nil : doing.sign).flatMap { symbol($0, doing == .working ? 11 : 9, .heavy) }
     let gap: CGFloat = sign == nil ? 0 : 2
     let image = NSImage(size: NSSize(width: ceil(plane.size.width + gap + (sign?.size.width ?? 0)), height: 18), flipped: false) { _ in
       plane.draw(in: NSRect(x: 0, y: (18 - plane.size.height) / 2, width: plane.size.width, height: plane.size.height))

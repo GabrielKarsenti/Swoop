@@ -75,7 +75,8 @@ private let left = chord.union(ShortcutFilter.leftCommand)
     #expect(
       filter.receive(code: key, down: true, flags: flags, repeated: false, visible: false) == .pass)
     #expect(
-      filter.receive(code: key, down: true, flags: flags, repeated: false, visible: true) == .hide)
+      filter.receive(code: key, down: true, flags: flags, repeated: false, visible: true)
+        == (key == kVK_Escape ? .leave : .hide))
     #expect(
       filter.receive(code: key, down: true, flags: flags, repeated: true, visible: false)
         == .consume)
@@ -84,6 +85,35 @@ private let left = chord.union(ShortcutFilter.leftCommand)
     )
     #expect(
       filter.receive(code: key, down: true, flags: flags, repeated: false, visible: false) == .pass)
+  }
+}
+
+/// Escape once and then again after `gap` seconds. The first one puts the box away.
+private func escapes(gap: Double, works: Bool, relaxed: Bool = false) -> [ShortcutFilter.Action] {
+  var filter = ShortcutFilter()
+  let first = filter.receive(code: kVK_Escape, down: true, flags: [], repeated: false, visible: true, relaxed: relaxed, works: works, at: 50)
+  _ = filter.receive(code: kVK_Escape, down: false, flags: [], repeated: false, visible: relaxed, works: works, at: 50)
+  return [
+    first,
+    filter.receive(code: kVK_Escape, down: true, flags: [], repeated: false, visible: relaxed, relaxed: relaxed, works: works, at: 50 + gap),
+  ]
+}
+
+@Test func oneEscapeLeavesAndTwoStopWhatRuns() {
+  #expect(escapes(gap: 0.2, works: true) == [.leave, .stop])
+  // A later one belongs to the app in front, and so does any when nothing runs.
+  #expect(escapes(gap: 0.8, works: true) == [.leave, .pass])
+  #expect(escapes(gap: 0.2, works: false) == [.leave, .pass])
+  // While Swoop listens beside another app, the first one is that app's.
+  #expect(escapes(gap: 0.2, works: true, relaxed: true) == [.pass, .stop])
+  // The first one ended the listening.
+  var filter = ShortcutFilter()
+  filter.sawEscape(at: 50)
+  #expect(filter.receive(code: kVK_Escape, down: true, flags: [], repeated: false, visible: true, works: true, at: 50.3) == .stop)
+  // Without a first one that was Swoop's, two in another app stay there.
+  filter = ShortcutFilter()
+  for time in [50, 50.2] {
+    #expect(filter.receive(code: kVK_Escape, down: true, flags: [], repeated: false, visible: false, works: true, at: time) == .pass)
   }
 }
 

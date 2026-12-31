@@ -40,8 +40,9 @@ extension AppDelegate {
     ("Hold Control + Option", "Talk, from anywhere. Swoop listens at once and does what you say until you let go"),
     ("Let go", "Back to typing. Hold both again to go on talking"),
     ("Control + Option twice", "Starts a call: talk hands-free, and Swoop answers out loud. Twice again hangs up"),
-    ("Control twice", "While Swoop is open: it leaves. What it is doing goes on"),
-    ("Esc", "While talking: type instead. While typing: closes Swoop"),
+    ("Control twice", "While Swoop works: the box to type in, to add something. Otherwise it leaves"),
+    ("Esc", "While talking: type instead. While typing: Swoop leaves, and what it is doing goes on"),
+    ("Esc twice", "Stops what Swoop is doing"),
   ]
   func makeMenu() -> NSMenu {
     session.refresh()
@@ -236,7 +237,7 @@ extension AppDelegate {
     for (keys, does) in Self.keys { more.command(keys + "     " + does, enabled: false) {} }
     more.command(opener.title + "     Type to Swoop", enabled: false) {}
     more.command("Space + S     Voice in an empty pill", enabled: false) {}
-    more.command("Esc or ⌘ ⇧ X     Clear and hide", enabled: false) {}
+    more.command("Esc twice or ⌘ ⇧ X     Stop and hide", enabled: false) {}
     more.addItem(.separator())
     more.command("Swoop’s memory…") { [weak self] in self?.session.mind.open() }
     more.command("Choose memory folder…", enabled: idle && !session.recording) { [weak self] in

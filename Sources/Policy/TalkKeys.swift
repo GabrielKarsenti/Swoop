@@ -2,7 +2,8 @@ import Foundation
 
 /// Control, the only key Swoop needs, and Option next to it.
 ///
-/// - Tap Control twice: Swoop opens, to type to. Twice again: Swoop goes.
+/// - Tap Control twice: Swoop opens, to type to. Twice again: Swoop goes. While it works on something and nobody types
+///   to it, two taps bring the box for typing instead, for what they want to add.
 /// - Hold Control and Option: Swoop listens at once, wherever the person is, and does what it hears until either
 ///   key comes up. Then it is there to type to.
 /// - Tap both twice: a call begins, and Swoop listens hands-free until it is hung up. Twice again hangs up.
@@ -56,7 +57,10 @@ public struct TalkKeys: Sendable {
   public var isDown: Bool { state != .up }
 
   /// A modifier went down or up. This is which of them are down now, and `others` means Command, Shift or Fn.
-  public mutating func change(control: Bool, option: Bool = false, others: Bool = false, place: Place = .away, at time: Double) -> Action {
+  /// `busy` means that Swoop works on something and nobody is typing to it.
+  public mutating func change(
+    control: Bool, option: Bool = false, others: Bool = false, place: Place = .away, busy: Bool = false, at time: Double
+  ) -> Action {
     switch state {
     case .talking(let since), .both(let since):
       if control, option { return others ? otherKey(at: time) : .none }
@@ -104,7 +108,7 @@ public struct TalkKeys: Sendable {
       return .none
     }
     tapped = nil
-    return place == .away ? .type : .leave
+    return place == .away || busy ? .type : .leave
   }
   /// Another key, a click or the wheel. With Control that is a shortcut such as Control-C. Once they really talk, it
   /// changes nothing, so the person can use the Mac meanwhile.

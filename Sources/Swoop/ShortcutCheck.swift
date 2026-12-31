@@ -196,6 +196,38 @@ extension AppDelegate {
       print("Local Escape failed")
       return false
     }
+    // Something runs. One Escape only takes the box away, also when the panel has the keyboard. Two end it.
+    for local in [true, false] {
+      func escape() -> Bool {
+        if local, panel.isVisible { type(kVK_Escape, "\u{1b}") } else if !press(kVK_Escape) { return false }
+        return true
+      }
+      show()
+      session.busy = true
+      pill.sync()
+      guard escape() else { return false }
+      await settle()
+      guard !panel.isVisible, session.busy else {
+        print("One Escape didn’t leave it running: visible=\(panel.isVisible) busy=\(session.busy)")
+        return false
+      }
+      try? await Task.sleep(for: .milliseconds(600))
+      guard !press(kVK_Escape), session.busy else {
+        print("A late Escape was taken")
+        return false
+      }
+      show()
+      guard escape(), escape() else {
+        print("The second Escape was passed on")
+        return false
+      }
+      await settle()
+      guard clean() else {
+        print("Two Escapes didn’t stop it")
+        return false
+      }
+    }
+    print("escapeOnceGoesOn=pass escapeTwiceStops=pass")
     show()
     session.busy = true
     session.recording = true
@@ -995,6 +1027,21 @@ extension AppDelegate {
     isHeld = true
     session.settling = false
     pill.write("")
+    // While it works, two taps bring the box to type in. In the box they leave, and the work goes on.
+    session.busy = true
+    yieldKeyboard()
+    await settle(450)
+    actions = []
+    await twice()
+    guard actions == [.type], panel.isVisible, pill.hasTypingFocus, session.busy else { return fails("Two taps while it works") }
+    await settle(450)
+    await twice()
+    guard actions == [.type, .leave], !panel.isVisible, session.busy else { return fails("Two taps in the box while it works") }
+    await settle(450)
+    await twice()
+    guard actions == [.type, .leave, .type], panel.isVisible, pill.hasTypingFocus, session.busy else { return fails("Two taps once it was away") }
+    session.busy = false
+    pill.sync()
     // Two taps leave.
     actions = []
     await settle(450)

@@ -192,6 +192,12 @@ extension Desktop {
   static func breaksLines(_ field: AXUIElement, in target: Target) -> Bool {
     target.web && field.text("AXRole") == "AXTextArea" && !field.protectedField && !shell(field, in: target)
   }
+  /// The box for a message in Messages, WhatsApp or Telegram. The one in Messages says it is a box with one line,
+  /// and it takes as many as you like.
+  static func isMessageBox(_ field: AXUIElement, in target: Target) -> Bool {
+    guard !target.web, sends(target), !field.protectedField else { return false }
+    return field.text("AXIdentifier") == "messageBodyField" || !searching(field)
+  }
   static func searching(_ field: AXUIElement) -> Bool {
     let words = Set(
       Rules.normal(field.label + " " + field.text("AXIdentifier")).split(separator: " ").map(String.init))

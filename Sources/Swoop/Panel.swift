@@ -198,6 +198,7 @@ final class PillView: NSView, NSTextFieldDelegate {
   var onMenu: (() -> NSMenu)?
   var onReview: ((Proposal) -> Void)?
   var onHide: (() -> Void)?
+  var onEscape: (() -> Void)?
   var onSync: (() -> Void)?
   /// The user pressed Return on something they typed.
   var onEnter: (() -> Void)?
@@ -484,7 +485,7 @@ final class PillView: NSView, NSTextFieldDelegate {
   }
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 53 {
-      onHide?()
+      onEscape?()
       return
     }
     guard !event.modifierFlags.contains(.command),
@@ -616,7 +617,7 @@ final class PillView: NSView, NSTextFieldDelegate {
       return browse(back: selector == #selector(NSResponder.moveUp(_:)))
     }
     if selector == #selector(NSResponder.cancelOperation(_:)) {
-      onHide?()
+      onEscape?()
       return true
     }
     return false

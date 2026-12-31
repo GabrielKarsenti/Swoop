@@ -6,11 +6,21 @@ import WebKit
 /// someone twice and has no Send button. Mail has Send in the toolbar and writes in a web page.
 let mail = Bundle.main.bundleIdentifier == "local.swoop.fixture.mail"
 
+/// The box in the real Messages says it is a text field with one line. Its selected text can't be set, only the whole
+/// text, and here any Return without Option sends, to be safe.
+final class Compose: NSTextView {
+  override func accessibilityRole() -> NSAccessibility.Role? { .textField }
+  override func accessibilityIdentifier() -> String { "messageBodyField" }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector != #selector(setAccessibilitySelectedText(_:)) && super.isAccessibilitySelectorAllowed(selector)
+  }
+}
+
 final class App: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSTextFieldDelegate, NSToolbarDelegate {
   var window: NSWindow!
   let to = NSTextField()
   let subject = NSTextField()
-  let box = NSTextView()
+  let box = Compose()
   let log = NSTextField(wrappingLabelWithString: "")
   let web = WKWebView()
   var person = "Ben Okoro"
@@ -76,7 +86,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextViewDelegate, NSTextFiel
     window.makeFirstResponder(box)
   }
   func textView(_ view: NSTextView, doCommandBy command: Selector) -> Bool {
-    guard command == #selector(NSResponder.insertNewline(_:)), !NSEvent.modifierFlags.contains(.shift) else { return false }
+    guard command == #selector(NSResponder.insertNewline(_:)), !NSEvent.modifierFlags.contains(.option) else { return false }
     let text = box.string.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return true }
     log.stringValue += "You to \(person): \(text)\n"

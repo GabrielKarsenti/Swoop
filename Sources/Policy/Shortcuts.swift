@@ -5,7 +5,11 @@ import IOKit.hidsystem
 /// Distinguish the Command keys at the time of the event. A normal Carbon
 /// registration for Command-Shift-S would reserve Save As on both sides.
 public struct ShortcutFilter {
-  public enum Action: Equatable { case pass, consume, type, hide }
+  public enum Action: Equatable {
+    case pass, consume, type, hide
+    /// Escape: off the screen, and what runs goes on. Twice: that ends too.
+    case leave, stop
+  }
   public struct Sides: Equatable {
     public let left, right: Bool
     public init(left: Bool, right: Bool) {
@@ -32,15 +36,20 @@ public struct ShortcutFilter {
     [kVK_ANSI_S, kVK_ANSI_X, kVK_Escape, kVK_Space].contains(code)
   }
   private var captured = Set<Int>()
+  /// The second Escape has to come this soon after the first one.
+  public static let pair = 0.5
   private var escaped = -10.0
   public init() {}
   public mutating func reset() { captured.removeAll() }
+  /// An Escape that did something else for Swoop, such as ending the listening, is also the first of two.
+  public mutating func sawEscape(at time: Double) { escaped = time }
 
   /// The fallback is queried only for a Command-Shift-S event without
   /// device bits. Ambiguous, absent or simultaneous Command keys pass through.
+  /// `works` means that something runs, also while the box is gone.
   public mutating func receive(
     code: Int, down: Bool, flags: CGEventFlags, repeated: Bool, visible: Bool,
-    relaxed: Bool = false, at time: Double = 0,
+    relaxed: Bool = false, works: Bool = false, at time: Double = 0,
     fallback: () -> Sides = { Sides(left: false, right: false) }
   ) -> Action {
     guard Self.watches(code) else { return .pass }
@@ -56,15 +65,21 @@ public struct ShortcutFilter {
     }
     guard flags.intersection([.maskControl, .maskAlternate, .maskSecondaryFn, .maskHelp]).isEmpty
     else { return .pass }
+    // The first one may have put the box away already.
+    if code == kVK_Escape, works, time - escaped <= Self.pair {
+      escaped = -10
+      captured.insert(code)
+      return .stop
+    }
     // While Swoop listens beside another app, one Escape belongs to that app. Two close Swoop.
     if code == kVK_Escape, visible, relaxed, time - escaped > 1 {
       escaped = time
       return .pass
     }
     if code == kVK_Escape, visible {
-      escaped = -10
+      escaped = time
       captured.insert(code)
-      return .hide
+      return .leave
     }
     guard flags.contains([.maskCommand, .maskShift]) else { return .pass }
     if code == kVK_ANSI_X, visible {

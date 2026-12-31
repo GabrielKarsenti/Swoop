@@ -57,7 +57,7 @@ public enum Thinking {
     STEPS (use exactly these forms)
     press N NAME           press or select item N from ON SCREEN, with the first words of its name. For everything listed: buttons, chats, rows, tabs, links, files
     type N: TEXT           put TEXT in box N. "type here: TEXT" for the box with the cursor. \\n starts a new line
-    rewrite N: TEXT        replace everything in box N with TEXT. "rewrite here: TEXT" for the box with the cursor
+    rewrite N: TEXT        replace all of box N with TEXT, \\n for lines. "rewrite here: TEXT" for the box with the cursor
     KEPTsend                   send or post what was typed, or run a typed command. "send N" uses button N
     open APP               bring a Mac app to the front, such as open Messages. Only for apps, never for something listed on screen
     go URL                 open a page in Chrome
