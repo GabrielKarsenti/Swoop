@@ -1045,6 +1045,16 @@ MainActor.assumeIsolated {
     app.run()
     return
   }
+  // Prints what uses the Mac, the way the brain gets it.
+  if CommandLine.arguments.contains("--usage") {
+    app.setActivationPolicy(.prohibited)
+    Task { @MainActor in
+      print(await UsageReader.read().text)
+      exit(0)
+    }
+    app.run()
+    return
+  }
   if let flag = CommandLine.arguments.firstIndex(where: { ["--check-shared", "--check-notes"].contains($0) }) {
     app.setActivationPolicy(.prohibited)
     Task { @MainActor in

@@ -87,6 +87,7 @@ public enum Visitor {
     case .improve: return "Another app can’t change how Swoop works."
     case .run: return "Another app can’t run commands through Swoop."
     case .toDo where !isTrusted: return "Another app can’t add to the user’s to-do list."
+    case .usage: return "What runs on this Mac stays between the user and Swoop."
     case .awake: return "Another app can’t keep the Mac awake."
     case .set, .reach, .unapprove: return "Another app can’t change Swoop’s settings."
     case .chat: return "Another app can’t hold a live chat. Write one message and use send. The user is asked first."

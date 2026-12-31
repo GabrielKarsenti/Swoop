@@ -59,11 +59,11 @@ public enum Thinking {
     type N: TEXT           put TEXT in box N. "type here: TEXT" for the box with the cursor. \\n starts a new line
     rewrite N: TEXT        replace all of box N with TEXT, \\n for lines. "rewrite here: TEXT" for the box with the cursor
     KEPTsend                   send or post what was typed, or run a typed command. "send N" uses button N
-    open APP               bring a Mac app to the front, such as open Messages. Only for apps, never for something listed on screen
+    open APP               bring a Mac app to the front, such as open Messages. Never for something listed on screen
     go URL                 open a page in Chrome
-    key cmd+n              press a key or shortcut. cmd+s saves, cmd+w closes the window or tab, cmd+q quits the app in front
+    key cmd+n              press a key or shortcut. cmd+s saves, cmd+w closes a window or tab, cmd+q quits the app
     menu File > New Tab    choose from the menu bar
-    scroll down            shows the next screenful of the window in front. Also up, left, right. "scroll down 3" skips ahead three screens
+    scroll down            shows the next screenful. Also up, left, right. "scroll down 3" skips three
     delete N               press Delete button N. "delete" alone deletes what is selected
     point X Y NAME         click a spot in the picture, 0 to 1000 across and down
     drag A to B            hold the mouse on A, move and let go on B. For files, folders, chats, cards, order, selecting text, resizing. "drag 1s A to B" holds longer before it moves, "drag A to B to C" waits at B
@@ -73,6 +73,7 @@ public enum Thinking {
                            A and B are "N NAME" from the list, "point X Y NAME" in the picture, "display 1 X Y NAME" in one from look all, or for a slider "to 40%"
     look                   get a picture of the window. Only when the list can't answer
     look all               pictures of every display and a list of the open windows
+    look usage             what uses the GPU, CPU, memory, power
     project NAME           open a project's folder. Add github, website or note for those
     listen N               put the cursor in box N and type what the user says next
     later 20m: REQUEST     do REQUEST after a while (s, m, h), or "later 17:30: …", "later tomorrow 9:00: …". A reminder is "later 20m: say WORDS"

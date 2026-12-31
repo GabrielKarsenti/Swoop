@@ -42,6 +42,8 @@ public enum Move: Equatable, Sendable {
   case leave
   /// Pictures of every display and a list of the open windows.
   case survey
+  /// What uses the Mac, app by app.
+  case usage
   /// Draw on the screen, over everything, without touching it.
   case draw(Drawing)
   /// Mark one spot, say what to do there and wait until the user has done it.
@@ -160,6 +162,7 @@ public enum Move: Equatable, Sendable {
       case "right": return .mouse(MouseStep(.wheel(-amount, 0), []))
       default: return nil
       }
+    case "look" where rest.lowercased() == "usage": return .usage
     case "look": return ["all", "desktop", "everywhere"].contains(rest.lowercased()) ? .survey : .look
     case "circle":
       guard let (numbers, text) = marked(rest), let area = area(numbers) else { return nil }
@@ -373,10 +376,10 @@ public struct Plan: Equatable, Sendable {
     let looks = moves.contains {
       if case .teach = $0 { return true }
       if case .run = $0 { return true }
-      return $0 == .look || $0 == .survey
+      return $0 == .look || $0 == .survey || $0 == .usage
     }
     // What a command prints isn't known yet, so an answer that comes with it is a guess.
-    if !more, moves.contains(where: { if case .run = $0 { true } else { false } }) { say = "" }
+    if !more, moves.contains(where: { if case .run = $0 { true } else { $0 == .usage } }) { say = "" }
     if looks { more = true }
   }
   /// Moves that are already complete while the reply is still arriving.

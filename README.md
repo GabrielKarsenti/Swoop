@@ -107,6 +107,7 @@ Start in **Auto**. These are command examples. App support depends on the curren
 | “My last name is spelled K-O-R-S-E-N-D-I” | Remember the word and listen for it. |
 | “Open Messages” | Bring the app forward if it is already open. Otherwise open it through Spotlight. Return is pressed only when Spotlight’s selected result is that app. Otherwise Swoop closes Spotlight and opens the app directly. |
 | “Open my Recipes bookmark” | Find a bookmark by name in the browser’s Bookmarks menu. |
+| “What’s using my GPU?”, “Why are my fans so loud?”, “What’s running in the background?” | Measure what every app and script uses now, for about two seconds: GPU, processor, memory, disk and network. Scripts are named by their file and folder, not just “python”. If Wattwind is installed, its record adds heat, fans, power and the averages of the last hour and day. `Swoop --usage` prints the same list. |
 | “How much usage do I have left in Claude?” | Work out which page has the answer, open it in the browser, read it and tell you. Battery, storage, time and macOS version are answered on the spot. |
 | “When I ask that, go to example.org” | Teach Swoop where an answer lives. It also remembers pages that worked. |
 | “Learn that” | After a request fails and you find wording that works, link the two. If both name the same thing, Swoop does this by itself. |

@@ -199,6 +199,8 @@ public enum Fact: Equatable, Sendable {
     let elsewhere = has([
       "iphone", "phone", "ipad", "watch", "airpods", "google", "icloud", "drive", "in", "claude",
       "chatgpt", "codex", "why", "how do i", "how can i",
+      // What uses it is another question than how much is left.
+      "using", "uses", "taking", "draining", "eating",
     ])
     if !elsewhere, has(["battery"]),
       has(["how much", "what s", "what is", "level", "left", "percentage", "percent"])

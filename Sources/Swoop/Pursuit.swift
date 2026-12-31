@@ -61,6 +61,7 @@ final class Pursuit {
   var drew = false
   /// Pictures of every display, asked for with “look all”.
   var wantsDesktop = false
+  var wantsUsage = false
   /// The pictures the user pasted for it.
   var images = [PastedImage]()
   init(_ said: String) {
@@ -361,6 +362,7 @@ extension Session {
     case .press(let n, let name): return "press \(n)" + (name.map { " " + $0 } ?? "")
     case .run(let command): return "run " + command.prefix(80)
     case .improve: return "improve"
+    case .usage: return "look usage"
     case .awake: return "awake"
     case .toDo(let item): return "todo " + (item.title.isEmpty ? item.file ?? "" : item.title)
     case .type(_, let n): return "type " + (n.map(String.init) ?? "here")
@@ -549,6 +551,12 @@ extension Session {
       if looks, !live, !share { desktop = await Shot.desktop() } else { desktop = ([], [], []) }
       displays = desktop?.frames ?? []
     }
+    var usage: MacUsage?
+    if visit == nil, pursuit.wantsUsage || (opening && MacUsage.isAsked(pursuit.turns == 1 ? pursuit.said : pursuit.words)) {
+      pursuit.wantsUsage = false
+      status = "Checking what your Mac is doing…"
+      usage = await UsageReader.read()
+    }
     let blind = scene?.view == nil || (scene?.view?.entries.count ?? 0) < 6
     // A prompt is made of their words and what the chat says. A picture triples what it takes from the plan.
     let writes = pursuit.turns == 1 && Consent.sendsPrompt(pursuit.said) && !Consent.pointsAtScreen(pursuit.said) && scene?.view?.entries.contains { ActionPolicy.fields.contains($0.info.role) } == true
@@ -626,6 +634,12 @@ extension Session {
     }
     if let question = pursuit.question { text += "You asked the user: " + question + " They haven’t answered yet.\n" }
     if wanted, picture == nil { text += "No picture is available.\n" }
+    if let usage {
+      text += "MAC USAGE, measured just now. When they ask about it, answer from this with names and numbers and run nothing. Say what a thing is, and leave Swoop's own part out unless it matters:\n" + usage.text + "\n"
+      if FullAccess.isOn, !usage.before.isEmpty {
+        text += "Any minute of the last 90 days: run sqlite3 -readonly '" + UsageReader.record + "' on activity_samples (timestamp in unix seconds, cpu, gpu, watts, top_gpu, top_cpu, top_memory, top_disk, top_power, top_network).\n"
+      }
+    }
     if let desktop {
       text += desktop.pictures.isEmpty ? "Pictures of the displays aren’t available.\n" : ""
       if !desktop.windows.isEmpty { text += "OPEN WINDOWS, front to back:\n" + desktop.windows.map { "- " + $0 }.joined(separator: "\n") + "\n" }
@@ -797,6 +811,9 @@ extension Session {
       return nil
     case .survey:
       pursuit.wantsDesktop = true
+      return nil
+    case .usage:
+      pursuit.wantsUsage = true
       return nil
     case .draw(let drawing):
       try draw(drawing, pursuit)
