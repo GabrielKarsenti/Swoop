@@ -214,6 +214,10 @@
     private func panel() async {
       let start = rule
       check("A click opens the panel", await showPanel())
+      // The frame has about 11 points of shadow and arrow above the panel itself.
+      let moon = Mirror.moon()?.window?.frame, hung = NSApp.windows.first { $0.isVisible && $0.className == "_NSPopoverWindow" }?.frame
+      let over = moon.flatMap { moon in hung.map { Int($0.maxY - moon.minY) } }
+      check("It hangs below the menu bar", over.map { abs($0) < 20 } ?? false, over.map { "\($0) points above its lower edge" } ?? "no panel")
       save("panel")
       await flip("Keep your Mac awake") { self.noctal.state.isOn }
       check("That let it sleep again", sleepless == false)

@@ -272,13 +272,17 @@ final class StatusItemController: NSObject {
         guard let button else { return }
         if dropdown.isShown { dropdown.performClose(nil); return }
         dropdown.behavior = .transient
-        dropdown.contentViewController = NSHostingController(rootView: SessionDropdownView(
+        let panel = NSHostingController(rootView: SessionDropdownView(
             manager: manager,
             showSettings: { [weak self] in
                 self?.dropdown.performClose(nil)
                 self?.showSettings()
             }
         ))
+        // Without this the popover is placed as if it were 320 points tall and
+        // only then takes its real height, which puts it over the menu bar.
+        panel.sizingOptions = [.preferredContentSize]
+        dropdown.contentViewController = panel
         dropdown.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         dropdown.contentViewController?.view.window?.makeKey()
     }
