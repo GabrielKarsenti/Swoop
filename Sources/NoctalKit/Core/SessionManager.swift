@@ -89,6 +89,7 @@ final class SessionManager {
     private let audio: any AudioControlling
     private let display: any DisplayDimming
     private let keyboard: any KeyboardBacklighting
+    private let logo: any LogoLighting
     let notifier: any Notifying
     private let clamshell: @Sendable () -> Bool?
     private let clock: @Sendable () -> Date
@@ -187,6 +188,7 @@ final class SessionManager {
         audio: any AudioControlling = NoopAudioControl(),
         display: any DisplayDimming = NoopDisplayDimmer(),
         keyboard: any KeyboardBacklighting = NoopKeyboardBacklight(),
+        logo: any LogoLighting = NoLogoLight(),
         notifier: any Notifying = RecordingNotifier(),
         clamshell: @escaping @Sendable () -> Bool? = { LidObserver.readClamshellState() },
         clock: @escaping @Sendable () -> Date = { Date() },
@@ -202,6 +204,7 @@ final class SessionManager {
         self.audio = audio
         self.display = display
         self.keyboard = keyboard
+        self.logo = logo
         self.notifier = notifier
         self.clamshell = clamshell
         self.clock = clock
@@ -243,6 +246,7 @@ final class SessionManager {
         let audio = CoreAudioControl()
         let display = DisplayServicesDimmer()
         let keyboard = CoreBrightnessKeyboardBacklight()
+        let logo = LogoLight()
         let processControl = SignalProcessControl()
         let m = SessionManager(
             paths: paths,
@@ -252,6 +256,7 @@ final class SessionManager {
             audio: audio,
             display: display,
             keyboard: keyboard,
+            logo: logo,
             notifier: notifier
         )
         let services = AppServices(
@@ -260,7 +265,8 @@ final class SessionManager {
             audio: audio,
             processControl: processControl,
             display: display,
-            keyboard: keyboard
+            keyboard: keyboard,
+            logo: logo
         )
         m.services = services
         services.logStartupSnapshot()
@@ -959,6 +965,8 @@ final class SessionManager {
         if state.savedDisplayBrightness != nil || state.savedKeyboardBrightness != nil {
             display.wake()
         }
+        // First: writing the screen's brightness makes macOS look at the logo's level again.
+        releaseLogo()
         // Read before the entries are cleared: the re-assert below needs them.
         let restoredDisplay = restoreLidDisplayBrightness()
         var restoredKeyboard: Float?
@@ -980,6 +988,23 @@ final class SessionManager {
         // after the wake and can override the write above, so the same
         // values go out once more.
         scheduleReassert(display: restoredDisplay, keyboard: restoredKeyboard)
+    }
+
+    /// Gives the Apple logo back to macOS.
+    private func releaseLogo() {
+        guard let held = state.heldLogo else { return }
+        // Another level than the one it was kept at was chosen since, and stays.
+        if let tables = held.tables, logo.read()?.tables.matches(.fixed(held.nits)) != false {
+            guard logo.write(tables) else { return fail("could not give the Apple logo’s brightness back to macOS; it will be retried") }
+        }
+        // The lid may still be closed, if this is the end of the session.
+        logo.say(lidClosed: clamshell() ?? false)
+        Log.info("logo back to macOS")
+        do {
+            try journal { $0.heldLogo = nil }
+        } catch {
+            fail("the Apple logo’s brightness went back to macOS but the journal entry could not be cleared: \(error.localizedDescription); it will be retried")
+        }
     }
 
     private func restoreLidDisplayBrightness() -> Float? {

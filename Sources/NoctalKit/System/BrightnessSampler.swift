@@ -6,6 +6,8 @@ import Foundation
 struct BrightnessSample: Equatable, Sendable {
     var display: Float?
     var keyboard: Float?
+    /// What the Apple logo on the lid is lit at, in nits.
+    var logo: Double?
     var takenAt: Date
 }
 
@@ -33,6 +35,7 @@ enum UserInput {
 final class BrightnessSampler {
     private let display: any DisplayDimming
     private let keyboard: any KeyboardBacklighting
+    private let logo: any LogoLighting
     private let idleSeconds: @Sendable () -> Double
     private let clock: @Sendable () -> Date
     private let maxIdle: Double
@@ -49,12 +52,14 @@ final class BrightnessSampler {
     init(
         display: any DisplayDimming,
         keyboard: any KeyboardBacklighting,
+        logo: any LogoLighting = NoLogoLight(),
         idleSeconds: @escaping @Sendable () -> Double,
         clock: @escaping @Sendable () -> Date = { Date() },
         maxIdle: Double = 30
     ) {
         self.display = display
         self.keyboard = keyboard
+        self.logo = logo
         self.idleSeconds = idleSeconds
         self.clock = clock
         self.maxIdle = maxIdle
@@ -82,6 +87,8 @@ final class BrightnessSampler {
         var taken = BrightnessSample(display: nil, keyboard: nil, takenAt: clock())
         if !displayHeld(), displayReadIsTrusted, let value = try? display.readBrightness() {
             taken.display = value
+            // The logo follows the screen, so it is right when the screen is.
+            if let light = logo.read(), light.isLit { taken.logo = light.nits }
         }
         if keyboardReadIsTrusted, let value = (try? keyboard.readBrightness()) ?? nil {
             taken.keyboard = value
@@ -90,6 +97,7 @@ final class BrightnessSampler {
         var merged = last ?? taken
         merged.takenAt = taken.takenAt
         if let value = taken.display { merged.display = value }
+        if let value = taken.logo { merged.logo = value }
         if let value = taken.keyboard { merged.keyboard = value }
         last = merged
         return taken

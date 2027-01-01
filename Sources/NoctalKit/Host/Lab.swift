@@ -21,10 +21,30 @@
                 note("Mac: save the password of \(network)")
             }
             Kept.tools.hasPassword = { saved.has($0) }
+            Kept.logo = LogoControl(PretendLogo(note: note))
             // The old phone app's way in stays on this Wi-Fi.
             preferences.set(false, forKey: "phone.away")
             return NoctalHost(manager, hold: PhoneHold(sleep), paths: paths, preferences: preferences, hooks: hooks, isPretend: true)
         }
+    }
+
+    extension NoctalHost {
+        /// What the page and the window show for the Apple logo.
+        public static var logo: (percent: Int?, isAutomatic: Bool) { (Kept.logo.percent, Kept.logo.isAutomatic) }
+    }
+
+    private final class PretendLogo: LogoLighting, @unchecked Sendable {
+        private let note: @Sendable (String) -> Void
+        private let lock = NSLock()
+        private var tables = LogoTables.automatic
+        init(note: @escaping @Sendable (String) -> Void) { self.note = note }
+        func read() -> LogoReading? { lock.withLock { LogoReading(tables: tables, nits: tables.fixedNits ?? 79, isLit: true) } }
+        func write(_ new: LogoTables) -> Bool {
+            lock.withLock { tables = new }
+            note("Mac: Apple logo " + (new.fixedNits.map { "\(LogoScale.percent($0))%" } ?? "follows the screen"))
+            return true
+        }
+        func say(lidClosed: Bool) { note("Mac: lid closed \(lidClosed) for the Apple logo") }
     }
 
     private final class PretendSleep: SleepGuarding, @unchecked Sendable {

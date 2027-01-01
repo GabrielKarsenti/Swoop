@@ -32,7 +32,10 @@ Noctal was an app of its own until Swoop 4.4. This list was made from its code a
 | Pause all other apps | ✓ | ✓ | ✓ |
 | Apps to always pause and to never pause | ✓ | ✓ | ✓ |
 | **All Apps**, in either list | ✓ | ✓ | ✓ |
-| Pick an app that isn’t open, from Applications | ✓ | – | – |
+| Pick an app that isn’t open, from Applications | ✓ | – | ✓ |
+| How bright the Apple logo on the lid is | ✓ | ✓ | ✓ |
+
+**The Apple logo.** On a MacBook Pro whose logo has a light, **Keep the screen on too** also keeps that light on with the lid closed. The screen goes to zero and the keyboard stays dark. Set how bright it is under **Apple logo on the lid**, here or in Wattwind. Both show the same level, because macOS keeps it and not the apps. It counts with the lid open too. With **Follow the screen and the room** on, macOS picks the level, and a closed lid keeps the last one. At 0% the logo is off and stays off. macOS limits the level by the light in the room and only looks again when that light changes, so a big step can take a while to get all the way. The settings then say what it is at. This uses a private part of macOS 27, so an update may end it. The section is gone then, and the lid works as before.
 
 **All Apps** also counts for apps that are installed later. An app that is in the other list by name is left out, so with **All Apps** under **Always pause**, everything under **Never pause** keeps running. It goes for apps in the menu bar too. Apple’s own apps, Swoop and Docker never pause this way. Under **Never pause** it also turns off App Nap, for the apps that are open when Noctal turns on.
 
@@ -57,11 +60,11 @@ Noctal was an app of its own until Swoop 4.4. This list was made from its code a
 
 ## Usage
 
-**Moon → Usage** is the full page, with everything it had: plans, tokens, costs, chats, models and projects by day, for ChatGPT and Claude, search, **Export CSV**, and reading a ChatGPT or Claude export. The phone has what is left of each plan, a chart of 24 hours or 7 days, and tokens by model and chat. The line under Claude Code that hands its limits to this page is `ClaudeUsage` inside Swoop.
+**Moon → Usage** is the full page, with everything it had: plans, tokens, costs, chats, models and projects by day, for ChatGPT and Claude, search, **Export CSV**, and reading a ChatGPT or Claude export. The phone has what is left of each plan, a chart of 24 hours or 7 days, and tokens by model and chat. **All usage** there is the full page: the history by day for each plan, kinds of tokens, hours of the day, tables of chats, models, tools and projects with search and **CSV**, and reading an export from the phone’s files. The line under Claude Code that hands its limits to this page is `ClaudeUsage` inside Swoop.
 
 ## Chats
 
-**Moon → Chats** is the full window: search, All, Claude, Codex, ChatGPT and Archived, chats by day, read one, open it in its app, show its folder, and sum it up. The phone has the same without the folder and opening it on the Mac. Both follow a chat that is still working.
+**Moon → Chats** is the full window: search, All, Claude, Codex, ChatGPT and Archived, chats by day, read one, open it in its app, show its folder, and sum it up. The phone has the same. It opens a chat or its folder on the Mac, not on the phone, and **Details** there shows what the chat used. Both follow a chat that is still working.
 
 ## The old Noctal for iPhone
 

@@ -99,6 +99,11 @@ struct UsageView: View {
           ForEach(windows) { window in
             Section { WindowRows(window: window, stop: mac.care?.noctal?.rule.ends.stop(at: window), now: now) }
           }
+          if mac.tellsHistory, mac.isConnected || mac.isExample {
+            Section { NavigationLink("All usage", value: CareView.Page.history(plan ?? .claude)) } footer: {
+              Text("Every day, chat, model and tool, for as long as your Mac has the files.").foregroundStyle(Color.onSky)
+            }
+          }
           let jobs = report.jobs.filter { isShown($0.plan) }
           if !jobs.isEmpty {
             ModelRows(jobs: jobs)

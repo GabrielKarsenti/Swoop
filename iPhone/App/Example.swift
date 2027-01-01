@@ -20,7 +20,29 @@ enum Example {
     noctal.rule.ends = AwakeRule(whenDone: true, low: [.init(.claude, isWeek: true, left: 5)], thenSleep: true)
     noctal.lines = ["Claude and Codex are working", "Music is paused while the lid is closed"]
     noctal.throttled = ["Google Chrome"]
+    noctal.logo = NoctalLogo(percent: 60, follows: false)
     new.noctal = noctal
+    return new
+  }
+  static let apps = ["Blender", "Discord", "Music", "Safari", "Spotify", "Xcode"].map { NoctalSetup.App(id: "example." + $0, name: $0) }
+  /// A month of four chats.
+  static var history: UsageHistory {
+    var new = UsageHistory()
+    let days = (0..<30).map { Calendar.current.date(byAdding: .day, value: $0 - 29, to: .now) ?? .now }
+    new.zone = TimeZone.current.identifier
+    new.days = days.map { $0.formatted(.iso8601.year().month().day().dateSeparator(.dash)) }
+    new.models = ["claude-opus-5-6", "claude-sonnet-5-6", "gpt-5.5-codex"]
+    new.tools = [.init(name: "Bash", family: "Terminal"), .init(name: "Edit", family: "Files"), .init(name: "exec_command", family: "Terminal")]
+    new.chats = usage.jobs.map { .init(id: $0.id, plan: $0.plan, title: $0.title, project: $0.plan == .claude ? "Garden" : "Timer", updated: $0.updated, model: $0.model) }
+    for day in new.days.indices {
+      let much = 400_000 + 300_000 * (day * 7 % 5) + (day % 7 > 4 ? -300_000 : 0)
+      new.used.append(.init(chat: 0, day: day, model: 0, total: much * 2, input: much * 19 / 10, cached: much * 17 / 10, output: much / 10, responses: 40))
+      new.used.append(.init(chat: 2, day: day, model: 1, total: much / 2, input: much * 9 / 20, cached: much * 8 / 20, output: much / 20, responses: 12))
+      new.used.append(.init(chat: 1, day: day, model: 2, total: much, input: much * 9 / 10, cached: much * 7 / 10, output: much / 10, reasoning: much / 25, responses: 25))
+      new.called += [.init(chat: 0, day: day, tool: 0, calls: 30, failed: day % 3), .init(chat: 0, day: day, tool: 1, calls: 12), .init(chat: 1, day: day, tool: 2, calls: 18, failed: 1)]
+      for hour in 8..<23 { new.hours += [[0, day, hour, much / 15 * (hour % 5 + 1) / 3], [1, day, hour, much / 6 * (hour % 7 + 1) / 4]] }
+    }
+    new.accounts = [.init(plan: .codex, lifetime: 312_000_000, peak: 14_200_000, streak: 12)]
     return new
   }
   static var usage: UsageReport {

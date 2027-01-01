@@ -186,6 +186,10 @@ actor ChatBook {
     if records.isEmpty { scan() }
     return records[id]?.page(id, words: words)
   }
+  func plan(of id: String) -> AwakeRule.Plan? {
+    if records[id] == nil { scan() }
+    return records[id]?.plan
+  }
   func place(of id: String) -> URL? { records[id].flatMap { $0.folder.isEmpty ? nil : URL(fileURLWithPath: $0.folder) } }
   /// Tokens by model since that day, most first.
   func spent(since day: Date) -> [Spent] {

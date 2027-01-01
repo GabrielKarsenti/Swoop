@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Network
+import NoctalKit
 import Policy
 
 /// Lets the paired iPhone and iPad talk to Swoop and see this Mac's screen. Nothing listens on the
@@ -225,6 +226,7 @@ final class PhoneLink {
   private func gone(_ guest: Guest) {
     guard guests.removeValue(forKey: guest.id) != nil else { return }
     guest.close()
+    guest.exports?.drop()
     if let card, card.guest == guest.id { close(card, "") }
     if guest.id == callerID { endCall(nil) }
     if talks.isEmpty, !callsHere { following = nil }
@@ -850,6 +852,8 @@ final class Guest {
   var using: (check: (TimeInterval) -> Void, end: AnyCancellable)?
   /// Hears how things are, for its widgets and notifications.
   var glancing: AnyCancellable?
+  /// Takes an export that it sends.
+  var exports: ExportBox?
   /// Three fingers went down, and the Mac shows the windows of one app.
   var showsWindows = false
   /// Presses go one after the other.

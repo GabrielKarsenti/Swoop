@@ -15,6 +15,8 @@ enum Machine {
       return false
     #endif
   }
+  /// Opens a chat, a folder or an app.
+  @MainActor static func open(_ url: URL) -> Bool { isPretend("open \(url.absoluteString)") || NSWorkspace.shared.open(url) }
   struct Root {
     /// Not even a closed lid puts it to sleep.
     var neverSleeps = false

@@ -5,6 +5,7 @@ struct OpenChat: Hashable {
   let id: String
   let plan: AwakeRule.Plan
   let title: String
+  init(id: String, plan: AwakeRule.Plan, title: String) { (self.id, self.plan, self.title) = (id, plan, title) }
   init(_ line: ChatLine) { (id, plan, title) = (line.id, line.plan, line.title) }
   init(_ job: UsageReport.Job) { (id, plan, title) = (job.id, job.plan, job.title) }
 }
@@ -93,6 +94,9 @@ struct ChatsView: View {
       // One from the web has only a name here.
       if line.web == nil {
         NavigationLink(value: CareView.Page.chat(OpenChat(line))) { ChatRow(mac: mac, line: line, job: job(line), now: now) }
+      } else if mac.tellsHistory {
+        Menu { Button("Open on Mac", systemImage: "macbook") { mac.show(line.id) } } label: { ChatRow(mac: mac, line: line, job: nil, now: now).contentShape(.rect) }
+          .tint(.primary)
       } else {
         ChatRow(mac: mac, line: line, job: nil, now: now)
       }
@@ -170,11 +174,19 @@ struct ChatView: View {
     .navigationTitle(mac.title(chat.title, chat.plan))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
-      if job != nil { Button("Details", systemImage: "info.circle") { showsDetails = true } }
+      if mac.tellsHistory {
+        Menu("More", systemImage: "ellipsis") {
+          Button("Open on Mac", systemImage: "macbook") { mac.show(chat.id) }
+          Button("Show Folder on Mac", systemImage: "folder") { mac.show(chat.id, folder: true) }
+          if job != nil || chat.plan == .codex { Button("Details", systemImage: "info.circle") { showsDetails = true } }
+        }
+      } else if job != nil {
+        Button("Details", systemImage: "info.circle") { showsDetails = true }
+      }
       Button("Catch Me Up", systemImage: "text.append", action: catchUp).disabled(page == nil || isWriting)
     }
     .sheet(isPresented: $showsDetails) {
-      if let job { JobDetails(title: mac.title(job.title, job.plan), job: job).presentationDetents([.medium, .large]) }
+      ChatDetails(mac: mac, chat: chat, job: job).presentationDetents([.medium, .large])
     }
     .onAppear { mac.openChat(chat.id) }
     .onChange(of: page?.summary) { _, new in if new != nil { isWriting = false } }
@@ -225,38 +237,74 @@ struct ChatView: View {
   }
 }
 
-private struct JobDetails: View {
-  let title: String
-  let job: UsageReport.Job
+private struct ChatDetails: View {
+  let mac: Mac
+  let chat: OpenChat
+  let job: UsageReport.Job?
   var body: some View {
     NavigationStack {
       TimelineView(.periodic(from: .now, by: 30)) { time in
         SkyForm {
-          Section {
-            LabeledContent(job.plan.title, value: job.state.title)
-            if let started = job.started, started <= job.updated {
-              LabeledContent(job.state == .working ? "Working for" : "Took", value: Words.length(from: started, to: job.state == .working ? time.date : job.updated))
-              LabeledContent("Started", value: Words.time(started, at: time.date))
-            }
-            LabeledContent(job.isGoing ? "Last active" : "Ended", value: Words.age(job.updated, at: time.date))
-            if let model = job.model { LabeledContent("Model", value: Words.model(model)) }
-            if let tokens = job.tokens { LabeledContent(job.isPartial ? "Tokens, at least" : "Tokens", value: tokens.formatted()) }
-          } header: {
-            Text(title).foregroundStyle(Color.onSky)
-          } footer: {
-            if job.tokens != nil {
-              Text(
-                job.plan == .codex
-                  ? "Codex counts all tokens of the chat. The plan’s limit can go down faster or slower."
-                  : "Input, cache and output, each message once. For a long chat it may be only the newest part."
-              )
-              .foregroundStyle(Color.onSky)
-            }
-          }
+          if let job { JobSection(title: mac.title(chat.title, chat.plan), job: job, now: time.date) }
+          if chat.plan == .codex, mac.tellsHistory { CostSection(cost: mac.costs[chat.id]) }
         }
       }
       .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .confirmationAction) { DoneButton() } }
+      .task { if chat.plan == .codex, mac.tellsHistory { mac.askCost(chat.id) } }
+    }
+  }
+}
+/// What OpenAI says this chat cost. Claude Code says nothing about that.
+private struct CostSection: View {
+  let cost: ChatCost?
+  var body: some View {
+    Section {
+      if let cost {
+        if let problem = cost.problem {
+          Text(problem).foregroundStyle(Color.onCard)
+        } else if cost.billed == nil, cost.estimated == nil, cost.credits == nil {
+          Text("OpenAI names no cost for this chat.").foregroundStyle(Color.onCard)
+        } else {
+          if let billed = cost.billed { LabeledContent("Billed", value: billed.formatted(.currency(code: "USD").precision(.fractionLength(2...4)))) }
+          if let estimated = cost.estimated { LabeledContent("Worth about", value: estimated.formatted(.currency(code: "USD").precision(.fractionLength(2...4)))) }
+          if let credits = cost.credits { LabeledContent("Credits, about", value: credits.formatted(.number.precision(.fractionLength(0...2)))) }
+        }
+      } else {
+        ProgressView().frame(maxWidth: .infinity)
+      }
+    } header: {
+      Text("What it cost").foregroundStyle(Color.onSky)
+    } footer: {
+      Text("OpenAI’s own estimate for the whole chat. It isn’t a bill.").foregroundStyle(Color.onSky)
+    }
+  }
+}
+private struct JobSection: View {
+  let title: String
+  let job: UsageReport.Job
+  let now: Date
+  var body: some View {
+    Section {
+      LabeledContent(job.plan.title, value: job.state.title)
+      if let started = job.started, started <= job.updated {
+        LabeledContent(job.state == .working ? "Working for" : "Took", value: Words.length(from: started, to: job.state == .working ? now : job.updated))
+        LabeledContent("Started", value: Words.time(started, at: now))
+      }
+      LabeledContent(job.isGoing ? "Last active" : "Ended", value: Words.age(job.updated, at: now))
+      if let model = job.model { LabeledContent("Model", value: Words.model(model)) }
+      if let tokens = job.tokens { LabeledContent(job.isPartial ? "Tokens, at least" : "Tokens", value: tokens.formatted()) }
+    } header: {
+      Text(title).foregroundStyle(Color.onSky)
+    } footer: {
+      if job.tokens != nil {
+        Text(
+          job.plan == .codex
+            ? "Codex counts all tokens of the chat. The plan’s limit can go down faster or slower."
+            : "Input, cache and output, each message once. For a long chat it may be only the newest part."
+        )
+        .foregroundStyle(Color.onSky)
+      }
     }
   }
 }

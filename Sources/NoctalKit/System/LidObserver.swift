@@ -11,6 +11,8 @@ final class LidObserver {
 
     /// Called on the main actor after the debounce, with `true` for closed.
     var onChange: ((Bool) -> Void)?
+    /// Called at once when the lid closes, which may still turn out to be nothing.
+    var onClosing: (() -> Void)?
 
     /// Last delivered state, refreshed from the registry when read.
     var isClosed: Bool {
@@ -109,6 +111,7 @@ final class LidObserver {
         }
         guard pending != now else { return }
         pending = now
+        if now { onClosing?() }
         debounceTimer?.invalidate()
         let timer = Timer(timeInterval: Self.debounce, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.settle() }

@@ -301,6 +301,54 @@ final class FakeDisplayDimmer: DisplayDimming, @unchecked Sendable {
     }
 }
 
+/// Fake logo light that does what macOS does: off while it thinks the lid is closed, and off with the screen at zero
+/// unless its level is one fixed level.
+final class FakeLogoLight: LogoLighting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _tables = LogoTables.automatic
+    private var _lidClosed = false
+    private var _writes: [LogoTables] = []
+    private let display: FakeDisplayDimmer
+    var refuses = false
+    var isMissing = false
+    /// The most the light in the room lets it have, until the sensor sees a change.
+    var limit = 1000.0
+    /// Called synchronously inside `write` and `say`.
+    var onChange: (@Sendable () -> Void)?
+
+    init(display: FakeDisplayDimmer) { self.display = display }
+
+    var tables: LogoTables {
+        get { lock.withLock { _tables } }
+        set { lock.withLock { _tables = newValue } }
+    }
+    var lidClosed: Bool {
+        get { lock.withLock { _lidClosed } }
+        set { lock.withLock { _lidClosed = newValue } }
+    }
+    var writes: [LogoTables] { lock.withLock { _writes } }
+
+    func read() -> LogoReading? {
+        guard !isMissing else { return nil }
+        let (tables, closed, screen) = (self.tables, lidClosed, display.brightness)
+        let nits = min(limit, tables.fixedNits ?? Double(screen) * 100)
+        return LogoReading(tables: tables, nits: nits, isLit: !closed && nits > 0)
+    }
+    func write(_ new: LogoTables) -> Bool {
+        guard !refuses, !isMissing else { return false }
+        onChange?()
+        lock.withLock {
+            _tables = new
+            _writes.append(new)
+        }
+        return true
+    }
+    func say(lidClosed: Bool) {
+        onChange?()
+        self.lidClosed = lidClosed
+    }
+}
+
 /// Fake keyboard backlight; `brightness` nil models a Mac without one.
 final class FakeKeyboardBacklight: KeyboardBacklighting, @unchecked Sendable {
     private let lock = NSLock()
@@ -466,6 +514,7 @@ struct Harness {
     let audio: FakeAudioControl
     let display: FakeDisplayDimmer
     let keyboard: FakeKeyboardBacklight
+    let logo: FakeLogoLight
     let notifier: RecordingNotifier
     let clamshell: FakeClamshell
 
@@ -479,6 +528,7 @@ struct Harness {
         audio = FakeAudioControl()
         display = FakeDisplayDimmer()
         keyboard = FakeKeyboardBacklight()
+        logo = FakeLogoLight(display: display)
         notifier = RecordingNotifier()
         clamshell = FakeClamshell(false)
     }
@@ -502,6 +552,7 @@ struct Harness {
             audio: audio,
             display: display,
             keyboard: keyboard,
+            logo: logo,
             notifier: notifier,
             clamshell: { lid.closed },
             clock: { c.now },

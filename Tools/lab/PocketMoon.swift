@@ -14,6 +14,7 @@ final class PocketMoon {
   private var (lists, pages, troubles) = ([String: [ChatLine]](), [String: ChatPage](), [String]())
   private var glimpses = [Glance]()
   private var (state, options) = (NoctalState(), NoctalOptions())
+  private var (histories, costs, apps, exported) = ([UsageHistory](), [String: ChatCost](), [NoctalSetup.App]?.none, [ExportState]())
 
   static func main() async {
     let phone = PocketMoon(URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
@@ -82,8 +83,104 @@ final class PocketMoon {
     case .chats(let search, let found): lists[search] = found
     case .chat(let page): pages[page.id + (page.summary == nil ? "" : " summed up")] = page
     case .trouble(let text): troubles.append(text)
+    case .history(let new): histories.append(new)
+    case .cost(let new): costs[new.id] = new
+    case .apps(let new): apps = new
+    case .export(let new): exported.append(new)
     default: break
     }
+  }
+  /// What the Mac says didn't work, once. It is asked for, so it isn't trouble.
+  private func refusal(_ message: PhoneMessage) async -> String? {
+    let before = troubles.count
+    wire.send(message)
+    await wait(10) { self.troubles.count > before }
+    guard troubles.count > before else { return nil }
+    return troubles.removeLast()
+  }
+  /// Everything else from Noctal's windows on the Mac. Names of chats and projects are only counted.
+  private func rest() async {
+    print("— the logo")
+    let first = state.logo
+    check("It has one", first != nil)
+    tell(.logo(25))
+    check("25%", await wait { self.state.logo?.percent == 25 && self.state.logo?.follows == false } && heard("Apple logo 25%"), "\(String(describing: state.logo))")
+    tell(.logo(nil))
+    check("With the screen again", await wait { self.state.logo?.follows == true } && heard("Apple logo follows the screen"))
+    tell(.logo(100))
+    check("100%", await wait { self.state.logo?.percent == 100 && self.state.logo?.follows == false })
+    if let first {
+      tell(.logo(first.follows ? nil : first.percent))
+      check("As it was", await wait { self.state.logo?.follows == first.follows && (first.follows || self.state.logo?.percent == first.percent) })
+    }
+
+    print("— all usage")
+    let start = Date()
+    wire.send(.history)
+    check("Every day is there", await wait(60) { !self.histories.isEmpty } && histories[0].problem == nil && !histories[0].days.isEmpty, histories.first?.problem ?? "nothing came")
+    print("       After \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+    guard let history = histories.first else { return }
+    for plan in AwakeRule.Plan.allCases {
+      let (all, week) = (history.sums(plan, .all), history.sums(plan, .week))
+      check("\(plan.title) adds up", all.tokens.total > 0 && all.tokens.total >= week.tokens.total && all.models.reduce(0) { $0 + $1.tokens.total } == all.tokens.total
+        && all.projects.reduce(0) { $0 + $1.tokens.total } == all.tokens.total && all.chats.reduce(0) { $0 + $1.tokens } == all.tokens.total
+        && all.days.reduce(0) { $0 + $1.tokens.total } == all.tokens.total && all.tools.reduce(0) { $0 + $1.calls } == all.calls, "\(all.tokens.total), \(all.chats.count) chats")
+    }
+    wire.send(.history)
+    check("Asked again it is the same one", await wait(3) { self.histories.count == 2 } && histories.last == history)
+
+    print("— a chat’s cost, and opening it")
+    if let codex = history.chats.first(where: { $0.plan == .codex && $0.isMissing != true }) {
+      wire.send(.cost(codex.id))
+      check("It answers", await wait(40) { self.costs[codex.id] != nil })
+      let cost = costs[codex.id]
+      print("       " + (cost?.problem ?? (cost?.estimated == nil && cost?.billed == nil && cost?.credits == nil ? "No cost is named." : "A cost is named.")))
+      wire.send(.show(chat: codex.id, folder: false))
+      check("Opens a chat with Codex", await wait(10) { self.heard("open codex://threads/" + codex.id) })
+    } else { check("It answers", false, "no chat") }
+    wire.send(.cost("--help"))
+    check("Something else isn’t a chat", await wait { self.costs["--help"]?.problem != nil })
+    if let claude = lists[""]?.first(where: { $0.plan == .claude && $0.web == nil }) {
+      wire.send(.show(chat: claude.id, folder: false))
+      check("Opens Claude", await wait(10) { self.heard.contains { $0.contains("open file:") && $0.contains("Claude") } })
+      let before = heard.count
+      wire.send(.show(chat: claude.id, folder: true))
+      check("Opens its folder", await wait(10) { self.heard.dropFirst(before).contains { $0.contains("open file:") } })
+    } else { check("Opens Claude", false, "no chat") }
+    check("A chat that isn’t there", await refusal(.show(chat: "00000000-0000-0000-0000-000000000000", folder: false)) != nil)
+    check("Nor is a path one", await refusal(.show(chat: "../../../Applications", folder: true)) != nil)
+
+    print("— the Mac’s apps")
+    wire.send(.apps)
+    check("All of them", await wait(20) { self.apps != nil } && (apps?.count ?? 0) > 20 && apps?.contains { $0.id == "com.apple.Safari" } == true, "\(apps?.count ?? 0)")
+
+    print("— an export")
+    await export()
+  }
+  /// A small one, made up here. It goes into the test copy's own list.
+  private func export() async {
+    let id = UUID().uuidString.lowercased()
+    let chats: [[String: Any]] = [[
+      "uuid": id, "name": "Pocket moon export", "created_at": "2026-11-01T10:00:00Z", "updated_at": "2026-11-01T10:05:00Z",
+      "chat_messages": [
+        ["uuid": UUID().uuidString.lowercased(), "sender": "human", "text": "How far is the moon?", "created_at": "2026-11-01T10:00:00Z"],
+        ["uuid": UUID().uuidString.lowercased(), "sender": "assistant", "text": "About 384,400 km.", "created_at": "2026-11-01T10:05:00Z"],
+      ],
+    ]]
+    guard let data = try? JSONSerialization.data(withJSONObject: chats) else { return check("An export", false) }
+    let (file, half) = (UUID(), data.count / 2)
+    func part(_ start: Int, _ end: Int) -> PhoneMessage { .export(ExportPart(id: file, plan: .claude, isZip: false, start: start, size: data.count, data: data.subdata(in: start..<end))) }
+    wire.send(part(half, data.count))
+    check("Not from the middle", await wait { self.exported.last?.problem != nil })
+    exported = []
+    wire.send(part(0, half))
+    check("The first part", await wait { self.exported.last?.got == half }, exported.last?.problem ?? "")
+    wire.send(part(half, data.count))
+    check("The rest, and it is read", await wait(40) { self.exported.count == 2 } && exported.last?.chats == 1, exported.last?.problem ?? "\(String(describing: exported.last))")
+    wire.send(.chats("Pocket moon export"))
+    check("Its chat is in the list", await wait(30) { self.lists["Pocket moon export"]?.contains { $0.id == id && $0.web != nil } == true })
+    wire.send(.show(chat: id, folder: false))
+    check("And opens on the web", await wait(10) { self.heard("open https://claude.ai/chat/" + id) })
   }
   private func tell(_ wish: NoctalWish) { wire.send(.noctal(wish)) }
   /// Changes one thing the way the app does, waits until the Mac says it is so, and changes it back.
@@ -119,7 +216,9 @@ final class PocketMoon {
     let isStill = await wait { self.state.isOn }
     check("Which still works", isStill)
     let off = await glance(known, .noctal(.off))
-    check("The button turns Noctal off", off?.isAwake == false && !state.isOn)
+    // The answer comes over its own connection, so the app's may hear it a moment later.
+    let isOff = await wait { !self.state.isOn }
+    check("The button turns Noctal off", off?.isAwake == false && isOff, "the answer says \(off.map { $0.isAwake ? "on" : "off" } ?? "nothing"), the app \(state.isOn ? "on" : "off")")
     let until = Date(timeIntervalSinceReferenceDate: (Date().timeIntervalSinceReferenceDate + 5400).rounded())
     let longer = await glance(known, .awake(AwakeRule(until: until)))
     check("An hour more", longer?.ends == until, "\(String(describing: longer?.ends))")
@@ -294,6 +393,9 @@ final class PocketMoon {
       pages[chat.id] = nil
       check("Kept for the next time", await wait(20) { self.pages[chat.id]?.catchUp != nil })
     } else { check("A chat’s newest words", false, "no chat") }
+
+    check("This Mac tells the rest of Noctal too", welcome.tellsHistory == true)
+    await rest()
 
     print("— two devices")
     try? await Task.sleep(for: .seconds(1.5))

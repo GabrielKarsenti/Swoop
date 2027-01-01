@@ -60,6 +60,25 @@ final class Mac {
   /// Swoop on the Mac has all of Noctal in it.
   private(set) var tellsUsage = false
   private(set) var usage: UsageReport?
+  /// Swoop on the Mac also tells all that was ever used, and opens chats there.
+  private(set) var tellsHistory = false
+  private(set) var history: UsageHistory?
+  private(set) var isReadingHistory = false
+  /// What chats with Codex cost, by their ID.
+  private(set) var costs = [String: ChatCost]()
+  private(set) var sending: Sending?
+  @ObservationIgnored private var exporting: Task<Void, Never>?
+  @ObservationIgnored private var exported: ExportState?
+  @ObservationIgnored private var apps: [NoctalSetup.App]?
+  /// An export on its way to the Mac.
+  struct Sending: Equatable {
+    var size = 0
+    var got = 0
+    /// How many chats the Mac found in it.
+    var chats: Int?
+    var problem: String?
+    var isOver: Bool { chats != nil || problem != nil }
+  }
   /// From the last time that page was open, for when the Mac can’t be reached.
   private(set) var last = LastSeen.load()
   /// Swoop on the Mac can be asked by widgets and tells what is new.
@@ -178,6 +197,8 @@ final class Mac {
     sleeping?.cancel()
     (pairing, name, turns, phase, displays) = (nil, "", [], .unpaired, [])
     (care, chats, chat, usage, last, takesCare, tellsUsage) = (nil, nil, nil, nil, nil, false, false)
+    forgetHistory()
+    tellsHistory = false
     LastSeen.forget()
     forgetOutside()
     show(MacState())
@@ -314,6 +335,7 @@ final class Mac {
     (name, displays) = (welcome.mac, welcome.displays)
     (takesPasswords, takesKeys, takesFingers) = (welcome.takesPasswords == true, welcome.takesKeys == true, welcome.takesFingers == true)
     (takesCare, tellsUsage) = (welcome.takesCare == true, welcome.tellsUsage == true)
+    tellsHistory = welcome.tellsHistory == true
     tellsGlance = welcome.glances == true
     (Shelf.glances, Shelf.device) = (tellsGlance, Self.device)
     phase = .connected
@@ -362,6 +384,12 @@ final class Mac {
       remember()
     case .chats(let search, let lines): chats = (search, lines)
     case .chat(let page): chat = page
+    case .history(let new):
+      history = new
+      if new.isOld != true { isReadingHistory = false }
+    case .cost(let new): costs[new.id] = new
+    case .apps(let new): apps = new
+    case .export(let new): exported = new
     case .usage(let new):
       usage = new
       remember()
@@ -465,7 +493,8 @@ final class Mac {
   /// Shows what this can do before a Mac is paired.
   func showExample(_ on: Bool) {
     isExample = on
-    tellsUsage = on
+    (tellsUsage, tellsHistory) = (on, on)
+    forgetHistory()
     (care, usage) = on ? (Example.care, Example.usage) : (nil, nil)
     chats = on ? ("", Example.lines) : nil
     chat = nil
@@ -569,6 +598,7 @@ final class Mac {
     case .rule(_, let new): care?.noctal?.rule = new
     case .options(_, let new): care?.noctal?.setup?.settings = new
     case .relaunch: care?.noctal?.throttled = nil
+    case .logo(let percent): care?.noctal?.logo = care?.noctal?.logo.map { NoctalLogo(percent: percent ?? $0.percent, follows: percent == nil) }
     case .open, .quit, .hotspot: break
     }
   }
@@ -597,6 +627,84 @@ final class Mac {
     if isExample { return chat = Example.page(id, isNew: summarized) }
     if chat?.id != id { chat = nil }
     wire?.send(.chat(id, summarized: summarized))
+  }
+
+  // MARK: All that was used
+
+  private func forgetHistory() {
+    exporting?.cancel()
+    (history, costs, sending, apps, isReadingHistory) = (nil, [:], nil, nil, false)
+  }
+  /// Asks for it again. Comes back once it is here.
+  func readHistory() async {
+    if isExample { return history = Example.history }
+    guard let wire, tellsHistory, !isReadingHistory else { return }
+    isReadingHistory = true
+    wire.send(.history)
+    // The first time in a long while, the Mac reads months of chats.
+    for _ in 0..<600 where isReadingHistory && self.wire === wire && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+    if isReadingHistory, history == nil {
+      var none = UsageHistory()
+      none.problem = String(localized: "Your Mac didn’t answer. Try again.")
+      history = none
+    }
+    isReadingHistory = false
+  }
+  func askCost(_ chat: String) {
+    if isExample { return costs[chat] = ChatCost(id: chat, estimated: 3.42, credits: 85.5) }
+    wire?.send(.cost(chat))
+  }
+  /// The apps on the Mac, to choose from.
+  func findApps() async -> [NoctalSetup.App] {
+    if isExample { return Example.apps }
+    guard let wire, tellsHistory else { return [] }
+    if let apps { return apps }
+    wire.send(.apps)
+    for _ in 0..<100 where apps == nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+    return apps ?? []
+  }
+  /// Opens the chat on the Mac, or the folder it works in. It says so if it can't.
+  func show(_ chat: String, folder: Bool = false) { wire?.send(.show(chat: chat, folder: folder)) }
+
+  func sendExport(_ file: URL, _ plan: AwakeRule.Plan) {
+    guard let wire, sending?.isOver ?? true else { return }
+    sending = Sending(size: 1)
+    exporting = Task {
+      // It belongs to the Files app.
+      let isOpen = file.startAccessingSecurityScopedResource()
+      defer { if isOpen { file.stopAccessingSecurityScopedResource() } }
+      do { try await send(file, plan, wire) } catch is CancellationError { sending = nil } catch { sending?.problem = error.localizedDescription }
+    }
+  }
+  func stopExport() {
+    exporting?.cancel()
+    sending = nil
+  }
+  private func send(_ file: URL, _ plan: AwakeRule.Plan, _ wire: Wire) async throws {
+    let handle = try FileHandle(forReadingFrom: file)
+    defer { try? handle.close() }
+    let (id, size) = (UUID(), Int(try handle.seekToEnd()))
+    try handle.seek(toOffset: 0)
+    guard size > 0 else { throw Trouble(String(localized: "This file is empty.")) }
+    guard size <= ExportPart.limit else { throw Trouble(String(localized: "This file is too large to send from here.")) }
+    sending = Sending(size: size)
+    var start = 0
+    while start < size {
+      guard let data = try handle.read(upToCount: ExportPart.length), !data.isEmpty else { throw Trouble(String(localized: "This file couldn’t be read to its end.")) }
+      exported = nil
+      wire.send(.export(ExportPart(id: id, plan: plan, isZip: file.pathExtension.lowercased() == "zip", start: start, size: size, data: data)))
+      start += data.count
+      // After the last part, the Mac reads all of it.
+      let patience = Date.now.addingTimeInterval(start < size ? 60 : 900)
+      while exported?.id != id, self.wire === wire, .now < patience { try await Task.sleep(for: .milliseconds(10)) }
+      guard let answer = exported, answer.id == id else { throw Trouble(String(localized: "The connection to your Mac broke off. Try again.")) }
+      if let problem = answer.problem { throw Trouble(problem) }
+      sending?.got = answer.got
+      guard start < size || answer.chats != nil else { throw Trouble(String(localized: "Your Mac couldn’t read this export.")) }
+      sending?.chats = answer.chats
+    }
+    // The new chats are in the list, too.
+    findChats("")
   }
 
   /// The person pressed Show Mac Screen. Nothing else may start it: not the voice button, not opening the app,

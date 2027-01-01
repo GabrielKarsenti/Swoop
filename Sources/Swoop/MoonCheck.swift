@@ -153,6 +153,17 @@
       let (went, came) = (await wait { value() != before }, await press(label, role: "AXCheckBox", in: window))
       check(label, await wait { value() == before } && went && came, went ? "it doesn’t change back" : "it changes nothing")
     }
+    /// The light of the Apple logo. A test copy only pretends to have one.
+    private func logo(in window: String) async {
+      await flip("Follow the screen and the room", in: window) { NoctalHost.logo.isAutomatic }
+      let before = NoctalHost.logo.percent ?? 0
+      guard let slider = find("AXSlider", "Apple logo brightness", in: window) else { return check("Apple logo brightness", false, "it isn’t there") }
+      Mirror.act(slider, kAXIncrementAction)
+      let went = await wait { (NoctalHost.logo.percent ?? 0) > before && !NoctalHost.logo.isAutomatic }
+      check("Apple logo brightness goes up and stays", went, "\(before) became \(NoctalHost.logo.percent ?? 0)")
+      await press("Follow the screen and the room", role: "AXCheckBox", in: window)
+      check("It follows the screen again", await wait { NoctalHost.logo.isAutomatic } && heard.contains { $0.contains("Apple logo follows the screen") })
+    }
     private func step(_ label: String, by size: Int, in window: String? = nil, _ value: @escaping () -> Int?) async {
       let before = value() ?? 0
       guard let one = find("AXIncrementor", label, in: window) else { return check(label, false, "it isn’t there") }
@@ -289,6 +300,7 @@
       await flip("Keep the screen on too", in: title) { self.options.keepDisplayAwake }
       await flip("Turn off the screen and keyboard light", in: title) { self.options.darkenDisplay }
       await flip("Mute the sound", in: title) { self.options.mute }
+      await logo(in: title)
       await flip("Save battery with Low Power Mode", in: title) { self.options.lowPowerLidClosed }
       await flip("Pause other apps", in: title) { self.options.freezeOthers }
       await flip("Protect your Mac from heat", in: title) { self.options.thermalRules }
@@ -372,11 +384,12 @@
       check("The window opens", await open(.chats, title))
       check("It lists the chats", await wait(40) { rows().count > 20 })
       // It goes on filling for a while, and the later checks compare with the whole list.
-      var all = rows().count
-      for _ in 0..<20 {
-        await nap(1.5)
+      // On a busy Mac it can stop for a moment, so it has to stay the same for a while.
+      var (all, same) = (rows().count, 0)
+      for _ in 0..<30 where same < 3 {
+        await nap(1)
         let now = rows().count
-        if now == all { break }
+        same = now == all ? same + 1 : 0
         all = now
       }
       if let field = find("AXTextField", "Search every chat", in: title) {
@@ -393,8 +406,13 @@
       check("With the archived ones", await wait(8) { rows().count > all }, "\(rows().count) of \(all)")
       await press("Archived", role: "AXCheckBox", in: title)
       await wait(8) { abs(rows().count - all) < 5 }
-      let chat = rows().dropFirst(4).first
-      if let chat { Mirror.set(chat, "AXSelected") }
+      // Between the chats are headings such as Today, which can't be opened.
+      let list = Mirror.things(in: title)
+      let chat = list.indices.dropFirst().filter { list[$0].role == "AXRow" }.dropFirst().first { row in
+        let inside = list[(row + 1)...].prefix { $0.role != "AXRow" }
+        return !inside.isEmpty && !inside.contains { $0.role == "AXHeading" }
+      }
+      if let chat { Mirror.set(list[chat], "AXSelected") }
       check("A chat opens", await wait(10) { self.find("AXStaticText", "Latest messages", in: title) != nil || self.find("AXHeading", "Latest messages", in: title) != nil })
       check("With the way to its folder and app", find("AXButton", "Show folder", in: title) != nil && Mirror.things(in: title).contains { $0.role == "AXButton" && ["Show Claude", "Open in Codex"].contains($0.label) })
       check("And its summary", await wait(60) { self.find("AXStaticText", "What happened", in: title) != nil })
@@ -470,6 +488,7 @@
       check("The rule is as it was", await wait { self.rule == startRule })
       await flip("Turn off the screen and keyboard light", in: title) { self.options.darkenDisplay }
       await flip("Mute the sound", in: title) { self.options.mute }
+      await logo(in: title)
       await flip("Use Low Power Mode", in: title) { self.options.lowPowerLidClosed }
       await flip("Pause Docker", in: title) { self.options.pauseDocker }
       await flip("Pause other apps", in: title) { self.options.freezeOthers }

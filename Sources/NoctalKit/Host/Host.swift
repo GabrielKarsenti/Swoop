@@ -188,6 +188,8 @@ public final class NoctalHost {
         new.rule = controls.rule.seen(at: now)
         new.setup?.settings = Self.recoded(phoneSettings.settings()) ?? NoctalOptions()
         new.throttled = status.throttledBrowsers
+        let logo = Kept.logo
+        new.logo = logo.percent.map { NoctalLogo(percent: $0, follows: logo.isAutomatic, heldBackAt: logo.heldBackAt, problem: logo.problem) }
         var ends = new.rule.ends
         ends.until = session?.stopAt
         return (new, session == nil ? nil : ends)
@@ -220,6 +222,8 @@ public final class NoctalHost {
             looked.machine = now
             status.refreshOnDemand()
         }
+        // Wattwind and the room change it too.
+        await Kept.logo.refresh()
         var setup = state.setup
         if now.timeIntervalSince(looked.setup) > 20 || setup == nil {
             looked.setup = now
@@ -296,6 +300,11 @@ public final class NoctalHost {
             status.relaunchUnthrottled(name)
             looked.machine = .distantPast
             return nil
+        case .logo(let percent):
+            let logo = Kept.logo
+            guard logo.percent != nil else { return "This Mac’s Apple logo has no light." }
+            if let percent { await logo.set(min(100, max(0, percent))) } else { await logo.followScreen() }
+            return logo.problem
         }
     }
     private func edit(_ edit: SettingsRequest.Edit) async -> String? {

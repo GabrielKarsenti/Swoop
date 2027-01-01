@@ -78,6 +78,19 @@ public struct NoctalSetup: Codable, Equatable, Sendable {
   public init() {}
 }
 
+/// How bright the Apple logo on the lid is, in percent.
+public struct NoctalLogo: Codable, Equatable, Sendable {
+  public var percent: Int
+  /// It goes with the screen and the room, as macOS does by itself.
+  public var follows: Bool
+  /// What it is really at, while macOS holds it back.
+  public var heldBackAt: Int?
+  public var problem: String?
+  public init(percent: Int, follows: Bool, heldBackAt: Int? = nil, problem: String? = nil) {
+    (self.percent, self.follows, self.heldBackAt, self.problem) = (percent, follows, heldBackAt, problem)
+  }
+}
+
 /// Noctal, as Swoop shows it.
 public struct NoctalState: Codable, Equatable, Sendable {
   public var isOpen = false
@@ -93,6 +106,8 @@ public struct NoctalState: Codable, Equatable, Sendable {
   public var lines: [String]?
   /// Browsers that slow down pages nobody sees. `relaunch` opens one again without that.
   public var throttled: [String]?
+  /// The light in the Apple logo on the lid. Nil on a Mac without one, or from before 4.9.
+  public var logo: NoctalLogo?
   public init() {}
 }
 
@@ -106,4 +121,6 @@ public enum NoctalWish: Codable, Equatable, Sendable {
   case hotspot(name: String, password: String)
   /// Close one of the `throttled` browsers and open it again.
   case relaunch(String)
+  /// How bright the Apple logo is, or nil to let it go with the screen. Only for a Mac whose state has a `logo`.
+  case logo(Int?)
 }

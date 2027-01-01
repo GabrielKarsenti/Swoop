@@ -30,7 +30,7 @@ final class PackagingTests: XCTestCase {
         let page = try String(contentsOf: noctal.appendingPathComponent("index.html"), encoding: .utf8)
         let shown = page.matches(of: /(?:src|href)="(?:\.\/)?([\w.-]+\.(?:js|css))"/).map { String($0.1) }
         XCTAssertFalse(shown.isEmpty)
-        for name in shown + ["backstop.sh", "collector.mjs", "chats.mjs", "LICENSE"] {
+        for name in shown + ["backstop.sh", "collector.mjs", "chats.mjs", "report.mjs", "LICENSE"] {
             XCTAssertTrue(FileManager.default.fileExists(atPath: noctal.appendingPathComponent(name).path), name)
         }
         XCTAssertTrue(try String(contentsOf: noctal.appendingPathComponent("LICENSE"), encoding: .utf8).contains("Krish Garg"))

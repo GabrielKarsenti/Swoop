@@ -5,6 +5,7 @@ import AppKit
 enum Kept {
     static var preferences = UserDefaults.standard
     static var tools = PhoneSettings.Tools()
+    static var logo = LogoControl()
     /// macOS only keeps these places next to the app's own preferences.
     static var keepsPlaces: Bool { preferences === UserDefaults.standard }
     /// The hotspot that can't be joined because its password isn't here, as after Noctal moved into Swoop:

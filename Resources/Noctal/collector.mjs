@@ -8,6 +8,7 @@ import {parseLog} from './parser.mjs';
 import {importChatGPT, readChatGPT} from './chatgpt.mjs';
 import {buildUsageSummary, buildClaudeSummary} from './usage-summary.mjs';
 import {readClaude, readClaudeChats, importClaude, readClaudeLimits} from './claude.mjs';
+import {buildReport} from './report.mjs';
 
 const root=process.env.AI_USAGE_DATA_DIR??path.join(os.homedir(),'Library','Application Support','AI Usage');
 fs.mkdirSync(root,{recursive:true,mode:0o700});
@@ -93,6 +94,9 @@ async function scan(){
 const command=process.argv[2]??'scan';
 if(command==='scan'){
  try{const result=await scan();process.stdout.write(JSON.stringify(result));}catch(e){process.stdout.write(JSON.stringify({error:e.message}));process.exitCode=1;}
+}else if(command==='report'){
+ // The same, added up by day for the iPhone app.
+ try{process.stdout.write(JSON.stringify(buildReport(await scan())));}catch(e){process.stdout.write(JSON.stringify({error:e.message}));process.exitCode=1;}
 }else if(command==='limits'){
  // Only the two plan limits, for an iPhone that was just opened. Reads no chats.
  const [codex,claude]=await Promise.all([readAccount(),readLimits()]);

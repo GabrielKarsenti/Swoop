@@ -39,6 +39,7 @@
 #                              and keyboard backlight the app set to 0 on lid
 #                              close; only the app can restore these (private
 #                              frameworks). Kept for the app's reconcile.
+#       heldLogo            -> the Apple logo's own brightness, the same.
 #     A flag is cleared only after its undo succeeded. Unknown keys survive.
 #     Exit 0 only when the journal is clean afterwards; otherwise exit 1 so
 #     the failure is visible and the next periodic run retries.
@@ -306,7 +307,7 @@ if [[ "$journal_state" == malformed ]]; then
 fi
 
 sleep_held=false; low_power=false; docker_frozen=false; has_audio=0
-has_display=0; has_keyboard=0
+has_display=0; has_keyboard=0; has_logo=0
 frozen_count=0; legacy_count=0
 if [[ "$journal_state" == clean ]]; then
   is_true "$STATE" sleepDisabledByUs && sleep_held=true
@@ -316,6 +317,7 @@ if [[ "$journal_state" == clean ]]; then
   extract "$STATE" savedMuted >/dev/null && has_audio=1
   extract "$STATE" savedDisplayBrightness >/dev/null && has_display=1
   extract "$STATE" savedKeyboardBrightness >/dev/null && has_keyboard=1
+  extract_json "$STATE" heldLogo >/dev/null && has_logo=1
   while extract_json "$STATE" "frozenProcesses.$frozen_count" >/dev/null; do
     frozen_count=$((frozen_count + 1))
   done
@@ -323,7 +325,7 @@ if [[ "$journal_state" == clean ]]; then
     legacy_count=$((legacy_count + 1))
   done
   if [[ "$sleep_held" == true || "$low_power" == true || "$docker_frozen" == true ]] \
-     || (( has_audio == 1 || has_display == 1 || has_keyboard == 1 || frozen_count > 0 || legacy_count > 0 )); then
+     || (( has_audio == 1 || has_display == 1 || has_keyboard == 1 || has_logo == 1 || frozen_count > 0 || legacy_count > 0 )); then
     journal_state=dirty
   fi
 fi
@@ -480,11 +482,12 @@ fi
 
 # Display brightness and keyboard backlight are set through private
 # frameworks the shell has no access to; the keys stay for the app's reconcile.
-if (( has_audio == 1 || has_display == 1 || has_keyboard == 1 )); then
+if (( has_audio == 1 || has_display == 1 || has_keyboard == 1 || has_logo == 1 )); then
   pending=()
   (( has_audio == 1 )) && pending+=("saved audio (volume/mute)")
   (( has_display == 1 )) && pending+=("saved display brightness")
   (( has_keyboard == 1 )) && pending+=("saved keyboard backlight")
+  (( has_logo == 1 )) && pending+=("Apple logo brightness")
   log error "$(IFS=,; echo "${pending[*]}") can only be restored by the app; kept. Open Swoop"
   failures+=("saved audio, display brightness or keyboard backlight settings need the app: open Swoop to restore them")
 fi

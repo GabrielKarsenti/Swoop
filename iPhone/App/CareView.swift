@@ -2,11 +2,13 @@ import SwiftUI
 
 /// The Mac itself: awake or asleep, what is left of the plans, and the chats on it.
 struct CareView: View {
-  enum Page: Hashable { case awake, options, chats, chat(OpenChat), usage(AwakeRule.Plan?) }
+  enum Page: Hashable { case awake, options, chats, chat(OpenChat), usage(AwakeRule.Plan?), history(AwakeRule.Plan), table(UsageHistory.Sums.Table, AwakeRule.Plan, UsageHistory.Span) }
   let mac: Mac
   @Environment(\.dismiss) private var dismiss
   @State private var isAskingToSleep = false
   @State private var path = [Page]()
+  /// What the Mac says didn't work.
+  @State private var trouble: String?
   /// It answers, so it can be changed too.
   private var isThere: Bool { mac.isConnected || mac.isExample }
   private var care: MacCare? { isThere ? mac.care : mac.last?.care }
@@ -56,9 +58,14 @@ struct CareView: View {
         case .chats: ChatsView(mac: mac)
         case .chat(let chat): ChatView(mac: mac, chat: chat)
         case .usage(let plan): UsageView(mac: mac, plan: plan)
+        case .history(let plan): HistoryView(mac: mac, plan: plan)
+        case .table(let table, let plan, let span): HistoryTable(mac: mac, table: table, plan: plan, span: span)
         }
       }
     }
+    // The first screen shows it too, but that is under this one.
+    .onChange(of: mac.notice) { _, new in if isThere { trouble = new } }
+    .alert(trouble ?? "", isPresented: Binding(get: { trouble != nil }, set: { if !$0 { (trouble, mac.notice) = (nil, nil) } })) { Button("OK") {} }
     .onAppear { if !mac.isExample { mac.follow(true) } }
     .onDisappear { if !mac.isExample { mac.follow(false) } }
     .onChange(of: isThere) { _, isThere in
@@ -195,6 +202,7 @@ private struct AwakePage: View {
   var body: some View {
     if let state = mac.care?.noctal {
       NoctalForm(state: state, tell: mac.tellNoctal, takesQuiet: mac.tellsUsage).onSky()
+        .environment(\.findApps, mac.tellsHistory ? mac.findApps : nil)
         .navigationTitle(mac.tellsUsage ? "Keep awake" : "Noctal").navigationBarTitleDisplayMode(.inline)
     }
   }

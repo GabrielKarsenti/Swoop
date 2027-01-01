@@ -44,6 +44,7 @@ final class AppServices {
     private let audio: any AudioControlling
     private let display: any DisplayDimming
     private let keyboard: any KeyboardBacklighting
+    private let logo: any LogoLighting
     private let freezer: any Freezing
     private let docker: DockerRule
     private let keychain: any KeychainStoring
@@ -71,6 +72,7 @@ final class AppServices {
     private var sampleTimer: (any DispatchSourceTimer)?
     private var postOpenSampleTask: Task<Void, Never>?
     private var lidBrightnessTask: Task<Void, Never>?
+    private var logoTask: Task<Void, Never>?
     private var displayWakeAssertion: IOPMAssertionID?
     private(set) var running = false
 
@@ -81,6 +83,7 @@ final class AppServices {
         processControl: any ProcessSignaling,
         display: any DisplayDimming = NoopDisplayDimmer(),
         keyboard: any KeyboardBacklighting = NoopKeyboardBacklight(),
+        logo: any LogoLighting = NoLogoLight(),
         keychain: any KeychainStoring = KeychainStore(),
         locationPermission: LocationPermission = LocationPermission(),
         idleSeconds: @escaping @Sendable () -> Double = { UserInput.secondsSinceLastInput() }
@@ -90,7 +93,8 @@ final class AppServices {
         self.audio = audio
         self.display = display
         self.keyboard = keyboard
-        self.sampler = BrightnessSampler(display: display, keyboard: keyboard, idleSeconds: idleSeconds)
+        self.logo = logo
+        self.sampler = BrightnessSampler(display: display, keyboard: keyboard, logo: logo, idleSeconds: idleSeconds)
         self.freezer = Freezer(control: processControl)
         self.docker = DockerRule(freezer: freezer)
         self.keychain = keychain
@@ -113,7 +117,7 @@ final class AppServices {
 
         AppNap.disable(for: AppNap.targets(config.agentList, running: RunningApps.candidates(excluding: []).map(\.bundleID)))
 
-        lidActions = LidActions(manager: manager, freezer: freezer, docker: docker, audio: audio, display: display, keyboard: keyboard, sampler: sampler)
+        lidActions = LidActions(manager: manager, freezer: freezer, docker: docker, audio: audio, display: display, keyboard: keyboard, logo: logo, sampler: sampler)
         floors = FloorRuleDriver(manager: manager, notifier: notifier)
         // The panel under Insomnia's own Low Power Mode reads the mode's
         // rescaled value: sample once more just before the mode goes on
@@ -124,6 +128,7 @@ final class AppServices {
         }
 
         lid.onChange = { [weak self] closed in self?.lidChanged(closed) }
+        lid.onClosing = { [weak self] in self?.bridgeLogo() }
         lid.start()
         status.lidClosed = lid.isClosed
         syncDisplayWake()
@@ -184,6 +189,8 @@ final class AppServices {
         postOpenSampleTask = nil
         lidBrightnessTask?.cancel()
         lidBrightnessTask = nil
+        logoTask?.cancel()
+        logoTask = nil
         networkTask?.cancel()
         networkTask = nil
         for task in lidTasks { task.cancel() }
@@ -320,6 +327,18 @@ final class AppServices {
             if !closed { self.scheduleSampleAfterOpen() }
         }
         lidTasks.append(task)
+    }
+
+    /// macOS hears about the lid at the same moment, and may turn the logo off after this already looked.
+    private func bridgeLogo() {
+        logoTask?.cancel()
+        logoTask = Task { @MainActor [weak self] in
+            for _ in 0..<Int(LidObserver.debounce / 0.2) {
+                guard let self, self.running, !Task.isCancelled, LidObserver.readClamshellState() == true else { return }
+                self.lidActions?.bridgeLogo()
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
     }
 
     private func scheduleLidBrightnessCheck(after delay: Duration) {

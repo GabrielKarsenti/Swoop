@@ -78,6 +78,17 @@ public enum PhoneMessage: Codable, Equatable, Sendable {
   case glance(Bool)
   /// Keep the Mac awake an hour more than now, whatever the rule is by then. Only to a Mac that says `glances`.
   case longer
+  // The rest of Noctal. Only to a Mac that says `tellsHistory`.
+  /// Send `history` once.
+  case history
+  /// Send `cost` for this chat.
+  case cost(String)
+  /// Send `apps`.
+  case apps
+  /// Open this chat on the Mac, in the app or on the site it belongs to, or the folder it works in.
+  case show(chat: String, folder: Bool)
+  /// A part of an export. The next one waits for `export` from the Mac.
+  case export(ExportPart)
 }
 
 /// A place on the picture of the Mac’s screen, from 0 to 1 across and down.
@@ -176,6 +187,11 @@ public enum MacMessage: Codable, Equatable, Sendable {
   case usage(UsageReport)
   /// What it is doing itself is left out while it also sends `state`.
   case glance(Glance)
+  case history(UsageHistory)
+  case cost(ChatCost)
+  /// The apps in the Mac's Applications folders.
+  case apps([NoctalSetup.App])
+  case export(ExportState)
 }
 
 public struct Welcome: Codable, Equatable, Sendable {
@@ -205,16 +221,19 @@ public struct Welcome: Codable, Equatable, Sendable {
   public var tellsUsage: Bool?
   /// Knows `glance`.
   public var glances: Bool?
+  /// Knows `history`, `cost`, `apps`, `show` and `export`.
+  public var tellsHistory: Bool?
   /// What to send to these hardware addresses wakes it.
   public var wakes: [String]?
   public init(
     version: Int = Link.version, mac: String, hosts: [String], port: UInt16, displays: [Display], renewed: Pairing? = nil, takesPasswords: Bool? = true,
     takesKeys: Bool? = true, takesFingers: Bool? = true, takesCare: Bool? = true, guessesEnd: Bool? = true,
-    tellsUsage: Bool? = true, glances: Bool? = true, wakes: [String]? = nil
+    tellsUsage: Bool? = true, glances: Bool? = true, tellsHistory: Bool? = true, wakes: [String]? = nil
   ) {
     (self.version, self.mac, self.hosts, self.port, self.displays) = (version, mac, hosts, port, displays)
     (self.renewed, self.takesPasswords, self.takesKeys, self.takesFingers) = (renewed, takesPasswords, takesKeys, takesFingers)
     (self.takesCare, self.guessesEnd, self.tellsUsage, self.glances, self.wakes) = (takesCare, guessesEnd, tellsUsage, glances, wakes)
+    self.tellsHistory = tellsHistory
   }
 }
 

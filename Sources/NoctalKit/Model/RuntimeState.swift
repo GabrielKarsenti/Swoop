@@ -63,6 +63,14 @@ struct FrozenProcess: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// The Apple logo kept lit with the lid closed.
+struct HeldLogo: Codable, Equatable, Sendable {
+    /// The level it is kept at.
+    var nits: Double
+    /// What macOS went by before, if it wasn't one level already.
+    var tables: LogoTables?
+}
+
 /// Everything Insomnia has changed on the machine and must undo.
 /// Written to disk *before* each change is made and undone from disk, never
 /// from memory (spec section 8 invariants).
@@ -80,6 +88,9 @@ struct RuntimeState: Codable, Equatable, Sendable {
     /// Built-in keyboard backlight (0...1) before the lid close set it to 0;
     /// nil when darkening is off, there is no backlight, or the lid is open.
     var savedKeyboardBrightness: Float? = nil
+    /// nil when the logo is macOS's own business: the lid is open, the screen
+    /// isn't kept on, or this Mac has no lit logo.
+    var heldLogo: HeldLogo? = nil
     /// A display brightness restored on lid open while `lowPowerSetByUs`:
     /// written once more right after Insomnia switches the mode off, since
     /// the mode's end rescales the panel (spec section 4). Not something
@@ -100,16 +111,18 @@ struct RuntimeState: Codable, Equatable, Sendable {
     }
 
     /// True when a lid close left something to undo on lid open: freezes,
-    /// the Docker marker, saved audio, saved display or keyboard brightness.
+    /// the Docker marker, saved audio, saved display or keyboard brightness,
+    /// the logo.
     var hasLidActions: Bool {
         !frozenProcesses.isEmpty || dockerFrozen
             || savedOutputVolume != nil || savedMuted != nil
             || savedDisplayBrightness != nil || savedKeyboardBrightness != nil
+            || heldLogo != nil
     }
 
     private enum CodingKeys: String, CodingKey {
         case sleepDisabledByUs, lowPowerSetByUs, frozenProcesses, frozenPids, dockerFrozen, savedOutputVolume, savedMuted
-        case savedDisplayBrightness, savedKeyboardBrightness, displayRestoredUnderLowPower
+        case savedDisplayBrightness, savedKeyboardBrightness, heldLogo, displayRestoredUnderLowPower
     }
 
     // Tolerate missing keys so a state.json written by an older build, or by
@@ -132,6 +145,7 @@ struct RuntimeState: Codable, Equatable, Sendable {
         savedMuted = try c.decodeIfPresent(Bool.self, forKey: .savedMuted)
         savedDisplayBrightness = try c.decodeIfPresent(Float.self, forKey: .savedDisplayBrightness)
         savedKeyboardBrightness = try c.decodeIfPresent(Float.self, forKey: .savedKeyboardBrightness)
+        heldLogo = try c.decodeIfPresent(HeldLogo.self, forKey: .heldLogo)
         displayRestoredUnderLowPower = try c.decodeIfPresent(Float.self, forKey: .displayRestoredUnderLowPower)
     }
 
@@ -147,6 +161,7 @@ struct RuntimeState: Codable, Equatable, Sendable {
         try c.encodeIfPresent(savedMuted, forKey: .savedMuted)
         try c.encodeIfPresent(savedDisplayBrightness, forKey: .savedDisplayBrightness)
         try c.encodeIfPresent(savedKeyboardBrightness, forKey: .savedKeyboardBrightness)
+        try c.encodeIfPresent(heldLogo, forKey: .heldLogo)
         try c.encodeIfPresent(displayRestoredUnderLowPower, forKey: .displayRestoredUnderLowPower)
     }
 }

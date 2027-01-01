@@ -18,6 +18,7 @@ struct SettingsView: View {
         Form {
             generalSection
             lidSection
+            LogoSection { under("It stays lit with the lid closed while Noctal keeps the screen on too. The screen itself goes dark. Wattwind shows the same setting.") }
             powerSection
             hotspotSection
             advancedSection

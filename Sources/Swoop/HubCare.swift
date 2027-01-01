@@ -7,7 +7,7 @@ import SwiftUI
 struct AwakePage: View {
   @ObservedObject var noctal: Noctal
   var body: some View {
-    NoctalForm(state: noctal.state, tell: noctal.tell) { noctal.host?.show($0) }.task { await noctal.watch() }
+    NoctalForm(state: noctal.state, tell: noctal.tell) { noctal.host?.show($0) }.environment(\.findApps, noctal.host.map { host in { await host.apps() } }).task { await noctal.watch() }
   }
 }
 

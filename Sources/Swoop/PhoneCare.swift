@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import NoctalKit
 import Policy
 
 /// Noctal, the person's plans and their chats, from the iPhone or iPad.
@@ -82,6 +83,30 @@ extension PhoneLink {
     })
     check(300)
   }
+  /// What is known already comes at once, because reading it again can take half a minute.
+  private func history(for guest: Guest) async {
+    guard let host = app?.noctal.host else { return }
+    if let old = host.oldHistory { guest.send(.history(old)) }
+    guest.send(.history(await host.history()))
+  }
+  /// Opens a chat where it belongs, or the folder it works in. Says why if there is nothing to open.
+  private func show(_ id: String, folder: Bool) async -> String? {
+    guard let app, ChatLink.isID(id) else { return "That chat isn’t on your Mac any more." }
+    if folder {
+      guard let place = await app.chats.place(of: id), FileManager.default.fileExists(atPath: place.path) else { return "The folder of that chat isn’t on your Mac any more." }
+      return Machine.open(place) ? nil : "Your Mac couldn’t open that folder."
+    }
+    switch await app.chats.plan(of: id) {
+    case .codex: return ChatLink.codex(id).map(Machine.open) == true ? nil : "Your Mac couldn’t open that chat. Is the ChatGPT app on it?"
+    case .claude:
+      // It opens Claude, where the chat is in the list.
+      guard let claude = NSWorkspace.shared.urlForApplication(withBundleIdentifier: ChatLink.claudeApp) else { return "The Claude app isn’t on your Mac." }
+      return Machine.open(claude) ? nil : "Your Mac couldn’t open Claude."
+    case nil:
+      guard let link = await app.noctal.host?.link(toWebChat: id) else { return "That chat isn’t on your Mac any more." }
+      return Machine.open(link) ? nil : "Your Mac couldn’t open that chat."
+    }
+  }
   private func chats(_ search: String) async -> [ChatLine] {
     guard let app else { return [] }
     await app.chats.scan()
@@ -124,6 +149,16 @@ extension PhoneLink {
     case .glance(let on): followGlance(guest, on)
     case .chats(let search): Task { guest.send(.chats(search, await chats(String(search.prefix(200))))) }
     case .chat(let id, let summarized): Task { await chat(id, summarized: summarized, for: guest) }
+    case .history: Task { await history(for: guest) }
+    case .cost(let id): Task { if let host = noctal.host { guest.send(.cost(await host.cost(of: id))) } }
+    case .apps: Task { if let host = noctal.host { guest.send(.apps(await host.apps())) } }
+    case .show(let id, let folder): Task { if let problem = await show(id, folder: folder) { guest.send(.trouble(problem)) } }
+    case .export(let part):
+      Task {
+        let box = guest.exports ?? ExportBox()
+        guest.exports = box
+        guest.send(.export(await box.take(part)))
+      }
     default: return false
     }
     return true

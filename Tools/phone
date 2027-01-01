@@ -16,11 +16,14 @@ for id in $(<.local/phones); do
   # `Tools/phone 1` does only the first device of the list.
   (( ++place ))
   [[ -z "${1:-}" || "$1" == "$place" ]] || continue
-  xcrun devicectl device info details --device "$id" --json-output "$work/device.json" >/dev/null 2>&1 || {
-    echo "Can't reach $id. Unlock it and keep it on this Wi-Fi." >&2
+  # For a device that is away this still answers, with what it knew before.
+  if ! xcrun devicectl device info details --device "$id" --json-output "$work/device.json" >/dev/null 2>&1 ||
+    [[ "$(plutil -extract result.connectionProperties.tunnelState raw "$work/device.json" 2>/dev/null)" == unavailable ]]; then
+    name="$(plutil -extract result.hardwareProperties.marketingName raw "$work/device.json" 2>/dev/null)" || name="$id"
+    echo "Can't reach the $name. Unlock it and keep it on this Wi-Fi." >&2
     failed=1
     continue
-  }
+  fi
   udid="$(plutil -extract result.hardwareProperties.udid raw "$work/device.json")"
   kind="$(plutil -extract result.hardwareProperties.marketingName raw "$work/device.json")"
   # Building for the device itself adds it to the account's list, which a general build doesn't.

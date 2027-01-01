@@ -139,6 +139,7 @@ final class Noctal: ObservableObject {
     case .off: new.isOn = false
     case .rule(_, let rule): new.rule = rule
     case .options(_, let options): new.setup?.settings = options
+    case .logo(let percent): new.logo = new.logo.map { NoctalLogo(percent: percent ?? $0.percent, follows: percent == nil) }
     default: break
     }
     new.changes += 1

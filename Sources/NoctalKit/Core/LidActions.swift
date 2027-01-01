@@ -18,6 +18,7 @@ final class LidActions {
     private let audio: any AudioControlling
     private let display: any DisplayDimming
     private let keyboard: any KeyboardBacklighting
+    private let logo: any LogoLighting
     /// Last trusted brightness values, kept by AppServices while the lid is
     /// open. nil (tests) means the device's own asleep/suppressed reading
     /// decides alone.
@@ -30,6 +31,7 @@ final class LidActions {
         audio: any AudioControlling,
         display: any DisplayDimming = NoopDisplayDimmer(),
         keyboard: any KeyboardBacklighting = NoopKeyboardBacklight(),
+        logo: any LogoLighting = NoLogoLight(),
         sampler: BrightnessSampler? = nil
     ) {
         self.manager = manager
@@ -38,6 +40,7 @@ final class LidActions {
         self.audio = audio
         self.display = display
         self.keyboard = keyboard
+        self.logo = logo
         self.sampler = sampler
     }
 
@@ -53,11 +56,16 @@ final class LidActions {
             let ticket = manager.endTicket
             let config = manager.config
 
+            // Before the screen goes dark: the logo would follow it.
+            let keepsLogo = config.keepDisplayAwake && keepLogoLit(manager)
             if config.keepDisplayAwake || config.darkenDisplayOnLidClose {
                 darkenSavingCurrent(manager)
             }
-            if config.darkenDisplayOnLidClose {
+            // With the logo lit macOS takes the lid for open, and would light the keyboard under it.
+            if config.darkenDisplayOnLidClose || keepsLogo {
                 darkenKeyboardSavingCurrent(manager)
+            }
+            if config.darkenDisplayOnLidClose {
                 if !config.keepDisplayAwake { requestDisplaySleep() }
             }
 
@@ -99,12 +107,46 @@ final class LidActions {
         guard let manager, manager.isActive, manager.config.keepDisplayAwake, whileClosed() else { return }
         await manager.runExclusive("closed display brightness") { [self, manager] in
             guard manager.isActive, manager.config.keepDisplayAwake, whileClosed(), !Task.isCancelled else { return }
+            let wasKept = manager.state.heldLogo != nil
+            if !wasKept || logo.read()?.isLit == false, keepLogoLit(manager), !wasKept { darkenKeyboardSavingCurrent(manager) }
             if manager.state.savedDisplayBrightness != nil, (try? display.readBrightness()) == 0 { return }
             darkenSavingCurrent(manager)
         }
     }
 
+    /// Between the lid closing and `onClose`, which waits to be sure: macOS turns the logo off at once, so turn it
+    /// back on. Nothing to undo, since macOS hears about the lid itself when it opens.
+    func bridgeLogo() {
+        guard let manager, manager.isActive, manager.config.keepDisplayAwake,
+              let now = logo.read(), !now.isLit, now.tables.fixedNits != 0 else { return }
+        logo.say(lidClosed: false)
+    }
+
     // MARK: Private
+
+    /// Keeps the Apple logo at the level it had with the lid open. macOS turns it off when the lid closes and when
+    /// the screen goes to zero, so it gets one fixed level and hears that the lid is open. False if there is no lit
+    /// logo, or it was off.
+    private func keepLogoLit(_ manager: SessionManager) -> Bool {
+        guard let now = logo.read() else { return false }
+        let before = manager.state.heldLogo
+        var held = before ?? HeldLogo(nits: now.tables.fixedNits ?? sampler?.last?.logo ?? now.nits, tables: nil)
+        // What to go back to, also if somebody let it follow the screen since, from Wattwind say.
+        if now.tables.fixedNits == nil, held.tables == nil { held.tables = now.tables }
+        // A level that was chosen since counts.
+        guard (now.tables.fixedNits ?? held.nits) > 0 else { return false }
+        do {
+            if held != before { try manager.journal { $0.heldLogo = held } }
+        } catch {
+            Log.error("logo light on lid close skipped: \(error.localizedDescription)")
+            return false
+        }
+        if now.tables.fixedNits == nil, !logo.write(.fixed(held.nits)) { Log.error("logo light: macOS did not take the level") }
+        logo.say(lidClosed: false)
+        let nits = now.tables.fixedNits ?? held.nits
+        Log.info("logo kept lit at \(LogoScale.percent(nits))% (\(Int(nits.rounded())) nits)")
+        return true
+    }
 
     /// With `pmset disablesleep 1` macOS never turns the built-in panel or
     /// the keyboard backlight off on lid close, so this does. Brightness 0

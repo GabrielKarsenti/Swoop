@@ -59,13 +59,13 @@ export function parseClaudeLines(lines, fallbackId) {
             const key = message.id ?? entry.uuid;
             const previous = messages.get(key);
             messages.set(key, {
-                at: previous?.at ?? at, model: message.model ?? 'Unknown', turn: entry.promptId ?? null,
+                id: key, at: previous?.at ?? at, model: message.model ?? 'Unknown', turn: entry.promptId ?? null,
                 input, cached: cacheRead, cacheWrite, output, reasoning, total: input + output,
                 sidechain: Boolean(entry.isSidechain),
             });
             for (const block of message.content ?? []) {
                 if (block?.type === 'tool_use' && block.id && !tools.has(block.id)) {
-                    tools.set(block.id, { name: block.name, family: toolFamily(block.name), at, status: 'not recorded', durationMs: null, turn: entry.promptId ?? null });
+                    tools.set(block.id, { id: block.id, name: block.name, family: toolFamily(block.name), at, status: 'not recorded', durationMs: null, turn: entry.promptId ?? null });
                 }
             }
         }
@@ -147,6 +147,22 @@ function readHistory() {
     }
 }
 
+/** When a chat goes on in another file, Claude copies what was said before into it. Only the older file counts that. */
+export function countOnce(sessions) {
+    const seen = new Set();
+    for (const session of [...sessions].sort((a, b) => a.updated_at - b.updated_at)) {
+        const mine = [];
+        for (const part of ['events', 'tools', 'turns']) {
+            session[part] = session[part].filter(({ id }) => {
+                if (id == null) return true;
+                mine.push(`${part} ${id}`);
+                return !seen.has(`${part} ${id}`);
+            });
+        }
+        mine.forEach(key => seen.add(key));
+    }
+}
+
 export function readClaude(cache) {
     const errors = [];
     const sessions = [];
@@ -162,16 +178,17 @@ export function readClaude(cache) {
             const signature = paths.map(p => { const s = fs.statSync(p); return `${p}:${s.size}:${s.mtimeMs}`; }).join('|');
             const old = get?.get(file.id);
             let data;
-            if (old && old.signature === signature && old.version === 1) data = JSON.parse(old.data);
+            if (old && old.signature === signature && old.version === 2) data = JSON.parse(old.data);
             else {
                 const lines = paths.flatMap(p => fs.readFileSync(p, 'utf8').split('\n'));
                 data = parseClaudeLines(lines, file.id);
-                put?.run(file.id, signature, 1, JSON.stringify(data));
+                put?.run(file.id, signature, 2, JSON.stringify(data));
             }
             if (!data.events.length && !data.turns.length) continue;
             const latest = [...data.events].sort((a, b) => b.at - a.at)[0];
             sessions.push({
-                id: data.sessionId ?? file.id, title: data.title, project: data.cwd ? path.basename(data.cwd) : '',
+                // A chat that goes on in another file still has the first one's identifier in it.
+                id: file.id, title: data.title, project: data.cwd ? path.basename(data.cwd) : '',
                 source: data.entrypoint === 'claude-desktop' ? 'Claude app' : data.entrypoint ? 'Claude Code' : 'Claude',
                 model: latest?.model ?? 'Unknown', created_at: Math.floor((data.first ?? 0) / 1000), updated_at: Math.floor((data.last ?? 0) / 1000),
                 subagents: file.extra.length, parseErrors: data.parseErrors, events: data.events, tools: data.tools, turns: data.turns,
@@ -181,6 +198,7 @@ export function readClaude(cache) {
         }
     }
     sessions.sort((a, b) => b.updated_at - a.updated_at);
+    countOnce(sessions);
     return { home: claudeHome, sessions, history: readHistory(), errors };
 }
 

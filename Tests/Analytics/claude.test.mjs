@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseClaudeLines } from '../../Resources/Noctal/claude.mjs';
+import { parseClaudeLines, countOnce } from '../../Resources/Noctal/claude.mjs';
 
 test('merges streamed duplicates, counts cache as input, and pairs tool results', () => {
     const usage = { input_tokens: 2, cache_read_input_tokens: 100, cache_creation_input_tokens: 10, output_tokens: 5 };
@@ -77,4 +77,17 @@ test('fetches Claude limits, caches only percentages, and falls back to the cach
     const offline = await readClaudeLimits(root, { signIn: () => { throw new Error('denied'); } });
     assert.equal(offline.error, 'denied');
     assert.equal(offline.limits.usage.five_hour.utilization, 42);
+});
+
+test('counts what was copied into a second file once, for the older one', () => {
+    const answer = id => ({ id, total: 10 });
+    const sessions = [
+        { id: 'new', updated_at: 9, events: [answer('a'), answer('b'), answer('c')], tools: [{ id: 't' }, { id: 'u' }], turns: [{ id: 'p' }, { id: 'q' }] },
+        // The same prompt twice in one file is two turns.
+        { id: 'old', updated_at: 5, events: [answer('a'), answer('b')], tools: [{ id: 't' }], turns: [{ id: 'p' }, { id: 'p' }] },
+        { id: 'other', updated_at: 1, events: [{ total: 1 }, { total: 1 }], tools: [], turns: [] },
+    ];
+    countOnce(sessions);
+    assert.deepEqual(sessions.map(({ events, tools, turns }) => [events.map(x => x.id), tools.map(x => x.id), turns.map(x => x.id)]),
+        [[['c'], ['u'], ['q']], [['a', 'b'], ['t'], ['p', 'p']], [[undefined, undefined], [], []]]);
 });

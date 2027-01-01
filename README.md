@@ -255,7 +255,7 @@ You can control it in four places, and they always show the same:
 What it does:
 
 - **Until when.** Until you turn it off, for a while, until a time, when Claude and Codex are done, or when a plan’s week or five hours run low. Pick more than one, and the first to come true ends it. It can then put the Mac to sleep.
-- **Lid closed.** Swoop can turn off the screen and the keyboard light, mute the sound, use Low Power Mode, pause Docker and pause the apps you pick, or all others. Everything is put back when you open the lid. With another display connected, a closed lid changes nothing.
+- **Lid closed.** Swoop can turn off the screen and the keyboard light, mute the sound, use Low Power Mode, pause Docker and pause the apps you pick, or all others. With **Keep the screen on too**, the screen goes dark but the lit Apple logo of a MacBook Pro that has one stays on, as bright as you set it here or in Wattwind. Everything is put back when you open the lid. With another display connected, a closed lid changes nothing.
 - **Battery and heat.** Low Power Mode comes on, and further down Swoop lets the Mac sleep, at the levels you choose. It does the same when the Mac gets hot and very hot.
 - **Hotspot.** If you name one, Swoop joins it when the Wi-Fi is gone while the Mac is kept awake. An iPhone can only be found with **Allow Others to Join** on and its Personal Hotspot page open. The password is in your keychain, and Swoop says so if it isn’t there. macOS tells an app the name of a Wi-Fi network only with Location, so it asks for that once.
 - **Browsers.** Chrome and others like it slow down pages you don’t see. Swoop says so and can open them again without that.
@@ -355,12 +355,13 @@ This is your own finger, so it works on macOS’s pop-ups too, such as **Allow**
 
 **Your Mac.** The moon at the top opens the Mac’s own page: keep it awake, lock it, unlock it, put it to sleep, and see your plans and chats. When the Mac can’t be reached, the page shows what it last said and when.
 
-- **Usage** shows what is left of each plan, a chart of the last 24 hours or 7 days, and the tokens of each chat and model.
-- **Chats** lists what is working now and what came earlier, for Claude, Codex or both. **Catch Me Up** says what is done, what is happening now and what comes next.
+- **Usage** shows what is left of each plan, a chart of the last 24 hours or 7 days, and the tokens of each chat and model. **All usage** has the whole history, as in the moon’s **Usage** page on the Mac, with tables you can search and share as a CSV file. It can also read a ChatGPT or Claude export from the phone’s files.
+- **Apple logo on the lid** sets how bright the logo is, if your Mac’s has a light.
+- **Chats** lists what is working now and what came earlier, for Claude, Codex or both. **Catch Me Up** says what is done, what is happening now and what comes next. The menu of a chat opens it or its folder on the Mac and shows what it used.
 - **Show names of chats** in the app’s settings hides the names on this phone.
 - **Look around without a Mac** on the pairing page shows all of it with made-up data.
 
-Usage and the state of each chat need Swoop 4.4 on the Mac. With an older one, the page shows what that version can tell.
+Usage and the state of each chat need Swoop 4.4 on the Mac. All usage, the logo and opening chats on the Mac need 4.10. With an older one, the page shows what that version can tell.
 
 **Outside the app.** Notifications, Live Activities, widgets and controls are under **Settings → Outside the App** on the phone, each with its own switch. They need Swoop 4.6 on the Mac.
 

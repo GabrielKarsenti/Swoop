@@ -91,11 +91,22 @@
     static func set(_ thing: Thing, _ key: String, _ value: Bool = true) {
       AXUIElementSetAttributeValue(thing.element, key as CFString, value ? kCFBooleanTrue : kCFBooleanFalse)
     }
+    private static func search(_ view: NSView?) -> NSSearchField? {
+      view as? NSSearchField ?? view?.subviews.lazy.compactMap { search($0) }.first
+    }
     /// Types over what is in a field.
     static func write(_ text: String, in thing: Thing) async {
       set(thing, "AXFocused")
       try? await Task.sleep(for: .milliseconds(250))
-      let editors = NSApp.windows.compactMap { $0.isVisible ? $0.firstResponder as? NSTextView : nil }
+      func open() -> [NSTextView] { NSApp.windows.compactMap { $0.isVisible ? $0.firstResponder as? NSTextView : nil } }
+      var editors = open()
+      // macOS 27 doesn’t give a search field the focus that way, nor any field in a window that isn’t in front.
+      if editors.isEmpty {
+        for window in NSApp.windows where window.isVisible {
+          if let field = search(window.contentView?.superview) { window.makeFirstResponder(field) }
+        }
+        editors = open()
+      }
       guard let editor = editors.first(where: { $0.window?.isKeyWindow == true }) ?? editors.first else { return }
       editor.insertText(text, replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
     }

@@ -5,6 +5,11 @@ import SwiftUI
   import Policy
 #endif
 
+extension EnvironmentValues {
+  /// Gets the apps on the Mac, to choose from. Nil with a Mac that can't tell.
+  @Entry var findApps: (@MainActor () async -> [NoctalSetup.App])?
+}
+
 /// Everything in Noctal, the same on the Mac, the iPhone and the iPad.
 struct NoctalForm: View {
   let state: NoctalState
@@ -25,6 +30,7 @@ struct NoctalForm: View {
     mine = new
     if old.isOn != new.isOn { tell(new.isOn ? .on : .off) }
     if old.rule != new.rule { tell(.rule(from: old.rule, to: new.rule)) }
+    if old.logo != new.logo, let logo = new.logo { tell(.logo(logo.follows ? nil : logo.percent)) }
     if let before = old.setup?.settings, let after = new.setup?.settings, before != after { tell(.options(from: before, to: after)) }
   }
   private func bind<Value>(_ path: WritableKeyPath<NoctalState, Value>) -> Binding<Value> {
@@ -49,6 +55,11 @@ struct NoctalForm: View {
         }
       #endif
       if let setup = shown.setup {
+        #if os(macOS)
+          LogoSection { Under("It stays lit with the lid closed while “Keep the screen on too” is on. The screen itself goes dark. Wattwind shows the same setting.") }
+        #else
+          if let logo = shown.logo { LogoRows(logo: Binding(get: { logo }, set: { new in change { $0.logo = new } })) }
+        #endif
         SetupRows(setup: setup, options: Binding(get: { shown.setup?.settings ?? setup.settings }) { new in change { $0.setup?.settings = new } }) { tell(.hotspot(name: $0, password: $1)) }
       } else {
         Section { ProgressView().frame(maxWidth: .infinity) }
@@ -81,6 +92,40 @@ struct NoctalForm: View {
           ForEach(slow, id: \.self) { name in
             LabeledContent("\(name) slows down pages you don’t see") { Button("Open It Again") { tell(.relaunch(name)) } }
           }
+        }
+      }
+    }
+  }
+#endif
+#if !os(macOS)
+  /// How bright the Apple logo on the Mac's lid is.
+  private struct LogoRows: View {
+    @Binding var logo: NoctalLogo
+    /// Where the slider is until it is let go.
+    @State private var dragged: Double?
+    private func words(_ percent: Double) -> String { percent.rounded() == 0 ? "Off" : "\(Int(percent.rounded()))%" }
+    var body: some View {
+      let shown = dragged ?? Double(logo.percent)
+      Section {
+        VStack(alignment: .leading, spacing: 6) {
+          LabeledContent("Brightness") { Text(words(shown)).monospacedDigit() }.accessibilityHidden(true)
+          Slider(value: Binding(get: { shown }, set: { dragged = $0 }), in: 0...100, step: 1) { isDragging in
+            guard !isDragging, let new = dragged else { return }
+            logo = NoctalLogo(percent: Int(new.rounded()), follows: false)
+            dragged = nil
+          }
+          .accessibilityLabel("Apple logo brightness").accessibilityValue(words(shown))
+        }
+        Toggle("Follow the screen and the room", isOn: Binding(get: { logo.follows }, set: { logo = NoctalLogo(percent: logo.percent, follows: $0) }))
+      } header: {
+        Text("Apple logo on the lid")
+      } footer: {
+        if let problem = logo.problem {
+          Under(problem, isWrong: true)
+        } else if let actual = logo.heldBackAt {
+          Under("It is at \(actual)% now. macOS goes the rest of the way when the light in the room changes or the screen wakes up.")
+        } else {
+          Under("It stays lit with the lid closed while “Keep the screen on too” is on.")
         }
       }
     }
@@ -256,6 +301,10 @@ private struct AppRows: View {
   let list: WritableKeyPath<NoctalOptions, [String]>
   let other: WritableKeyPath<NoctalOptions, [String]>
   let setup: NoctalSetup
+  @Environment(\.findApps) private var findApps
+  @State private var isChoosing = false
+  /// Chosen here, so the Mac hasn't told their names yet.
+  @State private var chosen = [NoctalSetup.App]()
   private var apps: [String] { options[keyPath: list] }
   /// An app is on one of the two lists at most.
   private func add(_ id: String) {
@@ -264,7 +313,7 @@ private struct AppRows: View {
     new[keyPath: list].append(id)
     options = new
   }
-  private var names: [String: String] { Dictionary((setup.listed + setup.running + [.init(id: NoctalOptions.allApps, name: "All Apps")]).map { ($0.id, $0.name) }) { first, _ in first } }
+  private var names: [String: String] { Dictionary((setup.listed + setup.running + chosen + [.init(id: NoctalOptions.allApps, name: "All Apps")]).map { ($0.id, $0.name) }) { first, _ in first } }
   var body: some View {
     DisclosureGroup {
       // Noctal's own lists have apps that aren't on this Mac.
@@ -275,12 +324,60 @@ private struct AppRows: View {
           Divider()
         }
         ForEach(setup.running.filter { !apps.contains($0.id) }) { app in Button(app.name) { add(app.id) } }
+        if findApps != nil {
+          Divider()
+          Button("Another app…") { isChoosing = true }
+        }
+      }
+      .sheet(isPresented: $isChoosing) {
+        if let findApps {
+          AppChooser(title: title, taken: apps, find: findApps) { app in
+            chosen.append(app)
+            add(app.id)
+          }
+        }
       }
     } label: {
       LabeledContent(title) {
         if apps.contains(NoctalOptions.allApps) { Text("All Apps") } else { Text(apps.count { names[$0] != nil }, format: .number) }
       }
     }
+  }
+}
+/// All apps on the Mac, for one that isn't open right now.
+private struct AppChooser: View {
+  let title: String
+  let taken: [String]
+  let find: @MainActor () async -> [NoctalSetup.App]
+  let choose: (NoctalSetup.App) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var all: [NoctalSetup.App]?
+  @State private var search = ""
+  var body: some View {
+    let found = (all ?? []).filter { !taken.contains($0.id) && (search.isEmpty || $0.name.localizedStandardContains(search)) }
+    NavigationStack {
+      List(found) { app in
+        Button(app.name) {
+          choose(app)
+          dismiss()
+        }
+        .foregroundStyle(Color.primary)
+      }
+      .overlay {
+        if all == nil {
+          ProgressView()
+        } else if found.isEmpty {
+          if search.isEmpty { ContentUnavailableView("Your Mac didn’t list its apps", systemImage: "app.dashed") } else { ContentUnavailableView.search(text: search) }
+        }
+      }
+      .searchable(text: $search)
+      .navigationTitle(title)
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } } }
+    }
+    #if os(macOS)
+      .frame(width: 340, height: 420)
+    #endif
+    .task { all = await find() }
   }
 }
 private struct LengthRows: View {
