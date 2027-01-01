@@ -3,7 +3,7 @@ import WebKit
 
 /// A stand-in for ChatGPT that asks the way its app does, with the same words and buttons, so a test never
 /// answers a real question. `Asker FOLDER` shows the card named in FOLDER/card and writes what was pressed
-/// to FOLDER/pressed.
+/// to FOLDER/pressed. With an address in FOLDER/site the page says it comes from there. Nothing is loaded from it.
 final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
   let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
   var window: NSWindow!
@@ -26,7 +26,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
   func look() {
     guard let name = try? String(contentsOf: folder.appendingPathComponent("card"), encoding: .utf8), name != shown else { return }
     shown = name
-    web.loadHTMLString((try? String(contentsOf: folder.appendingPathComponent("card.html"), encoding: .utf8)) ?? "", baseURL: nil)
+    web.loadHTMLString((try? String(contentsOf: folder.appendingPathComponent("card.html"), encoding: .utf8)) ?? "", baseURL: (try? String(contentsOf: folder.appendingPathComponent("site"), encoding: .utf8)).flatMap(URL.init))
   }
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     let file = folder.appendingPathComponent("pressed")

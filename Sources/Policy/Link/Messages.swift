@@ -44,6 +44,8 @@ public enum PhoneMessage: Codable, Equatable, Sendable {
   case finger(Finger)
   /// The person types on their own keyboard, and it goes where the Mac's cursor is. Kept nowhere.
   case type(Typed)
+  /// Yes or no to the question with this ID on the Mac's screen, which only came from `asks`. Only the person's own finger makes it, like `press`.
+  case decide(UUID, Bool)
   /// One key or shortcut, such as “return”, “left” or “cmd+a”.
   case key(String)
   /// Is there a password box in front?
@@ -158,6 +160,8 @@ public enum MacMessage: Codable, Equatable, Sendable {
   case trouble(String)
   /// A press that wasn’t made, and why. The picture goes on.
   case unpressed(String)
+  /// What waits for a yes on the Mac's screen, or nil once nothing does. Only to a device that shows the screen.
+  case asks(ScreenAsk?)
   /// The finger has hold of something, such as a window, and doesn't scroll.
   case holding
   /// Opens the password card, on the device that asked and on no other.

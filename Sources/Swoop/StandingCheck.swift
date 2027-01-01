@@ -72,9 +72,12 @@ final class StandingCheck {
     case "hidden": try await check.hidden()
     case "apps": try await check.apps(arguments[2])
     case "mac": try await check.mac(URL(fileURLWithPath: arguments[3]))
+    case "controls": try await check.controls(URL(fileURLWithPath: arguments[3]))
+    case "phone": try await check.phone(arguments[2], URL(fileURLWithPath: arguments[3]))
     default: try await check.claude()
     }
-    try check.restart()
+    // The phone's answers are kept nowhere.
+    if arguments[0] != "phone" { try check.restart() }
   }
   private init(_ folder: URL, isChrome: Bool) {
     (self.folder, self.isChrome) = (folder, isChrome)
@@ -334,6 +337,190 @@ final class StandingCheck {
     check("with “All Apps”, the camera is still left alone", ended == "Asking camera", ended)
     overseer.leave(.mac, app: Standing.allApps)
     check("“All Apps” goes away again", overseer.apps(.mac) == nil)
+  }
+  /// What a phone that shows the screen is told, and what its Approve and Deny press. Nothing presses by itself here.
+  private func phone(_ asker: String, _ asks: URL) async throws {
+    let site = folder.appendingPathComponent("site"), screen = ScreenAsks()
+    var may = true, told = [ScreenAsk?]()
+    func from(_ address: String) throws { try address.write(to: site, atomically: true, encoding: .utf8) }
+    func pop(_ kind: String) async throws {
+      let setup = NSWorkspace.OpenConfiguration()
+      setup.activates = false
+      _ = try await NSWorkspace.shared.open([URL(string: "swoopfixture://ask?page=quiet-" + kind)!], withApplicationAt: asks, configuration: setup)
+    }
+    var ended: String {
+      guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "local.swoop.fixture.asks").first else { return "not running" }
+      return (AXUIElementCreateApplication(app.processIdentifier).attr("AXWindows") as? [AXUIElement])?.first?.text("AXTitle") ?? "no window"
+    }
+    var now: ScreenAsk? { told.last ?? nil }
+    defer {
+      screen.stop()
+      NSRunningApplication.runningApplications(withBundleIdentifier: "local.swoop.fixture.asks").forEach { $0.terminate() }
+    }
+    overseer.stop()
+    try from("https://claude.ai")
+    var card = Card(label: "", title: ["Allow Claude to run this command?"], code: ["rm -rf build"], buttons: ["Deny", "Always allow", "Allow once"])
+    try await open(asker, card)
+    screen.bundles = [.mac: "local.swoop.fixture.asks", .claude: "local.swoop.fixture.asker", .chatgpt: "local.swoop.fixture.none"]
+    screen.only = [.claude: process.processIdentifier]
+    screen.start(may: { may }, tell: { told.append($0) })
+    try await settle(15) { now != nil }
+    check("Claude’s question is shown, with the command", now.map { $0.asker == "Claude" && $0.title == "Allow Claude to run this command?" && $0.details.contains("rm -rf build") && $0.yes == "Approve" } == true, "\(now.map { $0.title + " / " + $0.details } ?? "nothing")")
+    let first = now
+    try await Task.sleep(for: .seconds(4))
+    check("nothing is pressed without the phone, and it keeps its ID", did.isEmpty && now?.id == first?.id, all)
+    if let first { check("Deny", await screen.answer(first.id, false) == nil) }
+    try await settle(6) { !did.isEmpty && now == nil }
+    check("Deny presses Deny, and then nothing waits", did == ["Deny"] && now == nil, all)
+    if let first { check("an answer that comes twice does nothing", await screen.answer(first.id, true) != nil && did == ["Deny"], all) }
+
+    try show(card)
+    try await settle(8) { now != nil }
+    check("asked again, it is new", now != nil && now?.id != first?.id)
+    if let now { check("Approve", await screen.answer(now.id, true) == nil) }
+    try await settle(6) { !did.isEmpty }
+    check("Approve presses the one that counts once", did == ["Allow once"], all)
+
+    card.code = ["git status"]
+    try show(card)
+    try await settle(8) { now?.details.contains("git status") == true }
+    let old = now
+    screen.only[.claude] = process.processIdentifier
+    card.code = ["rm -rf garden"]
+    try show(card)
+    try await settle(4) { shows("Allow once") }
+    try await Task.sleep(for: .milliseconds(300))
+    if let old { check("another question in its place isn’t answered", await screen.answer(old.id, true) != nil && did.isEmpty, all) } else { check("the third question is shown", false) }
+
+    may = false
+    try await settle(6) { now == nil }
+    check("a phone that may not press isn’t told", now == nil)
+    may = true
+    try from("https://example.com")
+    try show(card)
+    try await Task.sleep(for: .seconds(4))
+    check("a page from another site isn’t Claude", shows("Allow once") && now == nil, now?.title ?? "")
+
+    try await pop("camera")
+    try await settle(8) { now?.asker == "macOS" }
+    check("macOS’s pop-up is shown", now?.asker == "macOS" && now?.title.contains("camera") == true, now?.title ?? "nothing")
+    if let now { check("its Approve", await screen.answer(now.id, true) == nil) }
+    try await settle(6) { ended == "Allowed" }
+    check("its Approve presses Allow", ended == "Allowed", ended)
+    try await pop("files-Harbor")
+    try await settle(8) { now?.title.contains("Harbor") == true }
+    if let now { check("its Deny", await screen.answer(now.id, false) == nil) }
+    try await settle(6) { ended == "Refused" }
+    check("its Deny presses Don’t Allow", ended == "Refused", ended)
+    told = []
+    try await pop("password")
+    try await Task.sleep(for: .seconds(4))
+    check("a password window isn’t shown", now == nil && ended == "Asking password", ended)
+    screen.stop()
+    let count = told.count
+    try await pop("camera")
+    try await Task.sleep(for: .seconds(3))
+    check("nothing is told after the screen is closed", told.count == count)
+  }
+  /// The note in which the person ticks what Swoop may do, from the tick to the pop-up.
+  private func controls(_ asks: URL) async throws {
+    let place = folder.appendingPathComponent(Controls.name + ".md"), suite = "local.swoop.fixture.controls"
+    let kept = UserDefaults(suiteName: suite)!
+    defer {
+      kept.removePersistentDomain(forName: suite)
+      NSRunningApplication.runningApplications(withBundleIdentifier: "local.swoop.fixture.asks").forEach { $0.terminate() }
+    }
+    kept.removePersistentDomain(forName: suite)
+    Access.use(.full)
+    var access = Access.full, says = true, isFree = true, shown = [Controls]()
+    let note = ControlsNote(
+      place, preferences: kept, access: { access },
+      use: {
+        access = $0
+        Access.use($0)
+      }, onPops: { [overseer] in if overseer.grants != $0 { overseer.grants = $0 } }, canAsk: { isFree },
+      agrees: { more, _ in
+        shown.append(more)
+        return says
+      })
+    overseer.onFlood = { note.dropPops() }
+    func text() -> String { (try? String(contentsOf: place, encoding: .utf8)) ?? "" }
+    func tick(_ line: String, _ on: Bool = true) throws {
+      try text().replacingOccurrences(of: on ? "- [ ] " + line : "- [x] " + line, with: on ? "- [x] " + line : "- [ ] " + line).write(to: place, atomically: true, encoding: .utf8)
+    }
+    func pop(_ kind: String) async throws {
+      let setup = NSWorkspace.OpenConfiguration()
+      setup.activates = false
+      _ = try await NSWorkspace.shared.open([URL(string: "swoopfixture://ask?page=quiet-" + kind)!], withApplicationAt: asks, configuration: setup)
+      try await Task.sleep(for: .seconds(1))
+    }
+    var ended: String {
+      guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "local.swoop.fixture.asks").first else { return "not running" }
+      return (AXUIElementCreateApplication(app.processIdentifier).attr("AXWindows") as? [AXUIElement])?.first?.text("AXTitle") ?? "no window"
+    }
+    note.start()
+    defer { note.stop() }
+    check("the note is made, with what is on and no pop-ups", text() == Controls(access: .full, pops: .init()).note && shown.isEmpty)
+    try await pop("camera")
+    try await settle(12) { ended == "Asking camera" }
+    try await Task.sleep(for: .seconds(4))
+    check("the camera is left alone without a tick", ended == "Asking camera", ended)
+    isFree = false
+    try tick("Use the camera")
+    try await Task.sleep(for: .seconds(6))
+    check("a tick waits while nobody can be asked", shown.isEmpty && ended == "Asking camera", ended)
+    (isFree, says) = (true, false)
+    try await settle(8) { !shown.isEmpty }
+    try await Task.sleep(for: .seconds(3))
+    check("a no takes the tick out again", shown == [Controls(access: [], pops: .init([.camera]))] && text().contains("- [ ] Use the camera") && ended == "Asking camera", ended + " \(shown.count)")
+    says = true
+    try tick("Use the camera")
+    try await settle(16) { ended == "Allowed" }
+    check("a yes presses Allow on the camera", ended == "Allowed" && shown.count == 2, ended)
+    for (kind, what) in [("files-Harbor", "what isn’t ticked is left alone"), ("password", "a password window is left alone"), ("camera-Claude", "Claude’s own pop-up is left alone")] {
+      try await pop(kind)
+      try await Task.sleep(for: .seconds(5))
+      check(what, ended == "Asking " + kind, ended)
+    }
+    overseer.after = 6
+    Visitor.set(true)
+    try await pop("camera")
+    try await Task.sleep(for: .seconds(5))
+    check("left alone while Claude or ChatGPT has Swoop do something", ended == "Asking camera", ended)
+    Visitor.set(false)
+    // Longer than it remembers an ordinary question, and than the time after a visit.
+    try await Task.sleep(for: .seconds(9))
+    check("and that pop-up stays with the person", ended == "Asking camera", ended)
+    Visitor.set(true)
+    Visitor.set(false)
+    try await pop("camera-Meadowlark")
+    try await Task.sleep(for: .seconds(5))
+    check("so does one that comes up right after", ended == "Asking camera-Meadowlark", ended)
+    try text().appending("\n- [x] Press Allow in Claude\n").write(to: place, atomically: true, encoding: .utf8)
+    try await Task.sleep(for: .seconds(5))
+    check("a line about Claude does nothing", shown.count == 2 && note.now == Controls(access: .full, pops: .init([.camera])))
+    access = Access.full.subtracting(.secrets)
+    Access.use(access)
+    try await settle(6) { text().contains("- [ ] Read passwords on screen") }
+    try await pop("camera-Harbor")
+    try await Task.sleep(for: .seconds(5))
+    check("a switch turned off in the settings shows in the note, and the pop-ups stop", text().contains("- [ ] Read passwords on screen") && text().contains("Press Allow in Claude") && ended == "Asking camera-Harbor", ended)
+    access = .full
+    Access.use(access)
+    try await settle(6) { text().contains("- [x] Read passwords on screen") }
+    try tick("Use the camera", false)
+    try await settle(6) { overseer.grants.isEmpty }
+    try tick("Open any file or program", false)
+    try await settle(6) { access != .full }
+    check("unticking works at once and asks nothing", note.pops.isEmpty && access == Access.full.subtracting(.anyFile) && shown.count == 2)
+    (access, says) = (.full, true)
+    Access.use(access)
+    try await settle(6) { text().contains("- [x] Open any file or program") }
+    try tick("Use the camera")
+    try await settle(8) { !overseer.grants.isEmpty }
+    try FileManager.default.removeItem(at: place)
+    try await settle(12) { overseer.grants.isEmpty }
+    check("without the note the pop-ups are off, and it stays away", note.pops.isEmpty && access == .full && text().isEmpty)
   }
   /// A Claude Code chat that waits. The files look like Claude's own.
   private func claude() async throws {

@@ -88,7 +88,7 @@ extension PhoneLink {
     guard guest.cast?.display != nil, let key = Key(name), let code = Desktop.code(key), mayTouch(guest) else { return }
     after(guest) { await Self.strike(code, Desktop.flags(key)) }
   }
-  private func mayTouch(_ guest: Guest) -> Bool {
+  func mayTouch(_ guest: Guest) -> Bool {
     let why =
       !presses ? "Pressing and typing are off on your Mac. Turn them on in Swoop’s settings there."
       : AppDelegate.locked ? "Your Mac is locked. Unlock it first."
@@ -96,7 +96,7 @@ extension PhoneLink {
     if let why { guest.send(.unpressed(why)) }
     return why == nil
   }
-  private func after(_ guest: Guest, _ act: @escaping @MainActor () async -> Void) {
+  func after(_ guest: Guest, _ act: @escaping @MainActor () async -> Void) {
     wake()
     inTurn(guest, act)
   }

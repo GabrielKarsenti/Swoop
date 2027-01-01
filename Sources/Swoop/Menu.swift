@@ -301,19 +301,25 @@ extension AppDelegate {
   func setAccess(_ new: Access, asks: Bool? = nil) -> Bool {
     let more = new.subtracting(session.reach)
     guard more.isEmpty || agrees(to: more, full: new == .full) else { return false }
+    use(new, asks: asks)
+    // So the note says the same at once.
+    controls?.look()
+    return true
+  }
+  func use(_ new: Access, asks: Bool?) {
     if let asks { session.autoApprove = !asks }
     session.reach = new
     updateSetupReport(force: true)
-    return true
   }
   /// Say what each new switch exposes before turning it on.
-  private func agrees(to more: Access, full: Bool) -> Bool {
+  func agrees(to more: Access, full: Bool, pops: Controls.Pops = .init()) -> Bool {
     let options = Access.switches.filter { more.contains($0.access) }
+    let risks = options.map(\.risk) + pops.risks + (pops.isEmpty || full ? [] : ["The Mac pop-ups only work with all six switches on, so nothing happens there yet."])
     let alert = NSAlert()
     alert.alertStyle = .warning
-    alert.messageText = full ? "Give Swoop full access?" : "Turn on “" + (options.first?.title ?? "") + "”?"
-    alert.informativeText = options.map { (options.count > 1 ? "• " : "") + $0.risk }.joined(separator: "\n")
-      + "\n\nYou can turn this off here at any time."
+    alert.messageText = options.isEmpty ? "Let Swoop press Allow on your Mac’s pop-ups?" : full ? "Give Swoop full access?" : "Turn on “" + (options.first?.title ?? "") + "”?"
+    alert.informativeText = risks.map { (risks.count > 1 ? "• " : "") + $0 }.joined(separator: "\n")
+      + "\n\nYou can turn this off " + (pops.isEmpty ? "here" : "in your note “" + Controls.name + "”") + " at any time."
     alert.addButton(withTitle: "Cancel")
     alert.addButton(withTitle: "Turn On")
     NSApp.activate(ignoringOtherApps: true)

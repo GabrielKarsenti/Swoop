@@ -161,6 +161,7 @@ public enum ActionPolicy {
   /// for the administrator password.
   private static let asking = [
     "com.apple.usernotificationcenter", "com.apple.coreservices.uiagent", "com.apple.securityagent", "com.apple.localauthentication.uiagent",
+    "com.apple.corelocationagent",
   ]
   public static func asks(_ bundle: String) -> Bool { asking.contains(bundle.lowercased()) }
   /// Apps that hold passwords. Swoop works in them only when the user turned that on.

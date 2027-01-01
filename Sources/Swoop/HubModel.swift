@@ -133,6 +133,7 @@ final class HubModel {
   }
   /// Once the slider is let go, how loud that is.
   func hearLoudness() { app?.session.chime() }
+  func openControls() { app?.openControls() }
   var opener = ShortcutFilter.Opener.rightCommand {
     didSet { if let app, opener != app.opener { app.opener = opener } }
   }

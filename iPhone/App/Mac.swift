@@ -350,8 +350,8 @@ final class Mac {
     case .ended(let why):
       if !why.isEmpty { notice = why }
       closeVoice()
-    // Presses go with the picture.
-    case .unpressed, .holding: break
+    // Presses and the questions on the screen go with the picture.
+    case .unpressed, .holding, .asks: break
     case .trouble(let text):
       notice = text
       // It said why it can't sleep.
@@ -772,6 +772,12 @@ final class Mac {
         question = Question(id: UUID(), title: "Send this message?", details: "Running ten minutes late, sorry!", place: "Messages, to Sam", yes: "Send")
         (isBusy, doing, line) = (true, .asking, "Waiting for your answer")
       case "screen": (turns, takesPasswords, takesKeys, takesFingers) = ([day], true, true, true); screen.pretend()
+      case "screenask", "screenaskmac":
+        (turns, takesPasswords, takesKeys, takesFingers) = ([day], true, true, true)
+        screen.pretend(
+          look == "screenaskmac"
+            ? ScreenAsk(asker: "macOS", title: "“Meadow” would like to access the camera.", details: "To show you the garden while you are away.")
+            : ScreenAsk(asker: "Claude", title: "Allow Claude to run this command?", details: "cd ~/Garden\nnpm run build -- --watch=false\nopen build/index.html", note: "Part of it is folded away on your Mac."))
       case "screentalk":
         (turns, voice, takesPasswords, takesKeys, takesFingers) = ([day], .listening, true, true, true)
         screen.pretend()

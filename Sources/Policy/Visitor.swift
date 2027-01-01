@@ -12,8 +12,16 @@ public enum Visitor {
   /// Tests set this for themselves only.
   @TaskLocal static var trial = false
   private static let here = OSAllocatedUnfairLock(initialState: false)
+  private static let end = OSAllocatedUnfairLock(initialState: -Double.infinity)
   public static var isHere: Bool { !aside && (trial || here.withLock { $0 }) }
-  public static func set(_ on: Bool) { here.withLock { $0 = on } }
+  public static func set(_ on: Bool) {
+    let was = here.withLock { let was = $0; $0 = on; return was }
+    if was, !on { end.withLock { $0 = ProcessInfo.processInfo.systemUptime } }
+  }
+  /// Its request runs, or ended only just now. What it started can still bring up a window of macOS.
+  public static func isNear(within seconds: Double) -> Bool {
+    isHere || ProcessInfo.processInfo.systemUptime - end.withLock { $0 } < seconds
+  }
   @TaskLocal static var trialTrust = false
   private static let trust = OSAllocatedUnfairLock(initialState: false)
   /// The user gave other apps the same access as themselves.

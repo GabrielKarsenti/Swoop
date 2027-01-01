@@ -9,6 +9,8 @@ final class Mind {
   private(set) var vault = Vault(notes: [])
   private var files = [String: (date: Date, text: String)]()
   private let learned: URL
+  /// Where the person ticks what Swoop may do.
+  var controls: URL { learned.deletingLastPathComponent().appendingPathComponent(Controls.name + ".md") }
   private var checked = 0.0
   private let preferences: UserDefaults
 

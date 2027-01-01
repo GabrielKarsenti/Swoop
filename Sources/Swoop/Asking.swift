@@ -49,6 +49,24 @@ enum Asking {
     }
     return (found, sight)
   }
+  /// Questions in Claude's own page, for the person to answer on their phone. Swoop never answers one of these itself, and
+  /// only `ScreenAsks` looks for them.
+  static func claude(_ bundle: String, only: pid_t? = nil) -> [Found] {
+    guard AXIsProcessTrusted() else { return [] }
+    return NSRunningApplication.runningApplications(withBundleIdentifier: bundle).filter { only == nil || only == $0.processIdentifier }.flatMap { app -> [Found] in
+      guard let target = Target(app) else { return [] }
+      target.wake()
+      let main = target.app
+      AXUIElementSetMessagingTimeout(main, 0.5)
+      return windows(of: main).prefix(6).flatMap { window -> [Found] in
+        // The app's own frame is around it, and the page in it comes from its site.
+        guard let page = page(in: window, from: "claude.ai") else { return [] }
+        refresh(page)
+        // It doesn't always end in a question mark. The person reads it themself.
+        return questions(in: page) { !$0.words.allSatisfy(\.isWhitespace) }
+      }
+    }
+  }
   /// The window server knows the windows of all Spaces, but not what is in them.
   private static func hasWindow(_ pid: pid_t) -> Bool {
     (CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).contains { info in
@@ -79,17 +97,19 @@ enum Asking {
     }
     return all
   }
-  /// The app's own page. A website it shows has an address that starts with http.
-  private static func page(in window: AXUIElement) -> AXUIElement? {
+  /// The app's own page, or with a host the page from there. Nothing inside another website counts.
+  private static func page(in window: AXUIElement, from host: String? = nil) -> AXUIElement? {
     var queue = [window]
     var pos = 0
     while pos < queue.count, pos < 80 {
       let node = queue[pos]
       pos += 1
       if node.text("AXRole") == "AXWebArea" {
-        let scheme = (node.attr("AXURL") as? URL)?.scheme?.lowercased() ?? ""
-        if ["http", "https", "data", "blob"].contains(scheme) { continue }
-        return node
+        let url = node.attr("AXURL") as? URL
+        // A website an app shows has an address that starts with http.
+        let isSite = ["http", "https", "data", "blob"].contains(url?.scheme?.lowercased() ?? "")
+        if let host { if url?.scheme == "https", url?.host() == host { return node } } else if !isSite { return node }
+        if isSite { continue }
       }
       queue += (node.attr("AXChildren") as? [AXUIElement] ?? []).prefix(20)
     }
@@ -130,11 +150,11 @@ enum Asking {
       }
     }
   }
-  private static func questions(in page: AXUIElement) -> [Found] {
+  private static func questions(in page: AXUIElement, where asks: (Approval.Question) -> Bool = Approval.asks) -> [Found] {
     var taken = [AXUIElement]()
     var found = [Found]()
     for button in buttons(in: page) where Approval.offers(button.label) && !taken.contains(where: { CFEqual($0, button) }) {
-      guard let box = box(around: button, in: page) else { continue }
+      guard let box = box(around: button, in: page, where: asks) else { continue }
       taken += box.buttons
       found.append(box)
     }
@@ -180,7 +200,7 @@ enum Asking {
     return false
   }
   /// The smallest part of the page with this yes, a no, and words that say what it is about.
-  private static func box(around button: AXUIElement, in page: AXUIElement) -> Found? {
+  private static func box(around button: AXUIElement, in page: AXUIElement, where asks: (Approval.Question) -> Bool) -> Found? {
     guard isOwn(button, of: page) else { return nil }
     var node = button
     for _ in 0..<12 {
@@ -188,7 +208,7 @@ enum Asking {
       node = parent
       guard let all = read(node) else { return nil }
       guard all.question.buttons.contains(where: Approval.isNo) else { continue }
-      guard Approval.asks(all.question) else { continue }
+      guard asks(all.question) else { continue }
       // Words around it with no buttons of their own belong to it too, such as the command.
       var whole = all
       for _ in 0..<3 {
@@ -245,13 +265,15 @@ enum Asking {
   // MARK: macOS
 
   static let asker = "com.apple.usernotificationcenter"
+  /// This one asks whether an app may know where the Mac is.
+  private static let locator = "com.apple.corelocationagent"
   /// macOS's own pop-ups that are open now.
   static func mac(_ bundle: String = Asking.asker) -> [Found] {
     guard AXIsProcessTrusted() else { return [] }
     let shown = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { $0[kCGWindowOwnerPID as String] as? pid_t }
     return Set(shown).flatMap { pid -> [Found] in
       // The admin password window and the like aren't read at all.
-      guard let target = Target(NSRunningApplication(processIdentifier: pid)), target.bundle.lowercased() == bundle, target.asks || bundle != asker else { return [] }
+      guard let target = Target(NSRunningApplication(processIdentifier: pid)), target.bundle.lowercased() == bundle || bundle == asker && target.bundle.lowercased() == locator, target.asks || bundle != asker else { return [] }
       return (target.app.attr("AXWindows") as? [AXUIElement] ?? []).prefix(6).compactMap(read)
     }
   }

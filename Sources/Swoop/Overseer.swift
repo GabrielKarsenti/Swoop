@@ -6,7 +6,8 @@ import Policy
 /// the one-time yes on harmless questions. It has nothing to do with the request Swoop works on, so both
 /// go on at the same time, and it is all still there after a restart.
 ///
-/// Claude's own questions are never answered here. They are the person's check on Claude.
+/// Claude's own questions are never answered here. They are the person's check on Claude. Their controls note has no
+/// line for that either.
 @MainActor
 @Observable
 final class Overseer {
@@ -56,6 +57,14 @@ final class Overseer {
   /// What they were told about last.
   @ObservationIgnored private var latest: String?
   @ObservationIgnored private var beats = 0
+  /// The pop-ups of macOS that get a yes for any app, from the person's controls note. It goes with full access.
+  @ObservationIgnored var grants = Controls.Pops() { didSet { if grants != oldValue { start() } } }
+  /// There were too many pop-ups, so those ticks go off again.
+  @ObservationIgnored var onFlood: () -> Void = {}
+  /// Pop-ups that came while Claude or ChatGPT had Swoop do something. Those stay with the person.
+  @ObservationIgnored private var visited = [String: Double]()
+  /// So long after it, a new pop-up can still be because of it.
+  @ObservationIgnored var after = 20.0
   static let limit = 40
 
   init(_ file: URL?, starts: [Standing] = []) {
@@ -168,7 +177,7 @@ final class Overseer {
   // MARK: Looking
 
   func start() {
-    let works = !tasks.isEmpty && !isPaused
+    let works = (!tasks.isEmpty || !grants.kinds.isEmpty) && !isPaused
     if !works {
       loop?.cancel()
       loop = nil
@@ -204,7 +213,7 @@ final class Overseer {
       blind = new == .covered ? blind ?? now : nil
       if let blind, now - blind > 12 { open["chatgpt/window"] = "I can’t see ChatGPT’s window while it’s covered. Open it once, and I’ll keep watching it from then on." }
     }
-    if tells(.mac) || apps(.mac) != nil, !isLocked() {
+    if tells(.mac) || apps(.mac) != nil || !grants.kinds.isEmpty, !isLocked() {
       let bundle = mac
       let found = await Task.detached(priority: .utility) { Asking.mac(bundle) }.value
       guard !Task.isCancelled, !isPaused else { return }
@@ -213,7 +222,12 @@ final class Overseer {
     guard !Task.isCancelled else { return }
     // Whatever was answered or closed may be asked again later, and is new then.
     let now = ProcessInfo.processInfo.systemUptime
-    for key in Array(seen.keys) where open[key] == nil && now - (seen[key]?.since ?? 0) > 6 { seen[key] = nil }
+    for key in Array(seen.keys) where open[key] == nil && now - (seen[key]?.since ?? 0) > 6 {
+      seen[key] = nil
+    }
+    // A pop-up that came up because of Claude or ChatGPT stays with the person for as long as it is there, also when
+    // one look misses it.
+    for (key, last) in visited where now - last > 30 { visited[key] = nil }
     for (key, story) in open { tell(key, story) }
     if needs != open {
       needs = open
@@ -261,10 +275,13 @@ final class Overseer {
     let entry = seen[key] ?? (now, false, 0)
     seen[key] = entry
     let plain = asker.title + " asks: “" + topic + "”."
-    guard let allowed = apps(asker) else { return plain }
+    let wide = asker == .mac ? granted(found.question, key) : nil
+    guard let allowed = apps(asker) ?? (wide == nil ? nil : []) else { return asker != .mac || tells(.mac) ? plain : nil }
     let button: Int?
     var why: String?
-    if asker == .mac {
+    if let wide {
+      button = wide.button
+    } else if asker == .mac {
       let pop = Approval.pop(found.question)
       func isPicked(_ name: String) -> Bool { !AppDelegate.isOffLimits(name) && Standing.picks(allowed, name) }
       // To control another app, both of them have to be picked.
@@ -291,7 +308,15 @@ final class Overseer {
     pressed[asker]?.removeAll { now - $0 > 600 }
     guard pressed[asker, default: []].count < Self.limit else {
       // It counts from the start when they want it to go on.
-      (pressed[asker], stopped[asker]) = ([], allowed)
+      pressed[asker] = []
+      if apps(asker) != nil { stopped[asker] = allowed }
+      if wide != nil {
+        grants = .init()
+        onFlood()
+        note(.left, "Stopped saying yes to macOS’s pop-ups", "There were \(Self.limit) in ten minutes.")
+        onNews("There were \(Self.limit) pop-ups from macOS in ten minutes, so I stopped saying yes to them and unticked them in " + Controls.name + ".")
+        return tells(.mac) ? plain : nil
+      }
       tasks.removeAll { if case .approve(asker, _) = $0.job { true } else { false } }
       note(.left, "Stopped approving for " + asker.title, "It asked \(Self.limit) times in ten minutes.")
       onNews(asker.title + " asked \(Self.limit) times in ten minutes, so I stopped approving. Say “keep approving what " + asker.title + " asks” when I should go on.")
@@ -302,8 +327,17 @@ final class Overseer {
     pressed[asker, default: []].append(now)
     if entry.presses == 0 {
       did { if case .approve(asker, _) = $0 { true } else { false } }
-      note(.approved, "Approved for " + (asker == .mac ? Approval.pop(found.question).map { $0.app + ": " + $0.kind.title } ?? "macOS" : asker.title), asker == .mac ? "" : Approval.gist(found.question))
+      note(.approved, "Approved for " + (asker == .mac ? (wide?.pop ?? Approval.pop(found.question)).map { $0.app + ": " + $0.kind.title } ?? "macOS" : asker.title), asker == .mac ? "" : Approval.gist(found.question))
     }
     return nil
+  }
+  /// What the person's controls note says yes to, for any app. Never while Claude or ChatGPT has Swoop do something,
+  /// trusted or not, so neither can get an app its rights this way.
+  private func granted(_ question: Approval.Question, _ key: String) -> (pop: Approval.Pop, button: Int)? {
+    if visited[key] != nil || Visitor.isNear(within: after) { visited[key] = ProcessInfo.processInfo.systemUptime }
+    guard FullAccess.isOn, visited[key] == nil, let pop = Approval.wide(question), grants.kinds.contains(pop.kind),
+      !AppDelegate.isOffLimits(pop.app), pop.target.map(AppDelegate.isOffLimits) != true, let button = Approval.yes(toWide: question, always: grants.always)
+    else { return nil }
+    return (pop, button)
   }
 }

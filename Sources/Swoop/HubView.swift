@@ -503,6 +503,12 @@ private struct SettingsPage: View {
           Text("How much Swoop does without asking")
           Text("Careful asks before each step. Standard asks before steps that are hard to undo.")
         }
+        LabeledContent {
+          Button("Open Note…") { model.openControls() }
+        } label: {
+          Text(Controls.name)
+          Text("Your note in Obsidian. Tick what Swoop may do, and which of your Mac’s pop-ups it presses Allow on.")
+        }
         Picker("Type to Swoop with", selection: $model.opener) {
           ForEach(ShortcutFilter.Opener.allCases, id: \.self) { Text($0.title).tag($0) }
         }

@@ -13,12 +13,14 @@ final class ScreenFeed {
   private(set) var size = CGSize(width: 16, height: 10)
   /// Counts the presses. The Mac's cursor may be somewhere else after each one.
   private(set) var moves = 0
+  /// What waits for a yes on that screen.
+  private(set) var ask: ScreenAsk?
   @ObservationIgnored let canvas = ScreenCanvas()
   #if DEBUG && targetEnvironment(simulator)
     /// The controls over a gray Mac, to look at without one.
-    func pretend() {
+    func pretend(_ ask: ScreenAsk? = nil) {
       canvas.backgroundColor = .darkGray
-      phase = .live
+      (phase, self.ask) = (.live, ask)
     }
   #endif
   @ObservationIgnored private var job: Task<Void, Never>?
@@ -58,7 +60,7 @@ final class ScreenFeed {
   func stop() {
     job?.cancel()
     job = nil
-    phase = .off
+    (phase, ask) = (.off, nil)
     keys = []
     canvas.clear()
   }
@@ -91,12 +93,20 @@ final class ScreenFeed {
   func key(_ name: String) {
     if phase == .live { wire?.send(.key(name)) }
   }
+  /// Their own finger on Approve or Deny.
+  func decide(_ ask: ScreenAsk, _ yes: Bool) {
+    guard phase == .live, self.ask == ask else { return }
+    wire?.send(.decide(ask.id, yes))
+    self.ask = nil
+  }
+  /// Out of the way without an answer, until something else waits.
+  func putAway(_ ask: ScreenAsk) { if self.ask == ask { self.ask = nil } }
   private func watch(_ pairing: Pairing, _ device: Device, _ display: UInt32?, onLive: () -> Void) async throws {
     let (wire, _) = try await Wire.connect(pairing, .screen, as: device)
     self.wire = wire
     defer {
       wire.close()
-      if self.wire === wire { self.wire = nil }
+      if self.wire === wire { (self.wire, ask) = (nil, nil) }
     }
     let painter = Painter(canvas.renderer) { wire.send(.redraw) }
     // Sharp enough to zoom in, and lighter where data costs money.
@@ -130,6 +140,8 @@ final class ScreenFeed {
           throw Trouble(text)
         } else if case .unpressed(let why) = packet.fromMac {
           onNotice(why)
+        } else if case .asks(let new) = packet.fromMac {
+          ask = new
         } else if packet.fromMac == .holding {
           onHolding()
         }

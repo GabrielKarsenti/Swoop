@@ -86,6 +86,13 @@ struct Stage: View {
           QuestionCard(question: question) { mac.answer(question, $0) }.frame(maxWidth: 330)
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.trailing, isSideways ? 54 : 0)
+        } else if let ask = mac.screen.ask, isLive, !isTyping, !mac.isListening {
+          // In the same place, within reach of a thumb.
+          ScreenAskCard(ask: ask, isFlat: isSideways, hide: { mac.screen.putAway(ask) }) { mac.screen.decide(ask, $0) }.id(ask.id).frame(maxWidth: 380)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.trailing, isSideways ? 54 : 0)
+            // Above the buttons at the bottom.
+            .padding(.bottom, !isSideways && !isKeying && showsControls ? 72 : 0)
         } else if isTyping {
           HStack(alignment: .bottom, spacing: 10) {
             RoundToggle(title: "Close", symbol: "xmark", isOn: false) { isTyping = false }
@@ -107,6 +114,8 @@ struct Stage: View {
       .padding(isKeying ? 10 : 20)
     }
     .animation(.smooth(duration: 0.3), value: mac.password?.id)
+    .animation(.smooth(duration: 0.3), value: mac.screen.ask)
+    .sensoryFeedback(.warning, trigger: mac.screen.ask?.id) { $1 != nil && !mac.isListening }
     .task(id: Rest(isShown: showsControls, stays: stays, steps: zoom.steps)) {
       guard showsControls, !stays else { return }
       try? await Task.sleep(for: .seconds(4))

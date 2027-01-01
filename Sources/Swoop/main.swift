@@ -68,6 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let plans = Plans()
   private(set) lazy var noctal = Noctal(plans)
   private(set) lazy var chats = ChatBook.usual
+  /// The note in which the person ticks what Swoop may do. None in a copy that only runs checks.
+  var controls: ControlsNote?
   /// What goes on by itself next to everything else.
   private(set) lazy var overseer = Overseer(
     Self.isTrial ? nil : Self.own.appendingPathComponent("standing.json"),
@@ -793,6 +795,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     overseer.isUnseen = { !Self.isSeen }
     overseer.onNews = { [weak self] text in self?.tell(text) }
     overseer.start()
+    followControls()
   }
   @discardableResult
   func openDesk(in folder: URL = Worker.root) -> Desk {
@@ -930,6 +933,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     mark(false)
     closing = true
     overseer.stop()
+    controls?.stop()
     phone?.endCall(nil)
     phone?.shut()
     desk?.shut()

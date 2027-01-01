@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Check what Swoop approves and what it leaves alone, with stand-ins for ChatGPT, macOS and Claude.
-#   Tools/lab/standing NEW-FOLDER [cards] [chrome] [covered] [hidden] [long] [apps] [mac] [claude] [real]
-# The parts run at the same time. Nothing real is answered. The test copy has the same signature as Swoop, so
+#   Tools/lab/standing NEW-FOLDER [cards] [chrome] [covered] [hidden] [long] [apps] [mac] [controls] [phone] [claude] [real]
+# The parts run at the same time, but “controls” and “phone” after the ones before them. Nothing real is answered. The test copy has the same signature as Swoop, so
 # it may look at windows too. “long” takes seven minutes. It uses the last debug build, and needs a folder that doesn't exist yet.
 # The last line says which parts didn't pass, also one that never finished. Then it ends with 1.
 set -euo pipefail
@@ -9,7 +9,7 @@ cd "${0:A:h:h:h}"
 folder="${1:?a new folder for the results}"
 shift
 parts=("$@")
-(( $# )) || parts=(cards apps mac claude)
+(( $# )) || parts=(cards apps mac controls phone claude)
 mkdir "$folder"
 folder="${folder:A}"
 identity=-
@@ -33,6 +33,8 @@ cp Resources/Swoop.icns "$app/Contents/Resources/"
 codesign --force --sign "$identity" "$app" 2>/dev/null
 for part in $parts; do
   mkdir "$folder/$part"
+  # They have the same stand-in for macOS, so one waits for the other.
+  [[ $part == controls || $part == phone ]] && wait
   open -n -g -W "$app" --args --check-standing "$part" "$folder/$part" "$folder/Asker.app" "$folder/Asks.app" &
 done
 wait

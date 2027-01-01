@@ -29,7 +29,7 @@ public enum Approval {
     let text = plain(label)
     return no.contains(text) || text.hasPrefix("no and tell") || text.hasPrefix("no tell")
   }
-  private static func hides(_ label: String) -> Bool {
+  static func hides(_ label: String) -> Bool {
     plain(label) != "learn more" && plain(label).range(of: #"^(?:show|view|see|expand|read)\b(?!.*\bless\b)|\bmore\b|\bdetails?\b|\bfull (?:command|text|diff)\b|\blines?$"#, options: .regularExpression) != nil
       || label.trimmingCharacters(in: .whitespaces).range(of: #"^(?:…|\.{3}|\+ ?\d+)$"#, options: .regularExpression) != nil
   }
@@ -46,8 +46,8 @@ public enum Approval {
     let all = question.words
     return all.contains("?") && all.count > 7 || question.text.count > 1 && labels.contains(flat(question.text[0]))
   }
-  private static let labels: Set<String> = ["Terminal", "Ask permission", "Edit files", "Internet access", "Permissions"]
-  private static func flat(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+  static let labels: Set<String> = ["Terminal", "Ask permission", "Edit files", "Internet access", "Permissions"]
+  static func flat(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
   /// Why the person decides this themself. Nil only when it is known to be harmless.
   public static func risk(_ question: Question) -> String? {
@@ -129,6 +129,8 @@ public enum Approval {
   /// What macOS asks for an app.
   public enum Kind: String, Codable, CaseIterable, Sendable {
     case files, network, control, data, notifications
+    // Only for somebody who ticked them in their controls note.
+    case camera, microphone, screen, photos, contacts, calendar, location, apps, other
     public var title: String {
       switch self {
       case .files: return "open files in your folders"
@@ -136,6 +138,15 @@ public enum Approval {
       case .control: return "control another app"
       case .data: return "read data from other apps"
       case .notifications: return "send you notifications"
+      case .camera: return "use the camera"
+      case .microphone: return "use the microphone"
+      case .screen: return "record the screen and the Mac’s sound"
+      case .photos: return "see your photos"
+      case .contacts: return "see your contacts"
+      case .calendar: return "see your calendar and reminders"
+      case .location: return "know where you are"
+      case .apps: return "change or delete other apps"
+      case .other: return "use Bluetooth, speech recognition, Apple Music, motion, Focus and Home"
       }
     }
   }
@@ -198,6 +209,53 @@ public enum Approval {
     guard found.count == 1, question.buttons.contains(where: { ["don t allow", "dont allow"].contains(plain($0)) }) else { return nil }
     return found[0]
   }
+  /// The same for somebody who ticked the kind in their controls note, for any app. It goes by the words macOS itself
+  /// uses, so what it doesn't know stays with the person: the administrator password, passkeys and downloaded apps.
+  public static func wide(_ question: Question) -> Pop? {
+    let text = question.words.replacingOccurrences(of: "”", with: "\"").replacingOccurrences(of: "“", with: "\"").replacingOccurrences(of: "’", with: "'")
+    // What comes after the first line is what the maker of the app wrote.
+    let line = text.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+    let app = #""[^"]{1,80}""#
+    for (kind, wish) in wishes {
+      let wish = wish.replacingOccurrences(of: "APP", with: app)
+      // It has to be the whole line, or an app could put other words into its own name.
+      let shape = "^(?:(?:allow " + app + " to|" + app + " (?:would like|wants)(?: access)? to) (?:" + wish + ")|allow " + app + " (?:" + (upgrades[kind] ?? "(?!)") + "))[.?]?$"
+      guard line.range(of: shape, options: [.regularExpression, .caseInsensitive]) != nil else { continue }
+      var names = [String]()
+      for found in line.matches(of: #/"([^"]{1,80})"/#) where !names.contains(String(found.1)) { names.append(String(found.1)) }
+      guard let first = names.first, names.count <= 2, !names.contains(where: isClosed) else { return nil }
+      if kind == .control, names.count != 2 { return nil }
+      return Pop(app: first, kind: kind, target: names.count == 2 ? names[1] : nil)
+    }
+    return nil
+  }
+  /// macOS's own words, from its list of these questions in macOS 27, and the older ones.
+  private static let wishes: [(Kind, String)] = [
+    (.files, "access (?:files in your (?:documents|desktop|downloads) folder|files on a (?:network|removable) volume|files managed by APP|a file used in software development|files on connected cameras and in storage|and write to your external storage device)"),
+    (.network, "find (?:and connect to )?devices on (?:your )?local networks?"),
+    (.control, #"control APP(?:\. allowing control will provide access to documents and data in APP, and to perform actions within that app)?"#),
+    (.data, "access (?:data from other apps|your APP data)"),
+    (.notifications, "send you notifications"),
+    (.camera, "access (?:the|your) camera"),
+    (.microphone, "access (?:the|your) microphone"),
+    (.screen, "capture the contents of the system display|record your system audio|record this computer's screen(?: and audio)?"),
+    (.photos, "access your (?:photo library|photos)|add photos and videos to your photo library"),
+    (.contacts, "access (?:your contacts|(?:all|basic) information for your contacts)"),
+    (.calendar, "access your (?:calendars?|reminders)|add events to your calendar"),
+    (.location, "use your (?:current )?location"),
+    (.apps, "modify apps on your mac"),
+    (.other, "use bluetooth|access what is said using speech recognition|access your music, video activity, and media library in apple music|access your motion and fitness activity|share that you have notifications silenced when using focus|access your home data"),
+  ]
+  private static let upgrades: [Kind: String] = [.photos: "full access to your photo library", .calendar: "full access to your calendar"]
+  /// The yes for one of those. “Always Allow” only when the person ticked that.
+  public static func yes(toWide question: Question, always: Bool) -> Int? {
+    let labels = question.buttons.map(plain)
+    guard labels.contains(where: { ["don t allow", "dont allow"].contains($0) }) else { return nil }
+    let once = ["allow", "ok", "allow once", "allow while using app", "allow full access", "allow all photos"]
+    let order = always ? ["always allow", "allow full access", "allow all photos", "allow while using app", "allow", "ok", "allow once"] : once
+    guard let label = order.first(where: labels.contains) else { return nil }
+    return labels.filter { $0 == label }.count == 1 ? labels.firstIndex(of: label) : nil
+  }
   /// One line for the list of what happened. Long commands are cut, and anything like a secret is left out.
   public static func gist(_ question: Question) -> String {
     let lines = said(question)
@@ -217,8 +275,8 @@ public enum Approval {
     if let mark = text.firstIndex(of: "?") { text = String(text[...mark]) }
     return bare(text)
   }
-  private static func said(_ question: Question) -> [String] { question.text.map(flat).filter { !$0.isEmpty && !labels.contains($0) } }
-  private static func opens(_ line: String) -> Bool { line.hasPrefix("Allow ") || (line + " ").hasPrefix("Do you want ") }
+  static func said(_ question: Question) -> [String] { question.text.map(flat).filter { !$0.isEmpty && !labels.contains($0) } }
+  static func opens(_ line: String) -> Bool { line.hasPrefix("Allow ") || (line + " ").hasPrefix("Do you want ") }
   private static func bare(_ text: String) -> String { ActionPolicy.sensitive(text) || holdsKey(text) ? "something with a password or a key in it" : String(text.prefix(160)) }
   /// A password or a key in the middle of a command, going by its form: “-pTulip”, “user:tulip@host”, “TOKEN=…”.
   static func holdsKey(_ text: String) -> Bool {

@@ -266,6 +266,7 @@ final class PhoneLink {
       case .finger(let finger): self.finger(finger, guest)
       case .type(let typed): type(typed, guest)
       case .key(let name): key(name, guest)
+      case .decide(let id, let yes): decide(id, yes, guest)
       default: break
       }
       return
@@ -796,12 +797,14 @@ final class PhoneLink {
       guard let guest else { return }
       guest.cast = nil
       guest.finger.drop()
+      guest.asks.stop()
       guest.send(.trouble(text))
       self?.refresh()
     }
     Task {
       do {
         try await cast.start(display: display, pixels: min(max(pixels, 640), 3840))
+        if guest.cast === cast { ask(guest) }
       } catch {
         cast.stop()
         guest.cast = nil
@@ -839,6 +842,8 @@ final class Guest {
   var cast: ScreenCast?
   var presses = PressCount()
   let finger = MovingFinger()
+  /// What waits for a yes on the screen it shows.
+  let asks = ScreenAsks()
   /// Hears about the Mac itself while its page is open.
   var caring: AnyCancellable?
   /// The same for how much was used. `check` asks for new numbers, unless there are some from the last so many seconds.
@@ -899,6 +904,7 @@ final class Guest {
     (caring, using, glancing) = (nil, nil, nil)
     finger.drop()
     finger.still()
+    asks.stop()
     cast?.stop()
     cast = nil
     if after {
